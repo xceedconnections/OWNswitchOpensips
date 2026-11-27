@@ -598,6 +598,131 @@
         window.setInterval(tick, 10000);
     });
 
+    /* SIP Users Live column / IPs tab — poll OPTIONS RTT from this switch */
+    (function () {
+        function msClass(ms) {
+            if (ms == null || !(ms > 0)) { return ''; }
+            if (ms < 80) { return 'text-success'; }
+            if (ms < 200) { return 'text-warning'; }
+            return 'text-danger';
+        }
+        function peerCardClass(online, ms) {
+            if (!online) { return 'os-ip-latency-card--off'; }
+            if (ms != null && ms > 0) {
+                if (ms < 80) { return 'os-ip-latency-card--ok'; }
+                if (ms < 200) { return 'os-ip-latency-card--warn'; }
+                return 'os-ip-latency-card--bad';
+            }
+            return 'os-ip-latency-card--ok';
+        }
+        function paintCell(cell, item) {
+            if (!cell || !item) { return; }
+            var online = !!item.online;
+            var ms = (item.ms != null && Number(item.ms) > 0) ? Number(item.ms) : null;
+            var state = String(item.state || (online ? 'IP AUTH' : 'offline'));
+            var dot = cell.querySelector('[data-os-sip-live-dot]');
+            var label = cell.querySelector('[data-os-sip-live-ms]') || cell;
+            if (dot) {
+                dot.classList.toggle('os-presence-dot--on', online);
+                dot.classList.toggle('os-presence-dot--off', !online);
+                dot.setAttribute('title', state);
+                dot.setAttribute('aria-label', online ? 'Online' : 'Offline');
+            }
+            if (online && ms != null) {
+                label.className = 'os-mono ' + msClass(ms);
+                label.setAttribute('data-os-sip-live-ms', '');
+                label.textContent = ms + ' ms';
+            } else if (online) {
+                label.className = 'small text-muted';
+                label.setAttribute('data-os-sip-live-ms', '');
+                label.textContent = state || 'IP AUTH';
+            } else {
+                label.className = 'small text-muted';
+                label.setAttribute('data-os-sip-live-ms', '');
+                label.textContent = 'offline';
+            }
+        }
+        function paintPeerCard(card, peer) {
+            if (!card || !peer) { return; }
+            var online = !!peer.online;
+            var ms = (peer.ms != null && Number(peer.ms) > 0) ? Number(peer.ms) : null;
+            var state = String(peer.state || (online ? 'IP AUTH' : 'offline'));
+            card.classList.remove('os-ip-latency-card--ok', 'os-ip-latency-card--warn', 'os-ip-latency-card--bad', 'os-ip-latency-card--off');
+            card.classList.add(peerCardClass(online, ms));
+            var dot = card.querySelector('[data-os-sip-live-dot]');
+            var label = card.querySelector('[data-os-sip-live-ms]');
+            if (dot) {
+                dot.classList.toggle('os-presence-dot--on', online);
+                dot.classList.toggle('os-presence-dot--off', !online);
+                dot.setAttribute('title', state);
+            }
+            if (!label) { return; }
+            if (online && ms != null) {
+                label.innerHTML = '<span class="os-mono">' + ms + ' ms</span>';
+            } else if (online) {
+                label.innerHTML = '<span class="text-muted">' + (state || 'IP AUTH') + '</span>';
+            } else {
+                label.innerHTML = '<span class="text-muted">offline</span>';
+            }
+        }
+
+        document.querySelectorAll('[data-os-sip-live]').forEach(function (root) {
+            var url = root.getAttribute('data-url');
+            if (!url) { return; }
+            var interval = parseInt(root.getAttribute('data-interval') || '5000', 10);
+            if (!(interval >= 2000)) { interval = 5000; }
+            var tick = function () {
+                var rows = Array.prototype.slice.call(root.querySelectorAll('[data-os-sip-live-row][data-id]'));
+                if (!rows.length) { return; }
+                var ids = rows.map(function (tr) { return tr.getAttribute('data-id'); }).filter(Boolean);
+                var q = url + (url.indexOf('?') >= 0 ? '&' : '?') + 'ids=' + encodeURIComponent(ids.join(','));
+                fetch(q, { credentials: 'same-origin', headers: { 'Accept': 'application/json' } })
+                    .then(function (r) { return r.ok ? r.json() : null; })
+                    .then(function (data) {
+                        if (!data || !Array.isArray(data.items)) { return; }
+                        var byId = {};
+                        data.items.forEach(function (it) { byId[String(it.id)] = it; });
+                        rows.forEach(function (tr) {
+                            var id = tr.getAttribute('data-id');
+                            var item = byId[String(id)];
+                            if (!item) { return; }
+                            paintCell(tr.querySelector('[data-os-sip-live-cell]'), item);
+                        });
+                    })
+                    .catch(function () { /* keep last */ });
+            };
+            tick();
+            window.setInterval(tick, interval);
+        });
+
+        document.querySelectorAll('[data-os-sip-live-ips]').forEach(function (root) {
+            var url = root.getAttribute('data-url');
+            var id = root.getAttribute('data-id');
+            if (!url || !id) { return; }
+            var interval = parseInt(root.getAttribute('data-interval') || '5000', 10);
+            if (!(interval >= 2000)) { interval = 5000; }
+            var tick = function () {
+                var q = url + (url.indexOf('?') >= 0 ? '&' : '?') + 'id=' + encodeURIComponent(id);
+                fetch(q, { credentials: 'same-origin', headers: { 'Accept': 'application/json' } })
+                    .then(function (r) { return r.ok ? r.json() : null; })
+                    .then(function (data) {
+                        if (!data || !Array.isArray(data.items) || !data.items.length) { return; }
+                        var item = data.items[0];
+                        var peers = Array.isArray(item.peers) ? item.peers : [];
+                        var byIp = {};
+                        peers.forEach(function (p) { byIp[String(p.ip)] = p; });
+                        root.querySelectorAll('[data-os-sip-live-peer][data-ip]').forEach(function (card) {
+                            var peer = byIp[card.getAttribute('data-ip')];
+                            if (peer) { paintPeerCard(card, peer); }
+                        });
+                    })
+                    .catch(function () { /* keep last */ });
+            };
+            tick();
+            window.setInterval(tick, interval);
+        });
+    })();
+
     // SIP Users: Dynamic vs IP based — password / Allowed IPs / port
     document.querySelectorAll('[data-os-sip-auth]').forEach(function (root) {
         var modeEl = root.querySelector('#f_connection_mode');

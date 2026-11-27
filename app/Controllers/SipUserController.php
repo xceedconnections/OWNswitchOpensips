@@ -12,6 +12,7 @@ use Ownswitch\Repositories\SipAccountRepository;
 use Ownswitch\Services\Dnc\DncService;
 use Ownswitch\Services\Routing\OpensipsRoutingSync;
 use Ownswitch\Services\Sip\SipOptionsProbe;
+use Ownswitch\Services\Sip\SipPresenceService;
 use Ownswitch\Services\StirShaken\StirShakenCertificateService;
 use Ownswitch\Support\Crypto;
 use Ownswitch\Support\DstFormat;
@@ -424,79 +425,35 @@ final class SipUserController extends CrudController
 
     protected function extra(Request $r): array
     {
-        return ['hideIdColumn' => true, 'enhancedForm' => true];
+        return [
+            'hideIdColumn' => true,
+            'enhancedForm' => true,
+            'sipLivePollUrl' => url('/api/live/sip-presence'),
+        ];
     }
 
     /**
      * Per-IP Live status for the edit/view IPs tab (IP-based peers only).
      * Prefer a live REGISTER match; otherwise OPTIONS RTT to the peer IP (ViciDial / IP AUTH).
      *
-     * @return array{peerIpLatency: list<array{ip:string,port:int,online:bool,ms:?int,state:string}>}
+     * @return array{peerIpLatency: list<array{ip:string,port:int,online:bool,ms:?int,state:string}>, sipLivePollUrl:?string, sipLiveId:?int}
      */
     protected function formExtra(Request $r, ?array $existing): array
     {
         if ($existing === null) {
-            return ['peerIpLatency' => []];
+            return ['peerIpLatency' => [], 'sipLivePollUrl' => null, 'sipLiveId' => null];
         }
         $mode = $this->resolveConnectionMode($existing);
         $ips = SipHosts::parse((string) ($existing['sip_host'] ?? ''));
         if ($mode !== 'ip' || $ips === []) {
-            return ['peerIpLatency' => []];
+            return ['peerIpLatency' => [], 'sipLivePollUrl' => null, 'sipLiveId' => null];
         }
-        $port = (int) ($existing['sip_port'] ?? 5060);
-        if ($port <= 0) {
-            $port = 5060;
-        }
-        $user = strtolower(trim((string) ($existing['username'] ?? '')));
-        $qualify = strtolower((string) ($existing['qualify'] ?? 'yes')) === 'yes';
-        $prov = OpensipsProvisioner::fromConfig();
-        $regs = $prov->enabled() ? $prov->registeredContacts() : [];
-        $reg = $this->findRegistration($user, $regs);
-        if ($reg !== null) {
-            $exp = (int) ($reg['expires'] ?? 0);
-            if ($exp > 0 && $exp <= time()) {
-                $reg = null;
-            }
-        }
-        $rows = [];
-        foreach ($ips as $ip) {
-            $online = false;
-            $ms = null;
-            $state = 'offline';
-            if ($reg !== null && $this->registrationMatchesIp($reg, $ip)) {
-                $reachable = !isset($reg['reachable']) || !empty($reg['reachable']);
-                $st = strtoupper(trim((string) ($reg['state'] ?? 'REGED')));
-                if ($st === '') {
-                    $st = 'REGED';
-                }
-                if ($reachable && $st !== 'UNREACHABLE' && $st !== 'UNREGISTERED') {
-                    $online = true;
-                    $state = $st;
-                    $fromFs = (int) ($reg['latency_ms'] ?? 0);
-                    if ($fromFs > 0) {
-                        $ms = $fromFs;
-                    }
-                } else {
-                    $state = $st !== '' ? $st : 'UNREACHABLE';
-                }
-            }
-            // IP peers (ViciDial) rarely REGISTER — OPTIONS to the peer IP is Live + ms.
-            if (!$online && $qualify) {
-                $ms = SipOptionsProbe::rttMs($ip, $port, 1.5, $user !== '' ? $user : null);
-                if ($ms !== null && $ms > 0) {
-                    $online = true;
-                    $state = 'IP AUTH';
-                }
-            }
-            $rows[] = [
-                'ip' => $ip,
-                'port' => $port,
-                'online' => $online,
-                'ms' => ($ms !== null && $ms > 0) ? $ms : null,
-                'state' => $state,
-            ];
-        }
-        return ['peerIpLatency' => $rows];
+        $info = (new SipPresenceService())->forAccount($existing);
+        return [
+            'peerIpLatency' => $info['peers'],
+            'sipLivePollUrl' => url('/api/live/sip-presence'),
+            'sipLiveId' => (int) ($existing['id'] ?? 0),
+        ];
     }
 
     protected function enrichRows(Request $r, array $rows): array
@@ -513,124 +470,28 @@ final class SipUserController extends CrudController
             );
         }
         $regs = $prov->enabled() ? $prov->registeredContacts() : [];
+        $presence = new SipPresenceService();
         foreach ($rows as &$row) {
-            $user = strtolower(trim((string) ($row['username'] ?? '')));
-            $qualify = strtolower((string) ($row['qualify'] ?? 'yes')) === 'yes';
-            $reg = $this->findRegistration($user, $regs);
             $hostRaw = (string) ($row['sip_host'] ?? 'dynamic');
             $peerIps = SipHosts::parse($hostRaw);
-            $port = (int) ($row['sip_port'] ?? 5060);
-            if ($port <= 0) {
-                $port = 5060;
-            }
             // List column: show first IP or +N more
             if ($peerIps !== []) {
                 $row['sip_host'] = $peerIps[0] . (count($peerIps) > 1 ? ' +' . (count($peerIps) - 1) : '');
             }
 
-            $online = false;
-            $ms = null;
-            $state = '';
-
-            if ($reg !== null) {
-                // expires is unix expiry from OpenSIPS usrloc; 0 means unknown → keep.
-                $exp = (int) ($reg['expires'] ?? 0);
-                if ($exp > 0 && $exp <= time()) {
-                    $reg = null;
-                }
-            }
-
-            $isDynamic = $peerIps === [];
-            // Dynamic: Live = active REGISTER. IP peers: REGISTER if present, else OPTIONS to peer IP.
-            if ($reg !== null) {
-                $state = strtoupper(trim((string) ($reg['state'] ?? 'REGED')));
-                if ($state === '') {
-                    $state = 'REGED';
-                }
-                // Ping-Status Unreachable (or flag) = offline even while OpenSIPS still holds the AOR.
-                $reachable = !isset($reg['reachable']) || !empty($reg['reachable']);
-                $ipOk = $isDynamic;
-                if (!$isDynamic) {
-                    foreach ($peerIps as $pip) {
-                        if ($this->registrationMatchesIp($reg, $pip)) {
-                            $ipOk = true;
-                            break;
-                        }
-                    }
-                }
-                if (!$reachable || !$ipOk || $state === 'UNREACHABLE' || $state === 'UNREGISTERED') {
-                    $online = false;
-                    $ms = null;
-                    $state = !$ipOk && $reachable ? 'offline' : ($state !== '' ? $state : 'UNREACHABLE');
-                } else {
-                    $online = true;
-                    $fromFs = (int) ($reg['latency_ms'] ?? 0);
-                    if ($fromFs > 0) {
-                        $ms = $fromFs;
-                    }
-                }
-            }
-
-            if ($online && $qualify && ($ms === null || $ms <= 0) && $user !== '' && is_array($reg)) {
-                // REGED: OPTIONS RTT via OpenSIPS → contact (real UA ms).
-                $probeHost = trim((string) App::config('app.integrations.opensips.public_ip', ''));
-                if ($probeHost === '') {
-                    $probeHost = trim((string) App::config('app.integrations.opensips.sip_domain', ''));
-                }
-                $probePort = (int) App::config('app.integrations.opensips.sip_port', 5060);
-                if ($probePort <= 0) {
-                    $probePort = 5060;
-                }
-                if ($probeHost !== '') {
-                    $ms = SipOptionsProbe::rttMs($probeHost, $probePort, 2.5, $user);
-                }
-                if (($ms === null || $ms <= 0)) {
-                    foreach (['received', 'contact'] as $uriKey) {
-                        $uri = trim((string) ($reg[$uriKey] ?? ''));
-                        if ($uri === '') {
-                            continue;
-                        }
-                        $ep = SipOptionsProbe::endpointFromUri($uri);
-                        if ($ep === null || $ep['host'] === '') {
-                            continue;
-                        }
-                        $ms = SipOptionsProbe::rttMs($ep['host'], $ep['port'], 1.5, $user !== '' ? $user : ($ep['user'] ?: null));
-                        if ($ms !== null && $ms > 0) {
-                            break;
-                        }
-                    }
-                }
-            } elseif (!$online && !$isDynamic && $qualify) {
-                // IP AUTH / ViciDial: probe the allowed peer IP directly (not OpenSIPS).
-                foreach ($peerIps as $pip) {
-                    $probe = SipOptionsProbe::rttMs($pip, $port, 1.5, $user !== '' ? $user : null);
-                    if ($probe !== null && $probe > 0) {
-                        $online = true;
-                        $ms = $probe;
-                        $state = 'IP AUTH';
-                        break;
-                    }
-                }
-                if (!$online) {
-                    $state = 'offline';
-                }
-            } elseif (!$online && !$isDynamic) {
-                $state = 'offline';
-            }
-
-            // Same shape as trunk Live column: green/red + REGED / ms.
+            $info = $presence->forAccount($row, $regs);
             $row['presence'] = [
-                'online' => $online,
-                'ms' => ($ms !== null && $ms > 0) ? $ms : null,
-                'state' => $state,
-                'contact' => $reg['contact'] ?? '',
-                'received' => $reg['received'] ?? '',
+                'online' => $info['online'],
+                'ms' => $info['ms'],
+                'state' => $info['state'],
+                'contact' => $info['contact'],
+                'received' => $info['received'],
             ];
-            $row['reg_status'] = $online ? 'registered' : 'offline';
+            $row['reg_status'] = $info['online'] ? 'registered' : 'offline';
             $row['latency_ms'] = [
-                'online' => $online,
-                'ms' => ($ms !== null && $ms > 0) ? $ms : null,
-                'state' => $state !== '' ? $state : ($online ? 'REGED' : 'offline'),
+                'online' => $info['online'],
+                'ms' => $info['ms'],
+                'state' => $info['state'],
             ];
         }
         unset($row);

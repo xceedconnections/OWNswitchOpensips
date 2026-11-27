@@ -254,18 +254,22 @@ final class CarrierController extends CrudController
                 $row['latency_ms'] = '—';
                 continue;
             }
-            // IP / Invite trunks: drouting Active + OPTIONS signalling latency
+            // IP / Invite trunks: drouting Active + OPTIONS RTT (A/AAAA or SIP SRV → real ms)
             $gw = $fsOk ? $prov->gatewayStatus((int) ($row['id'] ?? 0)) : ['online' => false, 'state' => ''];
-            $ms = SipOptionsProbe::rttMs($host, $port);
-            if ($fsOk && !empty($gw['online'])) {
-                $row['latency_ms'] = [
-                    'online' => true,
-                    'ms' => ($ms !== null && $ms > 0) ? $ms : null,
-                    'state' => $ms !== null ? 'Active' : ((string) ($gw['state'] ?? 'Active')),
-                ];
-            } else {
-                $row['latency_ms'] = ($ms !== null) ? $ms : 'n/a';
+            $gwOnline = $fsOk && !empty($gw['online']);
+            $ms = SipOptionsProbe::rttMs($host, $port, 2.5);
+            $online = $gwOnline || ($ms !== null && $ms > 0);
+            $state = $gwOnline
+                ? (string) ($gw['state'] ?? 'Active')
+                : (($ms !== null && $ms > 0) ? 'Active' : 'offline');
+            if ($state === '') {
+                $state = $online ? 'Active' : 'offline';
             }
+            $row['latency_ms'] = [
+                'online' => $online,
+                'ms' => ($ms !== null && $ms > 0) ? $ms : null,
+                'state' => strtoupper($state),
+            ];
         }
         unset($row);
         foreach ($rows as &$row) {

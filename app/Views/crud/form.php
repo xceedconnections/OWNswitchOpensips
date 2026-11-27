@@ -125,7 +125,15 @@ $panelClass = 'os-panel col-12' . ($enhancedForm ? ' os-entity-form' : '');
                 </div>
             <?php endif; ?>
             <?php if ($sec === 'IPs'): ?>
-                <div class="os-ip-latency">
+                <?php
+                $sipLivePollUrl = is_string($sipLivePollUrl ?? null) ? (string) $sipLivePollUrl : '';
+                $sipLiveId = isset($sipLiveId) ? (int) $sipLiveId : 0;
+                $sipLiveIpsAttrs = '';
+                if ($sipLivePollUrl !== '' && $sipLiveId > 0) {
+                    $sipLiveIpsAttrs = ' data-os-sip-live-ips data-url="' . e($sipLivePollUrl) . '" data-id="' . e((string) $sipLiveId) . '" data-interval="5000"';
+                }
+                ?>
+                <div class="os-ip-latency"<?= $sipLiveIpsAttrs ?>>
                     <div class="os-ip-latency-grid">
                         <?php foreach ($peerIpLatency as $peer):
                             $online = !empty($peer['online']);
@@ -139,13 +147,13 @@ $panelClass = 'os-panel col-12' . ($enhancedForm ? ' os-entity-form' : '');
                                 $msCls = 'off';
                             }
                             ?>
-                            <div class="os-ip-latency-card os-ip-latency-card--<?= e($msCls) ?>">
+                            <div class="os-ip-latency-card os-ip-latency-card--<?= e($msCls) ?>" data-os-sip-live-peer data-ip="<?= e((string) $peer['ip']) ?>">
                                 <div class="os-ip-latency-top">
-                                    <span class="os-presence-dot <?= $online ? 'os-presence-dot--on' : 'os-presence-dot--off' ?>" title="<?= e($state !== '' ? $state : ($online ? 'Online' : 'Offline')) ?>"></span>
+                                    <span class="os-presence-dot <?= $online ? 'os-presence-dot--on' : 'os-presence-dot--off' ?>" data-os-sip-live-dot title="<?= e($state !== '' ? $state : ($online ? 'Online' : 'Offline')) ?>"></span>
                                     <span class="os-ip-latency-ip os-mono"><?= e((string) $peer['ip']) ?></span>
                                     <span class="os-ip-latency-port">:<?= e((string) ($peer['port'] ?? 5060)) ?></span>
                                 </div>
-                                <div class="os-ip-latency-ms">
+                                <div class="os-ip-latency-ms" data-os-sip-live-ms>
                                     <?php if ($online && $ms !== null && $ms > 0): ?>
                                         <span class="os-mono"><?= e((string) $ms) ?> ms</span>
                                     <?php elseif ($online): ?>
@@ -157,7 +165,7 @@ $panelClass = 'os-panel col-12' . ($enhancedForm ? ' os-entity-form' : '');
                             </div>
                         <?php endforeach; ?>
                     </div>
-                    <p class="os-ip-latency-note mb-0">Allowed IPs authorize INVITEs via ACL. Live (green) + ms use an active REGISTER when present; otherwise Qualify=Yes probes that peer with SIP OPTIONS (IP AUTH / ViciDial). Turn Qualify off to skip probing.</p>
+                    <p class="os-ip-latency-note mb-0">Allowed IPs authorize INVITEs via ACL. Live (green) + ms refresh every 5s from this switch via SIP OPTIONS to each allowed IP (Qualify=Yes). Dynamic REGISTER peers use usrloc latency when present.</p>
                 </div>
             <?php else: ?>
             <div class="row g-3<?= $useTabs ? ' mb-2' : '' ?><?= $enhancedForm ? ' os-form-fields' : '' ?>">

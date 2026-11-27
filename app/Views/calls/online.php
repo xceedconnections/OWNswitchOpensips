@@ -3,16 +3,21 @@
 $refresh = in_array((int) ($refresh ?? 4), [4, 10, 15, 30], true) ? (int) $refresh : 4;
 $canMonitor = !empty($canMonitor);
 $monitorExt = (string) ($monitorExt ?? '');
+$canHangup = !empty($canHangup);
+$cu = function_exists('current_user') ? current_user() : null;
+$isAdmin = is_array($cu) && in_array((string) ($cu['role'] ?? ''), ['super_admin', 'admin'], true);
+$filterQs = http_build_query(array_filter([
+    'user' => $filterUser !== '' ? $filterUser : null,
+    'refresh' => (string) $refresh,
+]));
 ?>
 <div class="os-page-head">
     <div>
         <h1 class="os-page-title">Calls Online <span class="os-count"><?= e((string) $count) ?></span></h1>
-        <p class="os-page-sub">Live dialogs · talk time starts when the call is answered · auto-refresh <?= e((string) $refresh) ?>s</p>
+        <p class="os-page-sub">Live dialogs · talk time starts when the call is answered · auto-refresh <?= e((string) $refresh) ?>s<?= $filterUser !== '' ? ' · filtered' : '' ?></p>
     </div>
     <div class="d-flex gap-2 align-items-center flex-wrap">
-        <?php
-        $cu = function_exists('current_user') ? current_user() : null;
-        if (is_array($cu) && in_array((string) ($cu['role'] ?? ''), ['super_admin', 'admin'], true)): ?>
+        <?php if ($isAdmin): ?>
             <a class="btn btn-outline-primary btn-sm" href="<?= e(url('/dial-lab')) ?>" title="Dummy CC/CPS test without trunk"><i class="bi bi-flask me-1"></i>Dial Lab</a>
         <?php endif; ?>
         <form method="get" action="<?= e(url('/calls-online')) ?>" class="d-flex gap-2 align-items-center">
@@ -23,7 +28,7 @@ $monitorExt = (string) ($monitorExt ?? '');
                     <option value="<?= e((string) $sec) ?>"<?= $refresh === $sec ? ' selected' : '' ?>><?= e((string) $sec) ?> sec</option>
                 <?php endforeach; ?>
             </select>
-            <a class="btn btn-outline-secondary btn-sm" href="<?= e(url('/calls-online' . '?' . http_build_query(array_filter(['user' => $filterUser, 'refresh' => (string) $refresh])))) ?>"><i class="bi bi-arrow-clockwise me-1"></i>Refresh</a>
+            <a class="btn btn-outline-secondary btn-sm" href="<?= e(url('/calls-online' . ($filterQs !== '' ? '?' . $filterQs : ''))) ?>"><i class="bi bi-arrow-clockwise me-1"></i>Refresh</a>
         </form>
     </div>
 </div>
@@ -46,7 +51,7 @@ $monitorExt = (string) ($monitorExt ?? '');
     <div class="alert alert-warning"><?= e($error) ?></div>
 <?php endif; ?>
 
-<div class="os-dash-grid os-dash-kpis mb-3" data-os-dial-stats data-url="<?= e(url('/api/live/dial-stats')) ?>" data-interval="2000">
+<div class="os-dash-grid os-dash-kpis mb-3" data-os-dial-stats data-url="<?= e(url('/api/live/dial-stats' . ($filterUser !== '' && str_starts_with($filterUser, 'sip:') ? ('?sip=' . rawurlencode(substr($filterUser, 4))) : ''))) ?>" data-interval="2000">
     <div class="os-kpi"><div class="lbl">Total</div><div class="val" data-ds="concurrent"><?= e((string) ($stats['total'] ?? 0)) ?></div><div class="sub">active dialogs</div></div>
     <div class="os-kpi"><div class="lbl">Trying</div><div class="val" data-ds="trying"><?= e((string) ($stats['trying'] ?? 0)) ?></div><div class="sub">100 Trying</div></div>
     <div class="os-kpi"><div class="lbl">Ringing</div><div class="val" data-ds="ringing"><?= e((string) ($stats['ringing'] ?? 0)) ?></div><div class="sub">180 / 183 Progress</div></div>
@@ -58,8 +63,8 @@ $monitorExt = (string) ($monitorExt ?? '');
 <form method="get" action="<?= e(url('/calls-online')) ?>" class="os-toolbar mb-3">
     <input type="hidden" name="refresh" value="<?= e((string) $refresh) ?>">
     <div class="row g-2 align-items-end">
-        <div class="col-md-4">
-            <label class="form-label small mb-0" for="user">Filter user / SIP</label>
+        <div class="col-md-5 col-lg-4">
+            <label class="form-label small mb-0" for="user">Filter by user / SIP</label>
             <select class="form-select form-select-sm" id="user" name="user">
                 <option value="">All users</option>
                 <?php foreach ($users as $id => $label): ?>
@@ -67,9 +72,9 @@ $monitorExt = (string) ($monitorExt ?? '');
                 <?php endforeach; ?>
             </select>
         </div>
-        <div class="col-auto"><button class="btn btn-primary btn-sm" type="submit">Submit</button></div>
+        <div class="col-auto"><button class="btn btn-primary btn-sm" type="submit">Show calls</button></div>
         <?php if ($filterUser !== ''): ?>
-            <div class="col-auto"><a class="btn btn-outline-secondary btn-sm" href="<?= e(url('/calls-online?refresh=' . $refresh)) ?>">Clear</a></div>
+            <div class="col-auto"><a class="btn btn-outline-secondary btn-sm" href="<?= e(url('/calls-online?refresh=' . $refresh)) ?>">Clear filter</a></div>
         <?php endif; ?>
     </div>
 </form>
@@ -87,25 +92,62 @@ $monitorExt = (string) ($monitorExt ?? '');
 
 <div class="os-table-wrap">
 <?php if ($calls === []): ?>
-    <div class="os-empty"><div class="os-empty-title">No active calls</div><div>Trying, ringing (180/183) and connected dialogs appear here.</div></div>
+    <div class="os-empty"><div class="os-empty-title">No active calls</div><div><?= $filterUser !== '' ? 'No live calls for this user / SIP filter.' : 'Trying, ringing (180/183) and connected dialogs appear here.' ?></div></div>
 <?php else: ?>
+    <?php if ($canHangup): ?>
+    <form method="post" action="<?= e(url('/calls-online/hangup-bulk')) ?>" id="os-calls-bulk" data-os-hangup data-submitter-confirm>
+        <?= csrf_field() ?>
+        <input type="hidden" name="user" value="<?= e($filterUser) ?>">
+        <input type="hidden" name="refresh" value="<?= e((string) $refresh) ?>">
+        <input type="hidden" name="scope" id="os-hangup-scope" value="selected">
+        <div class="d-flex flex-wrap gap-2 align-items-center px-2 py-2 border-bottom bg-light">
+            <button type="submit" class="btn btn-outline-danger btn-sm" data-confirm="Hang up the selected calls? OpenSIPS will send BYE on both legs." onclick="document.getElementById('os-hangup-scope').value='selected'">
+                <i class="bi bi-telephone-x me-1"></i>Hang up selected
+            </button>
+            <?php if ($filterUser !== ''): ?>
+            <button type="submit" class="btn btn-outline-danger btn-sm" data-confirm="Hang up ALL <?= e((string) $count) ?> live calls for this filtered user/SIP? This cannot be undone." onclick="document.getElementById('os-hangup-scope').value='filtered'">
+                <i class="bi bi-funnel me-1"></i>Hang up filtered (<?= e((string) $count) ?>)
+            </button>
+            <?php else: ?>
+            <button type="submit" class="btn btn-outline-danger btn-sm" data-confirm="Hang up ALL <?= e((string) $count) ?> listed live calls? This cannot be undone." onclick="document.getElementById('os-hangup-scope').value='filtered'">
+                <i class="bi bi-list-check me-1"></i>Hang up listed (<?= e((string) $count) ?>)
+            </button>
+            <?php endif; ?>
+            <?php if ($isAdmin): ?>
+            <button type="submit" class="btn btn-danger btn-sm" data-confirm="Hang up EVERY live call on this switch (all users)? This cannot be undone." onclick="document.getElementById('os-hangup-scope').value='all'">
+                <i class="bi bi-exclamation-triangle me-1"></i>Hang up all calls
+            </button>
+            <?php endif; ?>
+            <span class="small text-muted">Select rows below, or hang up the current filter / entire switch.</span>
+        </div>
+    <?php endif; ?>
     <div class="table-responsive"><table class="table table-sm mb-0 os-table os-rt-table">
-        <thead><tr><th>SIP</th><th>From</th><th>To</th><th>Status</th><th class="os-num">MM:SS</th><th>CallerID</th><?php if ($canMonitor || !empty($canHangup)): ?><th></th><?php endif; ?></tr></thead>
+        <thead><tr>
+            <?php if ($canHangup): ?><th scope="col" style="width:2.25rem"><input type="checkbox" class="form-check-input" id="os-calls-all" aria-label="Select all" form="os-calls-bulk"></th><?php endif; ?>
+            <th>SIP</th><th>From</th><th>To</th><th>Status</th><th class="os-num">MM:SS</th><th>CallerID</th><?php if ($canMonitor || $canHangup): ?><th></th><?php endif; ?>
+        </tr></thead>
         <tbody>
         <?php foreach ($calls as $c):
             $sip = (string) ($c['sip_user'] ?? '');
             $fromDisp = (string) (($c['from_user'] !== '' ? $c['from_user'] : $c['from']) ?? '');
             $toDisp = (string) (($c['to_user'] !== '' ? $c['to_user'] : $c['to']) ?? '');
             $isLab = !empty($c['is_lab']);
+            $callId = (string) ($c['callid'] ?? '');
+            $dialogId = (string) ($c['dialog'] ?? '');
             ?>
             <tr class="<?= e((string) ($c['color'] ?? '')) ?>"<?= $isLab ? ' data-lab-started="' . e((string) (time() - (int) ($c['duration'] ?? 0))) . '"' : '' ?>>
+                <?php if ($canHangup): ?>
+                <td>
+                    <input type="checkbox" class="form-check-input os-call-pick" name="callids[]" value="<?= e($callId) ?>" form="os-calls-bulk" aria-label="Select call"<?= $dialogId !== '' ? ' data-dialog="' . e($dialogId) . '"' : '' ?>>
+                </td>
+                <?php endif; ?>
                 <td class="os-mono"><?php if ($isLab): ?><span class="badge text-bg-secondary me-1">LAB</span><?php endif; ?><?= e($sip !== '' ? $sip : '—') ?></td>
                 <td class="os-mono"><?= e($fromDisp !== '' ? $fromDisp : '—') ?></td>
                 <td class="os-mono"><?= e($toDisp !== '' ? $toDisp : '—') ?></td>
                 <td><strong><?= e((string) ($c['state'] ?? '')) ?></strong></td>
                 <td class="os-num os-mono"<?= $isLab ? ' data-lab-dur' : '' ?>><?= e(fmt_duration((int) ($c['duration'] ?? 0))) ?></td>
                 <td class="os-mono"><?php $cli = trim((string) ($c['caller_id'] ?? '')); echo e($cli !== '' ? $cli : '—'); ?></td>
-                <?php if ($canMonitor || !empty($canHangup)): ?>
+                <?php if ($canMonitor || $canHangup): ?>
                 <td class="text-end text-nowrap">
                     <?php if ($canMonitor):
                         $uuid = (string) ($c['dialog'] ?? $c['uuid'] ?? '');
@@ -114,17 +156,17 @@ $monitorExt = (string) ($monitorExt ?? '');
                         <?= csrf_field() ?>
                         <input type="hidden" name="mode" value="<?= e($m) ?>">
                         <input type="hidden" name="uuid" value="<?= e($uuid) ?>">
-                        <input type="hidden" name="callid" value="<?= e((string) ($c['callid'] ?? '')) ?>">
+                        <input type="hidden" name="callid" value="<?= e($callId) ?>">
                         <input type="hidden" name="monitor_ext" value="<?= e($monitorExt) ?>">
                         <button type="submit" class="btn btn-outline-secondary btn-sm" title="<?= e($lbl) ?>" data-once><?= e($lbl) ?></button>
                     </form>
                     <?php endforeach; endif; ?>
-                    <?php if (!empty($canHangup)): ?>
+                    <?php if ($canHangup): ?>
                     <form method="post" action="<?= e(url('/calls-online/hangup')) ?>" class="d-inline" data-os-hangup data-confirm="Hang up this call? OpenSIPS will send BYE to both sides.">
                         <?= csrf_field() ?>
-                        <input type="hidden" name="callid" value="<?= e((string) ($c['callid'] ?? '')) ?>">
+                        <input type="hidden" name="callid" value="<?= e($callId) ?>">
                         <input type="hidden" name="from_tag" value="<?= e((string) ($c['from_tag'] ?? '')) ?>">
-                        <input type="hidden" name="dialog_id" value="<?= e((string) ($c['dialog'] ?? '')) ?>">
+                        <input type="hidden" name="dialog_id" value="<?= e($dialogId) ?>">
                         <button type="submit" class="btn btn-outline-danger btn-sm" title="Hang up" data-once><i class="bi bi-telephone-x"></i></button>
                     </form>
                     <?php endif; ?>
@@ -134,6 +176,7 @@ $monitorExt = (string) ($monitorExt ?? '');
         <?php endforeach; ?>
         </tbody>
     </table></div>
+    <?php if ($canHangup): ?></form><?php endif; ?>
 <?php endif; ?>
 </div>
 <?php
@@ -149,6 +192,12 @@ $refreshUrl = url('/calls-online?' . http_build_query(array_filter([
   document.querySelectorAll('form[data-os-hangup]').forEach(function (f) {
     f.addEventListener('submit', function () { window.clearTimeout(timer); });
   });
+  var all = document.getElementById('os-calls-all');
+  if (all) {
+    all.addEventListener('change', function () {
+      document.querySelectorAll('.os-call-pick').forEach(function (cb) { cb.checked = all.checked; });
+    });
+  }
   function fmt(sec) {
     sec = Math.max(0, Math.floor(sec));
     var m = Math.floor(sec / 60), s = sec % 60;

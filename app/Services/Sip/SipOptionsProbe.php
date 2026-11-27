@@ -13,6 +13,10 @@ final class SipOptionsProbe
     /** @var array<string, array{ms:?int, at:float}> */
     private static array $cache = [];
 
+    /** Success replies stay fresh briefly; failures expire fast so Live can recover. */
+    private const CACHE_OK_SEC = 5.0;
+    private const CACHE_FAIL_SEC = 1.5;
+
     /**
      * @return int|null Round-trip milliseconds from a SIP reply, or null if no SIP response
      */
@@ -29,28 +33,161 @@ final class SipOptionsProbe
         $user = $user !== null ? trim($user) : '';
         $key = strtolower($host) . ':' . $port . ':' . strtolower($user);
         $now = microtime(true);
-        if (isset(self::$cache[$key]) && ($now - self::$cache[$key]['at']) < 15.0) {
-            return self::$cache[$key]['ms'];
-        }
-
-        if (filter_var($host, FILTER_VALIDATE_IP)) {
-            $ip = $host;
-        } else {
-            $resolved = @gethostbyname($host);
-            if (!is_string($resolved) || $resolved === '' || $resolved === $host || !filter_var($resolved, FILTER_VALIDATE_IP)) {
-                self::$cache[$key] = ['ms' => null, 'at' => $now];
-                return null;
+        if (isset(self::$cache[$key])) {
+            $ttl = self::$cache[$key]['ms'] !== null ? self::CACHE_OK_SEC : self::CACHE_FAIL_SEC;
+            if (($now - self::$cache[$key]['at']) < $ttl) {
+                return self::$cache[$key]['ms'];
             }
-            $ip = $resolved;
         }
 
-        // Prefer AOR username in R-URI (Asterisk/softphones often ignore sip:ping@…)
-        $ms = self::sipOptionsRtt($ip, $host, $port, $timeoutSec, $user !== '' ? $user : null);
-        if ($ms === null && $user !== '') {
-            $ms = self::sipOptionsRtt($ip, $host, $port, $timeoutSec, null);
+        $targets = self::resolveSipTargets($host, $port);
+        if ($targets === []) {
+            self::$cache[$key] = ['ms' => null, 'at' => $now];
+            return null;
+        }
+
+        $ms = null;
+        foreach ($targets as $t) {
+            // Prefer AOR username in R-URI (Asterisk/softphones often ignore sip:ping@…)
+            $ms = self::sipOptionsRtt($t['ip'], $t['host'], $t['port'], $timeoutSec, $user !== '' ? $user : null);
+            if ($ms === null && $user !== '') {
+                $ms = self::sipOptionsRtt($t['ip'], $t['host'], $t['port'], $timeoutSec, null);
+            }
+            if ($ms !== null && $ms > 0) {
+                break;
+            }
         }
         self::$cache[$key] = ['ms' => $ms, 'at' => $now];
         return $ms;
+    }
+
+    /**
+     * Resolve SIP host → IP(+port) candidates. A/AAAA first, then RFC 3263 SRV
+     * (_sip._udp / _sip._tcp) — required for Infobip FQDNs that have SRV but no A record.
+     *
+     * @return list<array{ip:string,host:string,port:int}>
+     */
+    public static function resolveSipTargets(string $host, int $port = 5060): array
+    {
+        $host = trim($host);
+        $port = $port > 0 && $port <= 65535 ? $port : 5060;
+        if ($host === '') {
+            return [];
+        }
+        if (str_starts_with($host, '[') && str_ends_with($host, ']')) {
+            $host = substr($host, 1, -1);
+        }
+        if (filter_var($host, FILTER_VALIDATE_IP)) {
+            return [['ip' => $host, 'host' => $host, 'port' => $port]];
+        }
+
+        $out = [];
+        $seen = [];
+        $add = static function (string $ip, string $name, int $p) use (&$out, &$seen): void {
+            $ip = trim($ip);
+            if ($ip === '' || !filter_var($ip, FILTER_VALIDATE_IP)) {
+                return;
+            }
+            $key = strtolower($ip) . ':' . $p;
+            if (isset($seen[$key])) {
+                return;
+            }
+            $seen[$key] = true;
+            $out[] = ['ip' => $ip, 'host' => $name, 'port' => $p];
+        };
+
+        foreach (self::lookupA($host) as $ip) {
+            $add($ip, $host, $port);
+        }
+
+        // SRV when A/AAAA missing or as additional failover targets (Infobip, etc.)
+        foreach (['_sip._udp.', '_sip._tcp.'] as $prefix) {
+            $srv = self::lookupSrv($prefix . $host);
+            foreach ($srv as $rec) {
+                $targetHost = rtrim((string) ($rec['target'] ?? ''), '.');
+                $srvPort = (int) ($rec['port'] ?? $port);
+                if ($srvPort <= 0) {
+                    $srvPort = $port;
+                }
+                if ($targetHost === '') {
+                    continue;
+                }
+                foreach (self::lookupA($targetHost) as $ip) {
+                    $add($ip, $targetHost, $srvPort);
+                }
+            }
+            if ($out !== []) {
+                break; // prefer UDP SRV when present
+            }
+        }
+
+        return $out;
+    }
+
+    /** @return list<string> */
+    private static function lookupA(string $host): array
+    {
+        $host = rtrim(trim($host), '.');
+        if ($host === '') {
+            return [];
+        }
+        $ips = [];
+        if (function_exists('dns_get_record')) {
+            foreach (['A', 'AAAA'] as $type) {
+                $rows = @dns_get_record($host, $type === 'A' ? DNS_A : DNS_AAAA);
+                if (!is_array($rows)) {
+                    continue;
+                }
+                foreach ($rows as $row) {
+                    $ip = (string) ($row['ip'] ?? $row['ipv6'] ?? '');
+                    if ($ip !== '' && filter_var($ip, FILTER_VALIDATE_IP)) {
+                        $ips[] = $ip;
+                    }
+                }
+            }
+        }
+        if ($ips === []) {
+            $resolved = @gethostbyname($host);
+            if (is_string($resolved) && $resolved !== '' && $resolved !== $host && filter_var($resolved, FILTER_VALIDATE_IP)) {
+                $ips[] = $resolved;
+            }
+        }
+        return array_values(array_unique($ips));
+    }
+
+    /**
+     * @return list<array{priority:int,weight:int,port:int,target:string}>
+     */
+    private static function lookupSrv(string $name): array
+    {
+        $name = rtrim(trim($name), '.');
+        if ($name === '' || !function_exists('dns_get_record')) {
+            return [];
+        }
+        $rows = @dns_get_record($name, DNS_SRV);
+        if (!is_array($rows) || $rows === []) {
+            return [];
+        }
+        $out = [];
+        foreach ($rows as $row) {
+            $target = rtrim((string) ($row['target'] ?? ''), '.');
+            if ($target === '' || strtolower($target) === '.') {
+                continue;
+            }
+            $out[] = [
+                'priority' => (int) ($row['pri'] ?? $row['priority'] ?? 0),
+                'weight' => (int) ($row['weight'] ?? 0),
+                'port' => (int) ($row['port'] ?? 5060),
+                'target' => $target,
+            ];
+        }
+        usort($out, static function (array $a, array $b): int {
+            if ($a['priority'] !== $b['priority']) {
+                return $a['priority'] <=> $b['priority'];
+            }
+            return $b['weight'] <=> $a['weight'];
+        });
+        return $out;
     }
 
     private static function sipOptionsRtt(string $ip, string $host, int $port, float $timeoutSec, ?string $user): ?int

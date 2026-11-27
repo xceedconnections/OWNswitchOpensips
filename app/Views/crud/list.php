@@ -63,17 +63,17 @@ $cell = static function (array $f, mixed $v): string {
             $state = $online ? 'REGED' : '';
         }
         $dot = $online
-            ? '<span class="os-presence-dot os-presence-dot--on" title="' . e($state !== '' ? $state : 'Online') . '" aria-label="Online"></span>'
-            : '<span class="os-presence-dot os-presence-dot--off" title="' . e($state !== '' ? $state : 'Offline') . '" aria-label="Offline"></span>';
+            ? '<span class="os-presence-dot os-presence-dot--on" data-os-sip-live-dot title="' . e($state !== '' ? $state : 'Online') . '" aria-label="Online"></span>'
+            : '<span class="os-presence-dot os-presence-dot--off" data-os-sip-live-dot title="' . e($state !== '' ? $state : 'Offline') . '" aria-label="Offline"></span>';
         if ($online && $ms !== null && $ms > 0) {
             $cls = $ms < 80 ? 'success' : ($ms < 200 ? 'warning' : 'danger');
-            return '<span class="os-presence">' . $dot . ' <span class="os-mono text-' . $cls . '">' . e((string) $ms) . ' ms</span></span>';
+            return '<span class="os-presence" data-os-sip-live-cell>' . $dot . ' <span class="os-mono text-' . $cls . '" data-os-sip-live-ms>' . e((string) $ms) . ' ms</span></span>';
         }
         if ($online) {
             $lbl = $state !== '' ? $state : 'REGED';
-            return '<span class="os-presence">' . $dot . ' <span class="small text-muted">' . e($lbl) . '</span></span>';
+            return '<span class="os-presence" data-os-sip-live-cell>' . $dot . ' <span class="small text-muted" data-os-sip-live-ms>' . e($lbl) . '</span></span>';
         }
-        return '<span class="os-presence">' . $dot . ' <span class="small text-muted">offline</span></span>';
+        return '<span class="os-presence" data-os-sip-live-cell>' . $dot . ' <span class="small text-muted" data-os-sip-live-ms>offline</span></span>';
     }
     if (($f['name'] ?? '') === 'latency_ms') {
         if (is_array($v)) {
@@ -226,7 +226,11 @@ $ownerFilter = $ownerFilter ?? null;
                     <span class="small text-muted">Select rows below<?= $bulkDelete ? ', or delete everything that matches the current filter' : '' ?><?= $bulkPrefixUpdate ? '; or match dial codes like 1,1213' : '' ?>.</span>
                 </div>
         <?php endif; ?>
-        <div class="os-table-scroll">
+        <?php
+        $sipLivePollUrl = is_string($sipLivePollUrl ?? null) ? (string) $sipLivePollUrl : '';
+        $sipLiveEnabled = $sipLivePollUrl !== '' && ($base ?? '') === '/sip-users';
+        ?>
+        <div class="os-table-scroll"<?= $sipLiveEnabled ? ' data-os-sip-live data-url="' . e($sipLivePollUrl) . '" data-interval="5000"' : '' ?>>
             <table class="os-table">
                 <colgroup>
                     <?php if ($showBulk): ?><col style="width:2.25rem"><?php endif; ?>
@@ -246,7 +250,7 @@ $ownerFilter = $ownerFilter ?? null;
                 </thead>
                 <tbody>
                 <?php foreach ($result['rows'] as $row): ?>
-                    <tr>
+                    <tr<?= $sipLiveEnabled ? ' data-os-sip-live-row data-id="' . e((string) (int) ($row['id'] ?? 0)) . '"' : '' ?>>
                         <?php if ($showBulk): ?>
                             <td><input type="checkbox" class="form-check-input os-bulk-id" name="ids[]" value="<?= e((string) $row['id']) ?>" form="os-bulk-form" aria-label="Select <?= e((string) $row['id']) ?>"></td>
                         <?php endif; ?>

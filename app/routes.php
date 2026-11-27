@@ -96,6 +96,7 @@ $router->group('', ['auth', 'tenant', 'features', 'csrf'], function (Router $r) 
     $r->get('/api/live/host', [$live, 'host'], [$STAFF]);
     $r->get('/api/live/concurrent', [$live, 'concurrent'], [$role(Menu::SIP_USERS)]);
     $r->get('/api/live/dial-stats', [$live, 'dialStats'], [$role(Menu::SIP_USERS)]);
+    $r->get('/api/live/sip-presence', [$live, 'sipPresence'], [$role(Menu::SIP_USERS)]);
 
     // Clients — Magnus Users (+ legacy /customers redirects)
     $users = new CustomerController();
@@ -114,6 +115,7 @@ $router->group('', ['auth', 'tenant', 'features', 'csrf'], function (Router $r) 
     $callsOnline = new CallsOnlineController();
     $r->get('/calls-online', [$callsOnline, 'index'], [$role(Menu::SIP_USERS)]);
     $r->post('/calls-online/hangup', [$callsOnline, 'hangup'], [$role(Menu::SIP_USERS)]);
+    $r->post('/calls-online/hangup-bulk', [$callsOnline, 'hangupBulk'], [$role(Menu::SIP_USERS)]);
     $r->post('/calls-online/monitor', [$callsOnline, 'monitor'], [$STAFF]);
     $r->post('/calls-online/monitor-ext', [$callsOnline, 'saveMonitorExt'], [$STAFF]);
     $dialLab = new DialLabController();

@@ -8,6 +8,7 @@ use Ownswitch\Http\Request;
 use Ownswitch\Http\Response;
 use Ownswitch\Services\Reports\ConcurrentCallsService;
 use Ownswitch\Services\Reports\LiveDialStatsService;
+use Ownswitch\Services\Sip\SipPresenceService;
 use Ownswitch\Services\System\HostMetricsService;
 
 /** JSON endpoints for realtime dashboard widgets (10s poll). */
@@ -46,5 +47,58 @@ final class LiveMetricsController extends BaseController
             return Response::json(['error' => 'bad sip'], 400);
         }
         return Response::json((new LiveDialStatsService($this->db()))->snapshot($sip !== '' ? strtolower($sip) : null));
+    }
+
+    /**
+     * Realtime SIP Live column: OPTIONS RTT from this switch to each peer IP (IP AUTH)
+     * or usrloc latency for dynamic REGISTER peers.
+     *
+     * Query: id=123 (optional single account) or ids=1,2,3
+     */
+    public function sipPresence(Request $r, array $p = []): Response
+    {
+        $scope = $this->scope($r);
+        $idQ = trim((string) $r->query('id', ''));
+        $idsQ = trim((string) $r->query('ids', ''));
+        $ids = [];
+        if ($idQ !== '' && ctype_digit($idQ)) {
+            $ids[] = (int) $idQ;
+        }
+        if ($idsQ !== '') {
+            foreach (explode(',', $idsQ) as $part) {
+                $part = trim($part);
+                if (ctype_digit($part)) {
+                    $ids[] = (int) $part;
+                }
+            }
+        }
+        $ids = array_values(array_unique(array_filter($ids, static fn (int $i): bool => $i > 0)));
+
+        $sql = 'SELECT * FROM sip_accounts WHERE status = \'active\'';
+        $params = [];
+        if ($ids !== []) {
+            $in = implode(',', array_fill(0, count($ids), '?'));
+            $sql .= " AND id IN ({$in})";
+            $params = $ids;
+        } else {
+            $sql .= ' ORDER BY id DESC LIMIT 100';
+        }
+        if ($scope->isCustomerRole()) {
+            $cid = (int) ($scope->customerId ?? 0);
+            $sql .= ' AND customer_id = ?';
+            $params[] = $cid;
+        } elseif ($scope->role === 'reseller') {
+            $sql .= ' AND customer_id IN (SELECT id FROM customers WHERE reseller_id = ?)';
+            $params[] = (int) ($scope->resellerId ?? 0);
+        }
+
+        $st = $this->db()->prepare($sql);
+        $st->execute($params);
+        $rows = $st->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+        $items = (new SipPresenceService())->forAccounts($rows);
+        return Response::json([
+            'ts' => time(),
+            'items' => $items,
+        ]);
     }
 }

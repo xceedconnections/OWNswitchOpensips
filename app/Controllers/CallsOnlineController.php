@@ -210,6 +210,116 @@ final class CallsOnlineController extends BaseController
         );
     }
 
+    /**
+     * Hang up selected calls, all visible (filtered) calls, or every live call (staff).
+     * POST scope=selected|filtered|all ; selected uses callids[] / dialog_ids[].
+     */
+    public function hangupBulk(Request $r, array $p = []): Response
+    {
+        $scope = strtolower(trim((string) $r->input('scope', 'selected')));
+        if (!in_array($scope, ['selected', 'filtered', 'all'], true)) {
+            $scope = 'selected';
+        }
+        $filterUser = trim((string) $r->input('user', $r->query('user', '')));
+        $refresh = (int) $r->input('refresh', $r->query('refresh', 4));
+        if (!in_array($refresh, [4, 10, 15, 30], true)) {
+            $refresh = 4;
+        }
+        $redirectQs = http_build_query(array_filter([
+            'user' => $filterUser !== '' ? $filterUser : null,
+            'refresh' => (string) $refresh,
+        ]));
+        $redirectTo = '/calls-online' . ($redirectQs !== '' ? '?' . $redirectQs : '');
+
+        $isStaff = $this->scope($r)->isGlobal() || $this->scope($r)->isStaff();
+        if ($scope === 'all' && !$isStaff) {
+            return $this->redirect($r, $redirectTo, 'Only staff can hang up all calls.', 'danger');
+        }
+
+        $loadFilter = $scope === 'all' ? null : ($filterUser !== '' ? $filterUser : null);
+        [$calls] = $this->loadCalls($r, $loadFilter);
+
+        if ($scope === 'selected') {
+            $wantCallIds = [];
+            $rawIds = $r->input('callids', []);
+            if (!is_array($rawIds)) {
+                $rawIds = $rawIds !== '' && $rawIds !== null ? [(string) $rawIds] : [];
+            }
+            foreach ($rawIds as $id) {
+                $id = trim((string) $id);
+                if ($id !== '' && strlen($id) <= 256 && preg_match('/^[\x21-\x7E]+$/', $id)) {
+                    $wantCallIds[strtolower($id)] = $id;
+                }
+            }
+            $wantDialogs = [];
+            $rawDlg = $r->input('dialog_ids', []);
+            if (!is_array($rawDlg)) {
+                $rawDlg = $rawDlg !== '' && $rawDlg !== null ? [(string) $rawDlg] : [];
+            }
+            foreach ($rawDlg as $id) {
+                $id = trim((string) $id);
+                if ($id !== '' && preg_match('/^[A-Za-z0-9._:@-]+$/', $id)) {
+                    $wantDialogs[$id] = true;
+                }
+            }
+            if ($wantCallIds === [] && $wantDialogs === []) {
+                return $this->redirect($r, $redirectTo, 'Select at least one call to hang up.', 'warning');
+            }
+            $calls = array_values(array_filter($calls, static function (array $c) use ($wantCallIds, $wantDialogs): bool {
+                $cid = strtolower(trim((string) ($c['callid'] ?? '')));
+                $did = trim((string) ($c['dialog'] ?? ''));
+                return ($cid !== '' && isset($wantCallIds[$cid])) || ($did !== '' && isset($wantDialogs[$did]));
+            }));
+        }
+
+        if ($calls === []) {
+            return $this->redirect($r, $redirectTo, 'No matching live calls to hang up.', 'warning');
+        }
+
+        $prov = OpensipsProvisioner::fromConfig();
+        $ok = 0;
+        $fail = 0;
+        $lab = new LabDialogService($this->db());
+        foreach ($calls as $c) {
+            $callId = trim((string) ($c['callid'] ?? ''));
+            $dialogId = trim((string) ($c['dialog'] ?? ''));
+            $fromTag = trim((string) ($c['from_tag'] ?? ''));
+            if (str_starts_with($callId, 'lab-') || str_starts_with($dialogId, 'lab:')) {
+                if ($lab->endByCallid($callId)) {
+                    $ok++;
+                } else {
+                    $fail++;
+                }
+                continue;
+            }
+            if (!$prov->enabled()) {
+                $fail++;
+                continue;
+            }
+            $res = $prov->endDialog(
+                $callId,
+                $fromTag !== '' ? $fromTag : null,
+                $dialogId !== '' ? $dialogId : null
+            );
+            if (!empty($res['ok'])) {
+                $ok++;
+            } else {
+                $fail++;
+            }
+        }
+
+        $who = $scope === 'all'
+            ? 'all calls'
+            : ($scope === 'filtered'
+                ? ($filterUser !== '' ? 'filtered user calls' : 'all listed calls')
+                : 'selected calls');
+        $msg = "Hung up {$ok} {$who}.";
+        if ($fail > 0) {
+            $msg .= " {$fail} failed.";
+        }
+        return $this->redirect($r, $redirectTo, $msg, $fail > 0 && $ok === 0 ? 'danger' : ($fail > 0 ? 'warning' : 'success'));
+    }
+
     /** @return array{0:list<array<string,mixed>>,1:?string} */
     private function loadCalls(Request $r, ?string $filterUser): array
     {
