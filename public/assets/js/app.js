@@ -61,6 +61,21 @@
         sel.addEventListener('change', function () { if (sel.form) { sel.form.submit(); } });
     });
 
+    // Tariff import: toggle CSV vs custom billing-increment panes (CSP-safe).
+    document.querySelectorAll('form[data-tariff-import-map]').forEach(function (form) {
+        var mode = form.querySelector('[data-inc-mode]');
+        var custom = form.querySelector('[data-inc-custom]');
+        var csv = form.querySelector('[data-inc-csv]');
+        if (!mode) { return; }
+        var sync = function () {
+            var v = mode.value;
+            if (custom) { custom.hidden = v !== 'custom'; }
+            if (csv) { csv.hidden = v !== 'csv'; }
+        };
+        mode.addEventListener('change', sync);
+        sync();
+    });
+
     // Billing → Refills: two-card UI — refill type toggles user vs provider fields (CSP-safe).
     (function () {
         var form = document.querySelector('form[data-refill-form]');

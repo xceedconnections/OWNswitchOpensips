@@ -22,7 +22,30 @@ final class TariffCsvService
         'connect_fee', 'status', 'effective_from', 'effective_to',
     ];
 
+    /** Import mapping fields (includes optional combined billing_increment column). */
+    public const IMPORT_FIELDS = [
+        'prefix' => 'Prefix',
+        'rate' => 'Rate',
+        'destination' => 'Destination',
+        'billing_increment' => 'Increment column (e.g. 6/6)',
+        'initial_increment' => 'Initial increment (sec)',
+        'subsequent_increment' => 'Subsequent increment (sec)',
+        'connect_fee' => 'Connect fee',
+        'status' => 'Status',
+        'effective_from' => 'Effective from',
+        'effective_to' => 'Effective to',
+    ];
+
     public const REQUIRED = ['prefix', 'rate'];
+
+    /** Preset billing increments shown in the import UI (initial/subsequent). */
+    public const INCREMENT_PRESETS = [
+        '1/1' => [1, 1],
+        '6/6' => [6, 6],
+        '12/6' => [12, 6],
+        '30/6' => [30, 6],
+        '60/60' => [60, 60],
+    ];
 
     public function __construct(private PDO $db)
     {
@@ -63,12 +86,19 @@ final class TariffCsvService
 
     /**
      * @param array<string,string> $map field => source header
+     * @param array{initial:?int,subsequent:?int}|null $defaultInc applied when row has no increments
      * @return array{ok:bool,errors:list<string>,warnings:list<string>,rows:list<array<string,mixed>>,duplicates:list<string>}
      */
-    public function previewMapped(string $kind, int $ownerId, array $headers, array $dataRows, array $map): array
-    {
+    public function previewMapped(
+        string $kind,
+        int $ownerId,
+        array $headers,
+        array $dataRows,
+        array $map,
+        ?array $defaultInc = null
+    ): array {
         $mapped = SpreadsheetReader::mapRows($headers, $dataRows, $map);
-        return $this->previewRows($mapped);
+        return $this->previewRows($mapped, $defaultInc);
     }
 
     /**
@@ -86,15 +116,20 @@ final class TariffCsvService
 
     /**
      * @param list<array<string,string>> $mapped
+     * @param array{initial:?int,subsequent:?int}|null $defaultInc forced or fallback increments
      * @return array{ok:bool,errors:list<string>,warnings:list<string>,rows:list<array<string,mixed>>,duplicates:list<string>}
      */
-    public function previewRows(array $mapped): array
+    public function previewRows(array $mapped, ?array $defaultInc = null): array
     {
         $errors = [];
         $warnings = [];
         $rows = [];
         $seen = [];
         $duplicates = [];
+        $forceInc = $defaultInc !== null
+            && ($defaultInc['initial'] ?? null) !== null
+            && ($defaultInc['subsequent'] ?? null) !== null
+            && !empty($defaultInc['force']);
         foreach ($mapped as $i => $assoc) {
             $lineNo = $i + 2;
             $prefix = preg_replace('/\D+/', '', (string) ($assoc['prefix'] ?? '')) ?? '';
@@ -128,12 +163,12 @@ final class TariffCsvService
             } catch (\Throwable $e) {
                 $errors[] = "Row {$lineNo}: " . $e->getMessage();
             }
-            foreach (['initial_increment', 'subsequent_increment'] as $inc) {
-                $v = $assoc[$inc] ?? '';
-                if ($v !== '' && $v !== null && (int) $v <= 0) {
-                    $errors[] = "Row {$lineNo}: {$inc} must be a positive integer";
-                }
+
+            [$initial, $subsequent, $incErr] = $this->resolveIncrements($assoc, $defaultInc, $forceInc);
+            if ($incErr !== null) {
+                $errors[] = "Row {$lineNo}: {$incErr}";
             }
+
             $destination = trim((string) ($assoc['destination'] ?? ''));
             // NPA/NXX imports often omit destination — fill from area_codes when possible.
             if ($destination === '') {
@@ -143,8 +178,8 @@ final class TariffCsvService
                 'prefix' => $prefix,
                 'destination' => $destination,
                 'rate' => $rate,
-                'initial_increment' => (string) ($assoc['initial_increment'] ?? ''),
-                'subsequent_increment' => (string) ($assoc['subsequent_increment'] ?? ''),
+                'initial_increment' => $initial !== null ? (string) $initial : '',
+                'subsequent_increment' => $subsequent !== null ? (string) $subsequent : '',
                 'connect_fee' => (string) ($assoc['connect_fee'] ?? ''),
                 'status' => $status,
                 'effective_from' => (string) ($assoc['effective_from'] ?? ''),
@@ -161,6 +196,83 @@ final class TariffCsvService
             'rows' => $rows,
             'duplicates' => $duplicates,
         ];
+    }
+
+    /**
+     * Resolve initial/subsequent from forced preset, slash column (6/6), separate columns, or defaults.
+     *
+     * @param array<string,string> $assoc
+     * @param array{initial:?int,subsequent:?int,force?:bool}|null $defaultInc
+     * @return array{0:?int,1:?int,2:?string}
+     */
+    private function resolveIncrements(array $assoc, ?array $defaultInc, bool $forceInc): array
+    {
+        if ($forceInc && $defaultInc !== null) {
+            $a = (int) ($defaultInc['initial'] ?? 0);
+            $b = (int) ($defaultInc['subsequent'] ?? 0);
+            if ($a <= 0 || $b <= 0) {
+                return [null, null, 'billing increment must be positive (e.g. 30/1)'];
+            }
+            return [$a, $b, null];
+        }
+
+        $slash = trim((string) ($assoc['billing_increment'] ?? ''));
+        if ($slash === '') {
+            $slash = trim((string) ($assoc['initial_increment'] ?? ''));
+            if ($slash !== '' && !str_contains($slash, '/')) {
+                $slash = '';
+            }
+        }
+        if ($slash !== '' && str_contains($slash, '/')) {
+            $parsed = self::parseIncrementPair($slash);
+            if ($parsed === null) {
+                return [null, null, 'increment must look like 1/1, 6/6, or 30/1'];
+            }
+            return [$parsed[0], $parsed[1], null];
+        }
+
+        $initialRaw = trim((string) ($assoc['initial_increment'] ?? ''));
+        $subRaw = trim((string) ($assoc['subsequent_increment'] ?? ''));
+        $initial = $initialRaw !== '' ? (int) $initialRaw : null;
+        $subsequent = $subRaw !== '' ? (int) $subRaw : null;
+        if ($initial !== null && $initial <= 0) {
+            return [null, null, 'initial_increment must be a positive integer'];
+        }
+        if ($subsequent !== null && $subsequent <= 0) {
+            return [null, null, 'subsequent_increment must be a positive integer'];
+        }
+
+        if (($initial === null || $subsequent === null) && $defaultInc !== null) {
+            $initial = $initial ?? (isset($defaultInc['initial']) ? (int) $defaultInc['initial'] : null);
+            $subsequent = $subsequent ?? (isset($defaultInc['subsequent']) ? (int) $defaultInc['subsequent'] : null);
+        }
+
+        // Sensible default when CSV has only prefix+rate.
+        if ($initial === null && $subsequent === null) {
+            return [1, 1, null];
+        }
+        if ($initial === null) {
+            $initial = $subsequent;
+        }
+        if ($subsequent === null) {
+            $subsequent = $initial;
+        }
+        return [$initial, $subsequent, null];
+    }
+
+    /** @return array{0:int,1:int}|null */
+    public static function parseIncrementPair(string $raw): ?array
+    {
+        $raw = trim($raw);
+        if (!preg_match('#^(\d+)\s*/\s*(\d+)$#', $raw, $m)) {
+            return null;
+        }
+        $a = (int) $m[1];
+        $b = (int) $m[2];
+        if ($a <= 0 || $b <= 0 || $a > 3600 || $b > 3600) {
+            return null;
+        }
+        return [$a, $b];
     }
 
     /** @param list<array<string,mixed>> $rows */

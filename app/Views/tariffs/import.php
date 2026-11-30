@@ -91,19 +91,31 @@ $exportHref = $hasOwner
     <?php endif; ?>
 <?php endif; ?>
 
-<?php if (in_array($step, ['map', 'preview'], true) && $token): ?>
-<form method="post" action="<?= e(url($step === 'preview' && !empty($preview['ok']) ? '/tariffs/import/commit' : '/tariffs/import/preview')) ?>" class="os-panel p-3 p-md-4 mb-3">
+<?php if (in_array($step, ['map', 'preview'], true) && $token):
+    $fieldLabels = $fieldLabels ?? [];
+    $incrementMode = (string) ($increment_mode ?? '1/1');
+    $customIncrement = (string) ($custom_increment ?? '30/1');
+    $incrementPresets = $incrementPresets ?? ['1/1', '6/6', '12/6', '30/6', '60/60'];
+    $coreFields = ['prefix', 'rate', 'destination'];
+    $incMapFields = ['billing_increment', 'initial_increment', 'subsequent_increment'];
+    $extraFields = ['connect_fee', 'status', 'effective_from', 'effective_to'];
+    $previewOk = $step === 'preview' && is_array($preview) && !empty($preview['ok']);
+    ?>
+<form method="post" action="<?= e(url($previewOk ? '/tariffs/import/commit' : '/tariffs/import/preview')) ?>" class="os-panel p-3 p-md-4 mb-3" data-tariff-import-map>
     <?= csrf_field() ?>
     <input type="hidden" name="kind" value="<?= e($kind) ?>">
     <input type="hidden" name="owner_id" value="<?= (int) $owner_id ?>">
     <input type="hidden" name="token" value="<?= e($token) ?>">
     <p class="small text-muted mb-3"><?= e((string) $row_count) ?> data row(s) · <?= e($ownerLabel) ?>
         <strong><?= e($ownerName !== '' ? $ownerName : ('#' . (int) $owner_id)) ?></strong>
-        · map each Ownswitch field to a column from your file</p>
-    <div class="row g-2">
-        <?php foreach ($fields as $f): ?>
+        · map file columns, then set billing increment</p>
+
+    <?php if (!$previewOk): ?>
+    <div class="os-form-section-kicker mb-2">Column mapping</div>
+    <div class="row g-2 mb-3">
+        <?php foreach (array_merge($coreFields, $extraFields) as $f): ?>
             <div class="col-md-6 col-lg-4">
-                <label class="form-label small mb-0"><?= e($f) ?><?= in_array($f, $required, true) ? ' <span class="text-danger">*</span>' : '' ?></label>
+                <label class="form-label small mb-0"><?= e((string) ($fieldLabels[$f] ?? $f)) ?><?= in_array($f, $required, true) ? ' <span class="text-danger">*</span>' : '' ?></label>
                 <select name="map_<?= e($f) ?>" class="form-select form-select-sm">
                     <option value="">— skip —</option>
                     <?php foreach ($headers as $h): ?>
@@ -113,30 +125,65 @@ $exportHref = $hasOwner
             </div>
         <?php endforeach; ?>
     </div>
+
+    <div class="os-form-section-kicker mb-2">Billing increment</div>
+    <div class="row g-2 align-items-end mb-2">
+        <div class="col-md-5">
+            <label class="form-label small mb-0" for="increment_mode">Apply to all imported rows</label>
+            <select name="increment_mode" id="increment_mode" class="form-select form-select-sm" data-inc-mode>
+                <option value="csv"<?= $incrementMode === 'csv' ? ' selected' : '' ?>>From CSV columns</option>
+                <?php foreach ($incrementPresets as $preset): ?>
+                    <option value="<?= e((string) $preset) ?>"<?= $incrementMode === (string) $preset ? ' selected' : '' ?>><?= e((string) $preset) ?> seconds</option>
+                <?php endforeach; ?>
+                <option value="custom"<?= $incrementMode === 'custom' ? ' selected' : '' ?>>Custom (e.g. 30/1)</option>
+            </select>
+        </div>
+        <div class="col-md-4" data-inc-custom<?= $incrementMode === 'custom' ? '' : ' hidden' ?>>
+            <label class="form-label small mb-0" for="custom_increment">Custom initial/subsequent</label>
+            <input type="text" class="form-control form-control-sm os-mono" name="custom_increment" id="custom_increment"
+                   value="<?= e($customIncrement) ?>" placeholder="30/1" pattern="\d+\s*/\s*\d+" inputmode="numeric">
+            <div class="form-text">Format: initial/subsequent seconds (example <span class="os-mono">30/1</span>)</div>
+        </div>
+    </div>
+    <div class="row g-2 mb-3" data-inc-csv<?= $incrementMode === 'csv' ? '' : ' hidden' ?>>
+        <?php foreach ($incMapFields as $f): ?>
+            <div class="col-md-6 col-lg-4">
+                <label class="form-label small mb-0"><?= e((string) ($fieldLabels[$f] ?? $f)) ?></label>
+                <select name="map_<?= e($f) ?>" class="form-select form-select-sm">
+                    <option value="">— skip —</option>
+                    <?php foreach ($headers as $h): ?>
+                        <option value="<?= e($h) ?>"<?= (($map[$f] ?? '') === $h) ? ' selected' : '' ?>><?= e($h) ?></option>
+                    <?php endforeach; ?>
+                </select>
+            </div>
+        <?php endforeach; ?>
+        <div class="col-12"><div class="form-text">Map a single column like <span class="os-mono">6/6</span>, or separate initial/subsequent columns. Missing values default to 1/1.</div></div>
+    </div>
+
     <?php if ($sample): ?>
-        <p class="form-text mt-3 mb-1">Sample rows</p>
+        <p class="form-text mt-1 mb-1">Sample rows from your file</p>
         <div class="table-responsive mb-3"><table class="table table-sm table-bordered mb-0"><thead><tr><?php foreach ($headers as $h): ?><th class="small"><?= e($h) ?></th><?php endforeach; ?></tr></thead>
             <tbody><?php foreach ($sample as $row): ?><tr><?php foreach ($headers as $i => $_): ?><td class="small os-mono"><?= e((string) ($row[$i] ?? '')) ?></td><?php endforeach; ?></tr><?php endforeach; ?></tbody></table></div>
     <?php endif; ?>
-    <?php if ($step === 'preview' && is_array($preview)): ?>
-        <?php if (!$preview['ok']): ?>
-            <ul class="text-danger"><?php foreach ($preview['errors'] as $err): ?><li><?= e($err) ?></li><?php endforeach; ?></ul>
-            <button class="btn btn-primary btn-sm" type="submit" formaction="<?= e(url('/tariffs/import/preview')) ?>">Re-validate</button>
-        <?php else: ?>
-            <p class="text-success">Ready to import <?= e((string) count($preview['rows'])) ?> row(s) into <?= e($ownerName !== '' ? $ownerName : $ownerLabel) ?>.</p>
-            <?php foreach ($map as $f => $h): ?><input type="hidden" name="map_<?= e($f) ?>" value="<?= e($h) ?>"><?php endforeach; ?>
-            <button class="btn btn-success btn-sm me-2" type="submit" data-once>Commit import</button>
-            <button class="btn btn-outline-secondary btn-sm" type="submit" formaction="<?= e(url('/tariffs/import/preview')) ?>">Re-validate</button>
-        <?php endif; ?>
+    <?php if ($step === 'preview' && is_array($preview) && empty($preview['ok'])): ?>
+        <ul class="text-danger"><?php foreach ($preview['errors'] as $err): ?><li><?= e($err) ?></li><?php endforeach; ?></ul>
+    <?php endif; ?>
+        <button class="btn btn-primary btn-sm mt-2" type="submit">Validate</button>
+        <a class="btn btn-outline-secondary btn-sm mt-2" href="<?= e(url('/tariffs/import?kind=' . rawurlencode($kind) . '&owner_id=' . (int) $owner_id)) ?>">Cancel</a>
+    <?php else: ?>
+        <?php foreach ($map as $f => $h): ?><input type="hidden" name="map_<?= e($f) ?>" value="<?= e((string) $h) ?>"><?php endforeach; ?>
+        <input type="hidden" name="increment_mode" value="<?= e($incrementMode) ?>">
+        <input type="hidden" name="custom_increment" value="<?= e($customIncrement) ?>">
+        <p class="text-success">Ready to import <?= e((string) count($preview['rows'])) ?> row(s) into <?= e($ownerName !== '' ? $ownerName : $ownerLabel) ?>
+            · increment <?= e($incrementMode === 'custom' ? $customIncrement : ($incrementMode === 'csv' ? 'from CSV' : $incrementMode)) ?>.</p>
+        <button class="btn btn-success btn-sm me-2" type="submit" data-once>Commit import</button>
+        <button class="btn btn-outline-secondary btn-sm" type="submit" formaction="<?= e(url('/tariffs/import/preview')) ?>">Back to mapping</button>
         <?php if (!empty($preview['rows'])): ?>
             <div class="table-responsive mt-3"><table class="table table-sm table-striped"><thead><tr><?php foreach (['prefix','destination','rate','initial_increment','subsequent_increment','connect_fee','status'] as $h): ?><th><?= e($h) ?></th><?php endforeach; ?></tr></thead>
                 <tbody><?php foreach (array_slice($preview['rows'], 0, 40) as $row): ?>
                     <tr><?php foreach (['prefix','destination','rate','initial_increment','subsequent_increment','connect_fee','status'] as $h): ?><td class="os-mono small"><?= e((string) ($row[$h] ?? '')) ?></td><?php endforeach; ?></tr>
                 <?php endforeach; ?></tbody></table></div>
         <?php endif; ?>
-    <?php else: ?>
-        <button class="btn btn-primary btn-sm mt-3" type="submit">Validate</button>
-        <a class="btn btn-outline-secondary btn-sm mt-3" href="<?= e(url('/tariffs/import?kind=' . rawurlencode($kind) . '&owner_id=' . (int) $owner_id)) ?>">Cancel</a>
     <?php endif; ?>
 </form>
 <?php endif; ?>

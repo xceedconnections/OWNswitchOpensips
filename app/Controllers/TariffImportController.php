@@ -29,6 +29,8 @@ final class TariffImportController extends BaseController
             'sample' => [],
             'row_count' => 0,
             'preview' => null,
+            'increment_mode' => '1/1',
+            'custom_increment' => '30/1',
         ]);
     }
 
@@ -49,6 +51,8 @@ final class TariffImportController extends BaseController
                 'sample' => [],
                 'row_count' => 0,
                 'preview' => null,
+                'increment_mode' => '1/1',
+                'custom_increment' => '30/1',
             ], 422);
         }
         $csv = (new TariffCsvService($this->db()))->exportCsv($kind, $ownerId);
@@ -65,7 +69,11 @@ final class TariffImportController extends BaseController
         $kind = $this->kind($r->input('kind', 'customer'));
         $ownerId = (int) $r->input('owner_id', '0');
         $owners = $this->owners($kind);
-        $vars = $this->baseVars($kind, $ownerId, $owners) + ['preview' => null];
+        $vars = $this->baseVars($kind, $ownerId, $owners) + [
+            'preview' => null,
+            'increment_mode' => '1/1',
+            'custom_increment' => '30/1',
+        ];
         if ($ownerId <= 0 || !isset($owners[$ownerId])) {
             return $this->view('tariffs/import', $vars + [
                 'step' => 'upload',
@@ -90,10 +98,10 @@ final class TariffImportController extends BaseController
                 'row_count' => 0,
             ], 422);
         }
-        $map = SpreadsheetReader::guessMap(TariffCsvService::HEADERS, $stored['headers']);
+        $map = SpreadsheetReader::guessMap(array_keys(TariffCsvService::IMPORT_FIELDS), $stored['headers']);
         return $this->view('tariffs/import', $vars + [
             'step' => 'map',
-            'flash' => 'Map your columns, then validate. Target: ' . $owners[$ownerId],
+            'flash' => 'Map columns for ' . $owners[$ownerId] . ', choose billing increment, then validate.',
             'token' => $stored['token'],
             'headers' => $stored['headers'],
             'map' => $map,
@@ -104,12 +112,26 @@ final class TariffImportController extends BaseController
 
     public function preview(Request $r): Response
     {
+        return $this->runMapped($r, false);
+    }
+
+    public function commit(Request $r): Response
+    {
+        return $this->runMapped($r, true);
+    }
+
+    private function runMapped(Request $r, bool $commit): Response
+    {
         $kind = $this->kind($r->input('kind', 'customer'));
         $ownerId = (int) $r->input('owner_id', '0');
         $token = (string) $r->input('token', '');
         $map = $this->readMap($r);
+        [$incMode, $customInc, $defaultInc, $incError] = $this->readIncrements($r);
         $owners = $this->owners($kind);
-        $vars = $this->baseVars($kind, $ownerId, $owners);
+        $vars = $this->baseVars($kind, $ownerId, $owners) + [
+            'increment_mode' => $incMode,
+            'custom_increment' => $customInc,
+        ];
         if ($ownerId <= 0 || !isset($owners[$ownerId])) {
             return $this->view('tariffs/import', $vars + [
                 'step' => 'upload',
@@ -117,6 +139,18 @@ final class TariffImportController extends BaseController
                 'token' => null,
                 'headers' => [],
                 'map' => [],
+                'sample' => [],
+                'row_count' => 0,
+                'preview' => null,
+            ], 422);
+        }
+        if ($incError !== null) {
+            return $this->view('tariffs/import', $vars + [
+                'step' => 'map',
+                'flash' => $incError,
+                'token' => $token,
+                'headers' => [],
+                'map' => $map,
                 'sample' => [],
                 'row_count' => 0,
                 'preview' => null,
@@ -140,7 +174,7 @@ final class TariffImportController extends BaseController
             if (($map[$req] ?? '') === '') {
                 return $this->view('tariffs/import', $vars + [
                     'step' => 'map',
-                    'flash' => "Map the required field: {$req}",
+                    'flash' => 'Map the required field: ' . (TariffCsvService::IMPORT_FIELDS[$req] ?? $req),
                     'token' => $token,
                     'headers' => $data['headers'],
                     'map' => $map,
@@ -150,7 +184,58 @@ final class TariffImportController extends BaseController
                 ], 422);
             }
         }
-        $preview = (new TariffCsvService($this->db()))->previewMapped($kind, $ownerId, $data['headers'], $data['rows'], $map);
+        $preview = (new TariffCsvService($this->db()))->previewMapped(
+            $kind,
+            $ownerId,
+            $data['headers'],
+            $data['rows'],
+            $map,
+            $defaultInc
+        );
+        if ($commit) {
+            if (!$preview['ok']) {
+                return $this->view('tariffs/import', $vars + [
+                    'step' => 'preview',
+                    'flash' => 'Validation failed.',
+                    'token' => $token,
+                    'headers' => $data['headers'],
+                    'map' => $map,
+                    'sample' => array_slice($data['rows'], 0, 5),
+                    'row_count' => count($data['rows']),
+                    'preview' => $preview,
+                ], 422);
+            }
+            try {
+                $n = (new TariffCsvService($this->db()))->importRows(
+                    $kind,
+                    $ownerId,
+                    $preview['rows'],
+                    (int) ($this->user($r)['id'] ?? 0)
+                );
+                ImportUploadStore::forget($token);
+                return $this->view('tariffs/import', $vars + [
+                    'step' => 'upload',
+                    'flash' => "Imported {$n} row(s) into {$owners[$ownerId]}.",
+                    'token' => null,
+                    'headers' => [],
+                    'map' => [],
+                    'sample' => [],
+                    'row_count' => 0,
+                    'preview' => null,
+                ]);
+            } catch (\Throwable $e) {
+                return $this->view('tariffs/import', $vars + [
+                    'step' => 'map',
+                    'flash' => 'Import failed: ' . $e->getMessage(),
+                    'token' => $token,
+                    'headers' => $data['headers'],
+                    'map' => $map,
+                    'sample' => array_slice($data['rows'], 0, 5),
+                    'row_count' => count($data['rows']),
+                    'preview' => null,
+                ], 422);
+            }
+        }
         return $this->view('tariffs/import', $vars + [
             'step' => 'preview',
             'flash' => $preview['ok']
@@ -165,63 +250,6 @@ final class TariffImportController extends BaseController
         ]);
     }
 
-    public function commit(Request $r): Response
-    {
-        $kind = $this->kind($r->input('kind', 'customer'));
-        $ownerId = (int) $r->input('owner_id', '0');
-        $token = (string) $r->input('token', '');
-        $map = $this->readMap($r);
-        $owners = $this->owners($kind);
-        $vars = $this->baseVars($kind, $ownerId, $owners);
-        if ($ownerId <= 0 || !isset($owners[$ownerId])) {
-            return $this->view('tariffs/import', $vars + [
-                'step' => 'upload',
-                'flash' => $kind === 'carrier' ? 'Select a provider.' : 'Select a customer plan.',
-                'token' => null,
-                'headers' => [],
-                'map' => [],
-                'sample' => [],
-                'row_count' => 0,
-                'preview' => null,
-            ], 422);
-        }
-        try {
-            $data = ImportUploadStore::load($token);
-            $preview = (new TariffCsvService($this->db()))->previewMapped($kind, $ownerId, $data['headers'], $data['rows'], $map);
-            if (!$preview['ok']) {
-                throw new \RuntimeException(implode('; ', $preview['errors']));
-            }
-            $n = (new TariffCsvService($this->db()))->importRows(
-                $kind,
-                $ownerId,
-                $preview['rows'],
-                (int) ($this->user($r)['id'] ?? 0)
-            );
-            ImportUploadStore::forget($token);
-            return $this->view('tariffs/import', $vars + [
-                'step' => 'upload',
-                'flash' => "Imported {$n} row(s) into {$owners[$ownerId]}.",
-                'token' => null,
-                'headers' => [],
-                'map' => [],
-                'sample' => [],
-                'row_count' => 0,
-                'preview' => null,
-            ]);
-        } catch (\Throwable $e) {
-            return $this->view('tariffs/import', $vars + [
-                'step' => 'map',
-                'flash' => 'Import failed: ' . $e->getMessage(),
-                'token' => $token,
-                'headers' => [],
-                'map' => $map,
-                'sample' => [],
-                'row_count' => 0,
-                'preview' => null,
-            ], 422);
-        }
-    }
-
     /**
      * @param array<int|string,string> $owners
      * @return array<string,mixed>
@@ -234,8 +262,10 @@ final class TariffImportController extends BaseController
             'owner_id' => $ownerId,
             'owners' => $owners,
             'owner_name' => $owners[$ownerId] ?? '',
-            'fields' => TariffCsvService::HEADERS,
+            'fields' => array_keys(TariffCsvService::IMPORT_FIELDS),
+            'fieldLabels' => TariffCsvService::IMPORT_FIELDS,
             'required' => TariffCsvService::REQUIRED,
+            'incrementPresets' => array_keys(TariffCsvService::INCREMENT_PRESETS),
         ];
     }
 
@@ -266,9 +296,37 @@ final class TariffImportController extends BaseController
     private function readMap(Request $r): array
     {
         $map = [];
-        foreach (TariffCsvService::HEADERS as $f) {
+        foreach (array_keys(TariffCsvService::IMPORT_FIELDS) as $f) {
             $map[$f] = trim((string) $r->input('map_' . $f, ''));
         }
         return $map;
+    }
+
+    /**
+     * @return array{0:string,1:string,2:?array{initial:int,subsequent:int,force:bool},3:?string}
+     */
+    private function readIncrements(Request $r): array
+    {
+        $mode = trim((string) $r->input('increment_mode', '1/1'));
+        $custom = trim((string) $r->input('custom_increment', '30/1'));
+        if ($custom === '') {
+            $custom = '30/1';
+        }
+        if ($mode === 'csv') {
+            // Use mapped CSV columns / slash column; fall back to 1/1 when missing.
+            return [$mode, $custom, ['initial' => 1, 'subsequent' => 1, 'force' => false], null];
+        }
+        if ($mode === 'custom') {
+            $parsed = TariffCsvService::parseIncrementPair($custom);
+            if ($parsed === null) {
+                return [$mode, $custom, null, 'Custom increment must look like 30/1 (initial/subsequent seconds).'];
+            }
+            return [$mode, $custom, ['initial' => $parsed[0], 'subsequent' => $parsed[1], 'force' => true], null];
+        }
+        if (isset(TariffCsvService::INCREMENT_PRESETS[$mode])) {
+            [$a, $b] = TariffCsvService::INCREMENT_PRESETS[$mode];
+            return [$mode, $custom, ['initial' => $a, 'subsequent' => $b, 'force' => true], null];
+        }
+        return ['1/1', $custom, ['initial' => 1, 'subsequent' => 1, 'force' => true], null];
     }
 }

@@ -216,10 +216,10 @@ final class SpreadsheetReader
     private static function promoteHeaderless(array $headers, array $rows): array
     {
         $known = [
-            'code', 'name', 'notes', 'note', 'prefix', 'destination', 'dest', 'rate', 'price',
+            'code', 'name', 'notes', 'note', 'prefix', 'destination', 'dest', 'rate', 'rates', 'price',
             'area', 'area_code', 'areacode', 'description', 'desc', 'city', 'npa', 'comment',
             'comments', 'country', 'region', 'location', 'initial_increment', 'subsequent_increment',
-            'connect_fee', 'status', 'effective_from', 'effective_to',
+            'billing_increment', 'increment', 'connect_fee', 'status', 'effective_from', 'effective_to',
         ];
         foreach ($headers as $h) {
             $key = strtolower(trim(preg_replace('/[^a-z0-9]+/i', '_', $h) ?? $h, '_'));
@@ -328,15 +328,16 @@ final class SpreadsheetReader
     public static function guessMap(array $fields, array $headers): array
     {
         $aliases = [
-            'prefix' => ['prefix', 'dialcode', 'dial_code', 'code', 'destinationcode', 'dst'],
+            'prefix' => ['prefix', 'prefixes', 'dialcode', 'dial_code', 'code', 'destinationcode', 'dst', 'npa', 'npaxx'],
             'code' => ['code', 'area_code', 'areacode', 'area', 'npa', 'prefix', 'dial_code', 'dialcode'],
             'name' => ['name', 'description', 'city', 'destination', 'region', 'location', 'desc'],
             'notes' => ['notes', 'note', 'comment', 'comments', 'remarks'],
-            'destination' => ['destination', 'dest', 'name', 'description', 'country', 'city'],
-            'rate' => ['rate', 'price', 'sell', 'sell_price', 'cost', 'buy', 'buy_price'],
-            'initial_increment' => ['initial_increment', 'initial', 'initblock', 'init_block', 'min_time'],
-            'subsequent_increment' => ['subsequent_increment', 'subsequent', 'billingblock', 'billing_block', 'increment'],
-            'connect_fee' => ['connect_fee', 'connection', 'connect', 'setup'],
+            'destination' => ['destination', 'dest', 'name', 'description', 'country', 'city', 'location', 'area'],
+            'rate' => ['rate', 'rates', 'price', 'prices', 'sell', 'sell_price', 'sellrate', 'cost', 'buy', 'buy_price', 'buyrate', 'amount'],
+            'billing_increment' => ['billing_increment', 'billing', 'increment', 'increments', 'bill_inc', 'i_s', 'is', 'block'],
+            'initial_increment' => ['initial_increment', 'initial', 'initblock', 'init_block', 'min_time', 'first_inc', 'init'],
+            'subsequent_increment' => ['subsequent_increment', 'subsequent', 'billingblock', 'billing_block', 'next_inc', 'inc'],
+            'connect_fee' => ['connect_fee', 'connection', 'connect', 'setup', 'connection_fee'],
             'status' => ['status', 'active', 'enabled'],
             'effective_from' => ['effective_from', 'from', 'start', 'valid_from'],
             'effective_to' => ['effective_to', 'to', 'end', 'valid_to'],
