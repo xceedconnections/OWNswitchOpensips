@@ -335,12 +335,12 @@ $router->group('', ['auth', 'tenant', 'features', 'csrf'], function (Router $r) 
     $r->get('/settings/feature-access', static fn () => Response::redirect(url('/settings/admin-access')));
     $r->post('/settings/feature-access', [$feat, 'update'], [$STAFF]);
     $userAccess = new UserAccessController();
-    $r->get('/settings/user-access', [$userAccess, 'index'], [$STAFF]);
-    $r->get('/settings/user-access/create', [$userAccess, 'create'], [$STAFF]);
-    $r->post('/settings/user-access', [$userAccess, 'store'], [$STAFF]);
-    $r->get('/settings/user-access/{id}/edit', [$userAccess, 'edit'], [$STAFF]);
-    $r->post('/settings/user-access/{id}', [$userAccess, 'update'], [$STAFF]);
-    $r->post('/settings/user-access/{id}/delete', [$userAccess, 'destroy'], [$STAFF]);
+    $r->get('/settings/user-access', [$userAccess, 'index'], [$role(Menu::RESELLER_UP)]);
+    $r->get('/settings/user-access/create', [$userAccess, 'create'], [$role(Menu::RESELLER_UP)]);
+    $r->post('/settings/user-access', [$userAccess, 'store'], [$role(Menu::RESELLER_UP)]);
+    $r->get('/settings/user-access/{id}/edit', [$userAccess, 'edit'], [$role(Menu::RESELLER_UP)]);
+    $r->post('/settings/user-access/{id}', [$userAccess, 'update'], [$role(Menu::RESELLER_UP)]);
+    $r->post('/settings/user-access/{id}/delete', [$userAccess, 'destroy'], [$role(Menu::RESELLER_UP)]);
     $docs = new DocsController();
     $r->get('/docs', [$docs, 'index'], [$STAFF]);
     $r->get('/docs/{slug}', [$docs, 'show'], [$STAFF]);
