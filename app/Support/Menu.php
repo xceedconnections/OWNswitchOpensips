@@ -61,7 +61,7 @@ final class Menu
             ]],
             ['Reports', [
                 ['CDR', '/cdrs', self::ALL],
-                ['Later CDR', '/reports/later-cdr', self::ALL],
+                ['Latest CDR', '/reports/latest-cdr', self::ALL],
                 ['CDR Reconciliation', '/reports/cdr-reconciliation', self::FINANCE],
                 ['Summary per Day', '/reports/summary-day', self::ALL],
                 ['Summary Day User', '/reports/summary-day-user', self::ALL],

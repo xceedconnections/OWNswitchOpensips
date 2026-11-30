@@ -85,11 +85,12 @@ final class CdrController extends BaseController
             'cdr' => $row,
             'showCost' => $this->scope($r)->isStaff(),
             'legs' => $legs,
+            'backUrl' => $this->safeCdrBackUrl($r),
         ]);
     }
 
     /**
-     * Later CDR — most recent 500 CDRs with pagination (no date filter required).
+     * Latest CDR — most recent 500 CDRs with pagination (no date filter required).
      */
     public function later(Request $r, array $p = []): Response
     {
@@ -110,6 +111,9 @@ final class CdrController extends BaseController
         } else {
             $res['pages'] = max(1, (int) ceil($res['total'] / $perPage));
         }
+        // Keep page in result for pagination + return links.
+        $res['page'] = $page;
+        $res['perPage'] = $perPage;
         $customers = [];
         if (!$scope->isCustomerRole()) {
             foreach ((new CustomerRepository($this->db()))->all($scope, [], 500, 'name') as $c) {
@@ -117,18 +121,31 @@ final class CdrController extends BaseController
             }
         }
         return $this->view('cdr/search', [
-            'title' => 'Later CDR',
+            'title' => 'Latest CDR',
             'result' => $res,
             'f' => $f,
             'customers' => $customers,
             'carriers' => [],
             'dispositions' => CdrSearchService::DISPOSITIONS,
             'showCost' => $scope->isStaff(),
-            'query' => ['sort' => 'setup_at', 'dir' => 'desc', 'page' => $page],
+            'query' => ['sort' => 'setup_at', 'dir' => 'desc', 'page' => (string) $page],
             'canDelete' => false,
             'laterCdr' => true,
-            'listBase' => '/reports/later-cdr',
+            'listBase' => '/reports/latest-cdr',
         ]);
+    }
+
+    /** Allow Back from CDR detail to Latest CDR (with page) or filtered CDR search. */
+    private function safeCdrBackUrl(Request $r): string
+    {
+        $ret = trim((string) $r->query('return', ''));
+        if ($ret === '' || str_contains($ret, '://') || str_starts_with($ret, '//') || !str_starts_with($ret, '/')) {
+            return '/cdrs';
+        }
+        if (!preg_match('#^/(cdrs|reports/latest-cdr|reports/later-cdr)(/|\?|$)#', $ret)) {
+            return '/cdrs';
+        }
+        return $ret;
     }
 
     public function export(Request $r, array $p = []): Response

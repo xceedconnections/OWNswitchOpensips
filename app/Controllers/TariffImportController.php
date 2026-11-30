@@ -23,17 +23,19 @@ final class TariffImportController extends BaseController
             'sample' => [],
             'row_count' => 0,
             'preview' => null,
-            'owners' => $this->owners((string) $r->query('kind', 'customer')),
+            'owners' => $this->owners($this->kind($r->query('kind', 'customer'))),
         ]);
     }
 
     public function export(Request $r): Response
     {
-        $kind = $r->query('kind', 'customer') === 'carrier' ? 'carrier' : 'customer';
+        $kind = $this->kind($r->query('kind', 'customer'));
         $ownerId = (int) $r->query('owner_id', '0');
         if ($ownerId <= 0) {
             return $this->view('tariffs/import', $this->baseVars($r, $kind, 0) + [
-                'step' => 'upload', 'flash' => 'Select a plan or provider to export.', 'token' => null,
+                'step' => 'upload',
+                'flash' => $kind === 'carrier' ? 'Select a provider to export.' : 'Select a rate plan to export.',
+                'token' => null,
                 'headers' => [], 'map' => [], 'sample' => [], 'row_count' => 0, 'preview' => null,
                 'owners' => $this->owners($kind),
             ], 422);
@@ -47,7 +49,7 @@ final class TariffImportController extends BaseController
 
     public function upload(Request $r): Response
     {
-        $kind = $r->input('kind', 'customer') === 'carrier' ? 'carrier' : 'customer';
+        $kind = $this->kind($r->input('kind', 'customer'));
         $ownerId = (int) $r->input('owner_id', '0');
         $vars = $this->baseVars($r, $kind, $ownerId) + ['owners' => $this->owners($kind), 'preview' => null];
         if ($ownerId <= 0) {
@@ -78,7 +80,7 @@ final class TariffImportController extends BaseController
 
     public function preview(Request $r): Response
     {
-        $kind = $r->input('kind', 'customer') === 'carrier' ? 'carrier' : 'customer';
+        $kind = $this->kind($r->input('kind', 'customer'));
         $ownerId = (int) $r->input('owner_id', '0');
         $token = (string) $r->input('token', '');
         $map = $this->readMap($r);
@@ -115,7 +117,7 @@ final class TariffImportController extends BaseController
 
     public function commit(Request $r): Response
     {
-        $kind = $r->input('kind', 'customer') === 'carrier' ? 'carrier' : 'customer';
+        $kind = $this->kind($r->input('kind', 'customer'));
         $ownerId = (int) $r->input('owner_id', '0');
         $token = (string) $r->input('token', '');
         $map = $this->readMap($r);
@@ -143,13 +145,21 @@ final class TariffImportController extends BaseController
     /** @return array<string,mixed> */
     private function baseVars(Request $r, ?string $kind = null, ?int $ownerId = null): array
     {
+        $resolved = $kind ?? $this->kind($r->query('kind', 'customer'));
         return [
-            'title' => 'Tariff import / export',
-            'kind' => $kind ?? ((string) $r->query('kind', 'customer') === 'carrier' ? 'carrier' : 'customer'),
+            'title' => $resolved === 'carrier' ? 'Import provider rates' : 'Import customer tariffs',
+            'kind' => $resolved,
             'owner_id' => $ownerId ?? (int) $r->query('owner_id', '0'),
             'fields' => TariffCsvService::HEADERS,
             'required' => TariffCsvService::REQUIRED,
         ];
+    }
+
+    /** Normalize kind — accept provider as alias for carrier. */
+    private function kind(mixed $raw): string
+    {
+        $k = strtolower(trim((string) $raw));
+        return in_array($k, ['carrier', 'provider', 'providers'], true) ? 'carrier' : 'customer';
     }
 
     /** @return array<int|string,string> */
@@ -157,12 +167,13 @@ final class TariffImportController extends BaseController
     {
         $o = [];
         if ($kind === 'carrier') {
+            // Provider Rates import targets carriers by display name.
             foreach ($this->db()->query('SELECT id, name FROM carriers ORDER BY name LIMIT 500')->fetchAll() as $c) {
-                $o[(int) $c['id']] = $c['name'];
+                $o[(int) $c['id']] = (string) $c['name'];
             }
         } else {
             foreach ($this->db()->query('SELECT id, name FROM rate_plans ORDER BY name LIMIT 500')->fetchAll() as $c) {
-                $o[(int) $c['id']] = $c['name'];
+                $o[(int) $c['id']] = (string) $c['name'];
             }
         }
         return $o;

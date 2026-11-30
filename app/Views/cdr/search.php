@@ -12,6 +12,14 @@ $exportBase['dir'] = $dir;
 $csvQs = http_build_query($exportBase);
 $xlsQs = http_build_query($exportBase + ['format' => 'excel']);
 $sortQuery = $f + ['sort' => $sort, 'dir' => $dir];
+$pageNum = max(1, (int) ($query['page'] ?? $result['page'] ?? 1));
+$listReturnParams = $laterCdr
+    ? array_filter(['page' => $pageNum > 1 ? (string) $pageNum : null])
+    : array_filter($sortQuery + ['page' => $pageNum > 1 ? (string) $pageNum : null], static fn ($v) => $v !== null && $v !== '');
+$listReturn = $listBase . ($listReturnParams !== [] ? '?' . http_build_query($listReturnParams) : '');
+$cdrDetailUrl = static function (int $id) use ($listReturn): string {
+    return url('/cdrs/' . $id . '?return=' . rawurlencode($listReturn));
+};
 $toLines = static function (mixed $raw): string {
     $s = trim((string) ($raw ?? ''));
     if ($s === '') {
@@ -36,7 +44,7 @@ foreach ($result['rows'] as $tmpRow) {
 ?>
 <div class="os-page-head">
     <div>
-        <h1 class="os-page-title"><?= $laterCdr ? 'Later CDR' : 'Call history' ?> <span class="os-count"><?= e($result['total']) ?></span></h1>
+        <h1 class="os-page-title"><?= $laterCdr ? 'Latest CDR' : 'Call history' ?> <span class="os-count"><?= e($result['total']) ?></span></h1>
         <p class="os-page-sub"><?= $laterCdr
             ? 'Most recent 500 CDRs · 25 per page · times in ' . e(tz_label())
             : 'Search multiple CallerIDs or destinations · flexible number formats · times in ' . e(tz_label()) ?></p>
@@ -172,7 +180,7 @@ foreach ($result['rows'] as $tmpRow) {
                 <td><input type="checkbox" form="cdr-bulk-form" name="ids[]" value="<?= e((string) $c['id']) ?>" class="cdr-row-check"></td>
                 <?php endif; ?>
                 <td class="text-nowrap text-center">
-                    <a href="<?= e(url('/cdrs/' . (int) $c['id'])) ?>#sip-trace" class="btn btn-link btn-sm p-0 align-baseline text-decoration-none<?= empty($c['has_sip_trace']) ? ' text-muted' : '' ?>" title="<?= !empty($c['has_sip_trace']) ? 'Open SIP trace' : 'Open CDR detail' ?>" aria-label="SIP trace">
+                    <a href="<?= e($cdrDetailUrl((int) $c['id'])) ?>#sip-trace" class="btn btn-link btn-sm p-0 align-baseline text-decoration-none<?= empty($c['has_sip_trace']) ? ' text-muted' : '' ?>" title="<?= !empty($c['has_sip_trace']) ? 'Open SIP trace' : 'Open CDR detail' ?>" aria-label="SIP trace">
                         <i class="bi bi-diagram-3"></i>
                     </a>
                     <?php if (!empty($c['is_demo'])): ?> <span class="badge text-bg-warning">DEMO</span><?php endif; ?>

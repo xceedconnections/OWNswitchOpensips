@@ -1,6 +1,7 @@
 <?php
-/** @var array $cdr @var bool $showCost @var list<array> $legs */
+/** @var array $cdr @var bool $showCost @var list<array> $legs @var string|null $backUrl */
 $legs = $legs ?? [];
+$backUrl = is_string($backUrl ?? null) && $backUrl !== '' ? (string) $backUrl : '/cdrs';
 $code = (int) ($cdr['sip_response'] ?? 0);
 $codeLabel = \Ownswitch\Support\SipCode::label($code);
 $mediaPolicy = strtolower((string) ($cdr['media_policy_actual'] ?? $cdr['media_policy_requested'] ?? ''));
@@ -100,7 +101,7 @@ if ($showCost) {
             </button>
             <a class="btn btn-outline-secondary btn-sm" href="<?= e($dlUrl) ?>" title="Download recording"><i class="bi bi-download"></i></a>
         <?php endif; ?>
-        <a class="btn btn-outline-secondary btn-sm" href="<?= e(url('/cdrs')) ?>"><i class="bi bi-arrow-left me-1"></i>Back</a>
+        <a class="btn btn-outline-secondary btn-sm" href="<?= e(url($backUrl)) ?>"><i class="bi bi-arrow-left me-1"></i>Back</a>
     </div>
 </div>
 <div class="os-panel col-12 overflow-hidden"><table class="table table-sm mb-0 os-table">

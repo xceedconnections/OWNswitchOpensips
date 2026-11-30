@@ -254,7 +254,8 @@ $router->group('', ['auth', 'tenant', 'features', 'csrf'], function (Router $r) 
     $r->get('/cdrs/export', [$cdr, 'export'], [$all]);
     $r->post('/cdrs/delete', [$cdr, 'delete'], [$role(Menu::STAFF)]);
     $r->get('/cdrs/{id}', [$cdr, 'show'], [$all]);
-    $r->get('/reports/later-cdr', [$cdr, 'later'], [$all]);
+    $r->get('/reports/latest-cdr', [$cdr, 'later'], [$all]);
+    $r->get('/reports/later-cdr', static fn () => Response::redirect(url('/reports/latest-cdr')));
     $rep = new ReportController();
     $r->get('/reports/cdr-failed', [$rep, 'cdrFailed'], [$all]);
     $r->get('/reports/asr-acd', static fn () => Response::redirect(url('/reports/summary-day')));

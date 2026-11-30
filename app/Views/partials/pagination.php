@@ -1,10 +1,12 @@
 <?php
-/** Expects $result (page,pages,total,perPage) and $query (current query params). */
+/** Expects $result (page,pages,total,perPage) and $query (current query params). Optional $listBase path. */
 if (($result['pages'] ?? 1) > 1):
-    $mk = static function (int $page) use ($query): string {
-        $p = array_filter((array) $query, 'is_string');
+    $pageBase = is_string($listBase ?? null) && $listBase !== '' ? (string) $listBase : '';
+    $mk = static function (int $page) use ($query, $pageBase): string {
+        $p = array_filter((array) $query, static fn ($v) => is_string($v) || is_int($v));
         $p['page'] = (string) $page;
-        return '?' . http_build_query($p);
+        $qs = http_build_query($p);
+        return ($pageBase !== '' ? url($pageBase) : '') . ($qs !== '' ? '?' . $qs : '');
     };
     $cur = (int) $result['page'];
     $last = (int) $result['pages'];
