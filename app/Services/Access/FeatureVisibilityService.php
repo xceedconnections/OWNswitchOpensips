@@ -65,6 +65,7 @@ final class FeatureVisibilityService
             'menu.rates.import_prefixes' => ['Import Prefixes', 'admin', '/prefixes/import', 'Rates'],
             'menu.rates.import_areas' => ['Import Area Codes', 'admin', '/area-codes/import', 'Rates'],
             'menu.reports.cdr' => ['CDR', 'admin', '/cdrs', 'Reports'],
+            'menu.reports.later_cdr' => ['Later CDR', 'admin', '/reports/later-cdr', 'Reports'],
             'menu.reports.recon' => ['CDR Reconciliation', 'admin', '/reports/cdr-reconciliation', 'Reports'],
             'menu.reports.summary' => ['Call summaries', 'admin', '/reports/summary-', 'Reports'],
             'menu.reports.pdd' => ['PDD', 'admin', '/reports/pdd', 'Reports'],
@@ -113,6 +114,7 @@ final class FeatureVisibilityService
             'menu.customer.redeem' => ['Redeem voucher', 'customer', '/billing/redeem-voucher', 'Customer menu'],
             'menu.customer.my_rates' => ['My Tariff', 'customer', '/my-rates', 'Customer menu'],
             'menu.customer.cdr' => ['CDR', 'customer', '/cdrs', 'Customer menu'],
+            'menu.customer.later_cdr' => ['Later CDR', 'customer', '/reports/later-cdr', 'Customer menu'],
             'menu.customer.reports' => ['Call summaries / reports', 'customer', '/reports/', 'Customer menu'],
             'menu.customer.recordings' => ['Recordings', 'customer', '/recordings', 'Customer menu'],
 
@@ -152,6 +154,7 @@ final class FeatureVisibilityService
             '/prefixes/import' => 'menu.rates.import_prefixes',
             '/area-codes/import' => 'menu.rates.import_areas',
             '/cdrs' => 'menu.reports.cdr',
+            '/reports/later-cdr' => 'menu.reports.later_cdr',
             '/reports/cdr-reconciliation' => 'menu.reports.recon',
             '/reports/pdd' => 'menu.reports.pdd',
             '/reports/sip-response' => 'menu.reports.sip_response',
@@ -462,6 +465,7 @@ final class FeatureVisibilityService
                 'menu.dids.assignments' => 'menu.customer.dids',
                 'menu.billing.payments' => 'menu.customer.payments',
                 'menu.reports.cdr' => 'menu.customer.cdr',
+                'menu.reports.later_cdr' => 'menu.customer.later_cdr',
                 'menu.reports.recordings' => 'menu.customer.recordings',
                 default => $best,
             };

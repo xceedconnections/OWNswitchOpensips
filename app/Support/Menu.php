@@ -61,6 +61,7 @@ final class Menu
             ]],
             ['Reports', [
                 ['CDR', '/cdrs', self::ALL],
+                ['Later CDR', '/reports/later-cdr', self::ALL],
                 ['CDR Reconciliation', '/reports/cdr-reconciliation', self::FINANCE],
                 ['Summary per Day', '/reports/summary-day', self::ALL],
                 ['Summary Day User', '/reports/summary-day-user', self::ALL],
@@ -105,7 +106,7 @@ final class Menu
                 ['Restart', '/settings/restart', self::STAFF],
                 ['Update', '/settings/version', self::STAFF],
                 ['System Status', '/system/status', self::STAFF],
-                ['User Access', '/settings/user-access', self::STAFF],
+                ['User Access', '/settings/user-access', self::RESELLER_UP],
                 ['Admin Access', '/settings/admin-access', self::STAFF],
             ]],
         ];

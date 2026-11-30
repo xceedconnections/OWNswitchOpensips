@@ -62,10 +62,10 @@ abstract class CrudController extends BaseController
         return in_array($this->user($r)['role'] ?? '', $this->writeRoles, true);
     }
 
-    /** Extra variables for list/form views. */
+    /** Extra variables for list/form views. ID column hidden by default across the portal. */
     protected function extra(Request $r): array
     {
-        return [];
+        return ['hideIdColumn' => true];
     }
 
     public function index(Request $r, array $p = []): Response
@@ -93,11 +93,16 @@ abstract class CrudController extends BaseController
                 : 'Database error. Check logs / run migrate.php.';
             return $this->view('error', ['title' => 'Database', 'message' => $hint, 'code' => 500], 500);
         }
+        $extra = $this->extra($r);
+        // Portal lists hide the numeric ID column unless a page explicitly sets hideIdColumn => false.
+        if (!array_key_exists('hideIdColumn', $extra)) {
+            $extra['hideIdColumn'] = true;
+        }
         return $this->view('crud/list', [
             'title' => $this->plural, 'base' => $this->base, 'singular' => $this->singular, 'plural' => $this->plural,
             'fields' => $fields, 'result' => $res, 'q' => $q, 'filters' => $filters, 'canWrite' => $this->canWrite($r),
             'emptyHint' => $this->emptyHint, 'query' => $r->query,
-        ] + $this->extra($r));
+        ] + $extra);
     }
 
     /**

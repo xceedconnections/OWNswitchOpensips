@@ -134,9 +134,14 @@ final class TariffCsvService
                     $errors[] = "Row {$lineNo}: {$inc} must be a positive integer";
                 }
             }
+            $destination = trim((string) ($assoc['destination'] ?? ''));
+            // NPA/NXX imports often omit destination — fill from area_codes when possible.
+            if ($destination === '') {
+                $destination = $this->areaNameForPrefix($prefix);
+            }
             $rows[] = [
                 'prefix' => $prefix,
-                'destination' => (string) ($assoc['destination'] ?? ''),
+                'destination' => $destination,
                 'rate' => $rate,
                 'initial_increment' => (string) ($assoc['initial_increment'] ?? ''),
                 'subsequent_increment' => (string) ($assoc['subsequent_increment'] ?? ''),
@@ -239,6 +244,27 @@ final class TariffCsvService
             $st = $this->db->prepare('INSERT INTO tariff_import_batches (kind, owner_id, user_id, row_count, created_at) VALUES (?,?,?,?,UTC_TIMESTAMP())');
             $st->execute([$kind, $ownerId, $actorUserId ?: null, $count]);
         } catch (\Throwable) {
+        }
+    }
+
+    /** Longest area-code match for an imported dial prefix (e.g. 1213 → Los Angeles). */
+    private function areaNameForPrefix(string $prefix): string
+    {
+        $prefix = preg_replace('/\D+/', '', $prefix) ?? '';
+        if ($prefix === '') {
+            return '';
+        }
+        try {
+            $st = $this->db->prepare(
+                'SELECT description FROM area_codes
+                 WHERE status = \'active\' AND ? LIKE CONCAT(code, \'%\')
+                 ORDER BY CHAR_LENGTH(code) DESC LIMIT 1'
+            );
+            $st->execute([$prefix]);
+            $name = $st->fetchColumn();
+            return is_string($name) ? trim($name) : '';
+        } catch (\Throwable) {
+            return '';
         }
     }
 }

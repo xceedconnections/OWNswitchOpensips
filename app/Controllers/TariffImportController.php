@@ -52,7 +52,7 @@ final class TariffImportController extends BaseController
         $vars = $this->baseVars($r, $kind, $ownerId) + ['owners' => $this->owners($kind), 'preview' => null];
         if ($ownerId <= 0) {
             return $this->view('tariffs/import', $vars + [
-                'step' => 'upload', 'flash' => 'Select a rate plan or provider.', 'token' => null,
+                'step' => 'upload', 'flash' => $kind === 'carrier' ? 'Select a provider.' : 'Select a rate plan.', 'token' => null,
                 'headers' => [], 'map' => [], 'sample' => [], 'row_count' => 0,
             ], 422);
         }

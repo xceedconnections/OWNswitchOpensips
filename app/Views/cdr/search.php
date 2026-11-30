@@ -1,6 +1,8 @@
 <?php
-/** @var array $result @var array $f @var array $customers @var array $carriers @var list<string> $dispositions @var bool $showCost @var array $query @var bool $canDelete */
+/** @var array $result @var array $f @var array $customers @var array $carriers @var list<string> $dispositions @var bool $showCost @var array $query @var bool $canDelete @var bool|null $laterCdr @var string|null $listBase */
 $canDelete = !empty($canDelete);
+$laterCdr = !empty($laterCdr);
+$listBase = is_string($listBase ?? null) && $listBase !== '' ? (string) $listBase : '/cdrs';
 $staff = !empty($showCost);
 $sort = is_string($query['sort'] ?? null) ? (string) $query['sort'] : 'setup_at';
 $dir = strtolower((string) ($query['dir'] ?? 'desc')) === 'asc' ? 'asc' : 'desc';
@@ -34,24 +36,31 @@ foreach ($result['rows'] as $tmpRow) {
 ?>
 <div class="os-page-head">
     <div>
-        <h1 class="os-page-title">Call history <span class="os-count"><?= e($result['total']) ?></span></h1>
-        <p class="os-page-sub">Search multiple CallerIDs or destinations · flexible number formats · times in <?= e(tz_label()) ?></p>
+        <h1 class="os-page-title"><?= $laterCdr ? 'Later CDR' : 'Call history' ?> <span class="os-count"><?= e($result['total']) ?></span></h1>
+        <p class="os-page-sub"><?= $laterCdr
+            ? 'Most recent 500 CDRs · 25 per page · times in ' . e(tz_label())
+            : 'Search multiple CallerIDs or destinations · flexible number formats · times in ' . e(tz_label()) ?></p>
     </div>
+    <?php if (!$laterCdr): ?>
     <div class="d-flex flex-wrap gap-2">
         <a class="btn btn-outline-secondary btn-sm" href="<?= e(url('/cdrs/export' . ($csvQs !== '' ? '?' . $csvQs : ''))) ?>"><i class="bi bi-download me-1"></i>CSV</a>
         <a class="btn btn-outline-secondary btn-sm" href="<?= e(url('/cdrs/export?' . $xlsQs)) ?>"><i class="bi bi-file-earmark-excel me-1"></i>Excel</a>
     </div>
+    <?php else: ?>
+    <a class="btn btn-outline-secondary btn-sm" href="<?= e(url('/cdrs')) ?>"><i class="bi bi-search me-1"></i>Full CDR search</a>
+    <?php endif; ?>
 </div>
 
 <div class="os-report-page">
 <div class="os-report-hero mb-3">
     <div class="os-report-hero-stat"><span class="lbl">Results</span><span class="val"><?= e(number_format((int) $result['total'])) ?></span></div>
-    <div class="os-report-hero-stat"><span class="lbl">Period</span><span class="val" style="font-size:1rem"><?= e(($f['from'] ?? '') . ' → ' . ($f['to'] ?? '')) ?></span></div>
+    <div class="os-report-hero-stat"><span class="lbl"><?= $laterCdr ? 'Window' : 'Period' ?></span><span class="val" style="font-size:1rem"><?= $laterCdr ? 'Last 500' : e(($f['from'] ?? '') . ' → ' . ($f['to'] ?? '')) ?></span></div>
     <div class="os-report-hero-stat"><span class="lbl">Page answered</span><span class="val"><?= e((string) $answeredN) ?></span></div>
     <div class="os-report-hero-stat"><span class="lbl">Page failed</span><span class="val"><?= e((string) $failedN) ?></span></div>
 </div>
 
-<form method="get" action="<?= e(url('/cdrs')) ?>" class="os-report-filters mb-3">
+<?php if (!$laterCdr): ?>
+<form method="get" action="<?= e(url($listBase)) ?>" class="os-report-filters mb-3">
     <input type="hidden" name="sort" value="<?= e($sort) ?>">
     <input type="hidden" name="dir" value="<?= e($dir) ?>">
     <div class="os-report-filters-head">
@@ -97,10 +106,11 @@ foreach ($result['rows'] as $tmpRow) {
         </div>
     </div>
 </form>
+<?php endif; ?>
 
 <div class="os-table-wrap os-report-card">
 <?php if ($result['total'] === 0): ?>
-    <div class="os-empty"><div class="os-empty-title">No calls match</div><div>No CDRs in this period for the selected filters.</div></div>
+    <div class="os-empty"><div class="os-empty-title">No calls match</div><div><?= $laterCdr ? 'No CDRs yet.' : 'No CDRs in this period for the selected filters.' ?></div></div>
 <?php else: ?>
     <form method="post" action="<?= e(url('/cdrs/delete')) ?>" id="cdr-bulk-form" data-confirm="Delete the selected CDRs? This cannot be undone.">
         <?= csrf_field() ?>
@@ -121,28 +131,27 @@ foreach ($result['rows'] as $tmpRow) {
     <table class="table table-sm table-hover mb-0 os-table os-cdr-table">
         <thead><tr>
             <?php if ($canDelete): ?><th style="width:2rem"><input type="checkbox" id="cdr-check-all" aria-label="Select all"></th><?php endif; ?>
-            <th><?= sort_link('/cdrs', $sortQuery, 'id', 'ID', $sort, $dir) ?></th>
-            <th></th>
-            <th><?= sort_link('/cdrs', $sortQuery, 'setup_at', 'Time (' . user_timezone() . ')', $sort, $dir) ?></th>
+            <th class="text-center" style="width:3rem" title="SIP trace">Trace</th>
+            <th><?= sort_link($listBase, $sortQuery, 'setup_at', 'Time (' . user_timezone() . ')', $sort, $dir) ?></th>
             <?php if ($customers): ?><th>Customer</th><?php endif; ?>
             <th>SIP</th><?php if ($staff): ?><th>Dir</th><?php endif; ?>
-            <th><?= sort_link('/cdrs', $sortQuery, 'src', 'CallerID', $sort, $dir) ?></th>
+            <th><?= sort_link($listBase, $sortQuery, 'src', 'CallerID', $sort, $dir) ?></th>
             <th>PP</th>
-            <th><?= sort_link('/cdrs', $sortQuery, 'dst_normalized', 'Destination', $sort, $dir) ?></th>
+            <th><?= sort_link($listBase, $sortQuery, 'dst_normalized', 'Destination', $sort, $dir) ?></th>
             <th>Description</th>
-            <th><?= sort_link('/cdrs', $sortQuery, 'disposition', 'Result', $sort, $dir) ?></th>
+            <th><?= sort_link($listBase, $sortQuery, 'disposition', 'Result', $sort, $dir) ?></th>
             <?php if ($staff): ?><th>SIP code</th><?php endif; ?>
             <?php if ($staff): ?>
-                <th class="os-num"><?= sort_link('/cdrs', $sortQuery, 'duration_actual', 'Actual', $sort, $dir) ?></th>
+                <th class="os-num"><?= sort_link($listBase, $sortQuery, 'duration_actual', 'Actual', $sort, $dir) ?></th>
                 <th class="os-num">Billed</th>
             <?php else: ?>
-                <th class="os-num"><?= sort_link('/cdrs', $sortQuery, 'duration_actual', 'Duration', $sort, $dir) ?></th>
+                <th class="os-num"><?= sort_link($listBase, $sortQuery, 'duration_actual', 'Duration', $sort, $dir) ?></th>
             <?php endif; ?>
             <th>Hangup</th><?php if ($staff): ?><th>IP</th><?php endif; ?><th>I/S</th>
-            <th class="os-num"><?= sort_link('/cdrs', $sortQuery, 'customer_charge', 'Charge', $sort, $dir) ?></th>
+            <th class="os-num"><?= sort_link($listBase, $sortQuery, 'customer_charge', 'Charge', $sort, $dir) ?></th>
             <?php if ($showCost): ?>
                 <th>Provider / Trunk</th>
-                <th class="os-num"><?= sort_link('/cdrs', $sortQuery, 'carrier_cost', 'Cost', $sort, $dir) ?></th>
+                <th class="os-num"><?= sort_link($listBase, $sortQuery, 'carrier_cost', 'Cost', $sort, $dir) ?></th>
                 <th class="os-num">Margin</th>
             <?php endif; ?>
         </tr></thead>
@@ -162,25 +171,21 @@ foreach ($result['rows'] as $tmpRow) {
                 <?php if ($canDelete): ?>
                 <td><input type="checkbox" form="cdr-bulk-form" name="ids[]" value="<?= e((string) $c['id']) ?>" class="cdr-row-check"></td>
                 <?php endif; ?>
-                <td><a href="<?= e(url('/cdrs/' . (int) $c['id'])) ?>" class="os-mono"><?= e($c['id']) ?></a><?= !empty($c['is_demo']) ? ' <span class="badge text-bg-warning">DEMO</span>' : '' ?></td>
-                <td class="text-nowrap">
+                <td class="text-nowrap text-center">
+                    <a href="<?= e(url('/cdrs/' . (int) $c['id'])) ?>#sip-trace" class="btn btn-link btn-sm p-0 align-baseline text-decoration-none<?= empty($c['has_sip_trace']) ? ' text-muted' : '' ?>" title="<?= !empty($c['has_sip_trace']) ? 'Open SIP trace' : 'Open CDR detail' ?>" aria-label="SIP trace">
+                        <i class="bi bi-diagram-3"></i>
+                    </a>
+                    <?php if (!empty($c['is_demo'])): ?> <span class="badge text-bg-warning">DEMO</span><?php endif; ?>
                     <?php if (!empty($c['recording_id'])):
                         $playUrl = url('/recordings/' . (int) $c['recording_id'] . '/play');
                         $dlUrl = url('/recordings/' . (int) $c['recording_id'] . '/play?download=1');
                         $playLabel = trim((string) ($c['src'] ?? '')) . ' → ' . trim((string) ($c['dst_normalized'] ?? ''));
                         ?>
-                        <button type="button" class="btn btn-link btn-sm p-0 align-baseline text-decoration-none me-1" title="Play recording"
+                        <button type="button" class="btn btn-link btn-sm p-0 align-baseline text-decoration-none ms-1" title="Play recording"
                             data-os-play data-src="<?= e($playUrl) ?>" data-download="<?= e($dlUrl) ?>" data-label="<?= e($playLabel) ?>">
                             <i class="bi bi-play-circle"></i>
                         </button>
-                        <a href="<?= e($dlUrl) ?>" class="text-decoration-none me-1" title="Download recording"><i class="bi bi-download"></i></a>
-                    <?php endif; ?>
-                    <?php if (!empty($c['has_sip_trace'])): ?>
-                        <a href="<?= e(url('/cdrs/' . (int) $c['id'])) ?>#sip-trace" class="text-decoration-none" title="SIP trace">
-                            <i class="bi bi-diagram-3"></i>
-                        </a>
-                    <?php elseif (empty($c['recording_id'])): ?>
-                        <span class="text-muted">—</span>
+                        <a href="<?= e($dlUrl) ?>" class="text-decoration-none ms-1" title="Download recording"><i class="bi bi-download"></i></a>
                     <?php endif; ?>
                 </td>
                 <td class="os-mono"><?= e(fmt_local((string) $c['setup_at'])) ?></td>

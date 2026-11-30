@@ -18,14 +18,20 @@ final class UserAccessController extends BaseController
             return $deny;
         }
         $user = $this->user($r);
-        $asVendor = FeatureVisibilityService::isVendorUser($user);
+        $elevated = $this->isElevated($user);
         $svc = new UserAccessService($this->db());
         $svc->ensureSchema();
+        $users = $svc->listManagedBy((int) $user['id'], $elevated);
+        foreach ($users as &$u) {
+            $u['can_delete'] = $svc->canDeleteUser($user, $u);
+        }
+        unset($u);
         return $this->view('settings/user_access/index', [
             'title' => 'User Access',
-            'users' => $svc->listManagedBy((int) $user['id'], $asVendor),
+            'users' => $users,
             'canWrite' => $this->canWrite($r),
-            'asVendor' => $asVendor,
+            'asVendor' => $elevated,
+            'elevated' => $elevated,
         ]);
     }
 
@@ -98,9 +104,9 @@ final class UserAccessController extends BaseController
             return $deny;
         }
         $manager = $this->user($r);
-        $asVendor = FeatureVisibilityService::isVendorUser($manager);
+        $elevated = $this->isElevated($manager);
         $svc = new UserAccessService($this->db());
-        $existing = $svc->findManaged((int) $p['id'], (int) $manager['id'], $asVendor);
+        $existing = $svc->findManaged((int) $p['id'], (int) $manager['id'], $elevated);
         if ($existing === null) {
             return $this->notFound();
         }
@@ -118,9 +124,9 @@ final class UserAccessController extends BaseController
             ],
             'featureGroups' => $isManaged ? $this->featureGroups($manager, $grants) : [],
             'canWrite' => $this->canWrite($r),
-            'asVendor' => $asVendor,
+            'asVendor' => $elevated,
             'showFeatureGrants' => $isManaged,
-            'canDelete' => $isManaged,
+            'canDelete' => $svc->canDeleteUser($manager, $existing),
         ]);
     }
 
@@ -133,10 +139,10 @@ final class UserAccessController extends BaseController
             return $this->forbidden();
         }
         $manager = $this->user($r);
-        $asVendor = FeatureVisibilityService::isVendorUser($manager);
+        $elevated = $this->isElevated($manager);
         $svc = new UserAccessService($this->db());
         $id = (int) $p['id'];
-        $existing = $svc->findManaged($id, (int) $manager['id'], $asVendor);
+        $existing = $svc->findManaged($id, (int) $manager['id'], $elevated);
         if ($existing === null) {
             return $this->notFound();
         }
@@ -150,7 +156,7 @@ final class UserAccessController extends BaseController
             $data['password'] !== '' ? $data['password'] : null,
             $data['status'],
             $data['features'],
-            $asVendor
+            $elevated
         );
         if (!$result['ok']) {
             return $this->view('settings/user_access/form', [
@@ -160,9 +166,9 @@ final class UserAccessController extends BaseController
                 'data' => $data,
                 'featureGroups' => $isManaged ? $this->featureGroups($manager, $data['features']) : [],
                 'canWrite' => true,
-                'asVendor' => $asVendor,
+                'asVendor' => $elevated,
                 'showFeatureGrants' => $isManaged,
-                'canDelete' => $isManaged,
+                'canDelete' => $svc->canDeleteUser($manager, $existing),
             ], 422);
         }
         $this->audit($r, 'update', 'user_access', $id, [
@@ -183,18 +189,18 @@ final class UserAccessController extends BaseController
             return $this->forbidden();
         }
         $manager = $this->user($r);
-        $asVendor = FeatureVisibilityService::isVendorUser($manager);
+        $elevated = $this->isElevated($manager);
         $svc = new UserAccessService($this->db());
         $id = (int) $p['id'];
-        $existing = $svc->findManaged($id, (int) $manager['id'], $asVendor);
+        $existing = $svc->findManaged($id, (int) $manager['id'], $elevated);
         if ($existing === null) {
             return $this->notFound();
         }
-        if (!$svc->deleteSubAdmin($id, (int) $manager['id'], $asVendor)) {
-            return $this->redirect($r, '/settings/user-access/' . $id . '/edit', 'This admin cannot be deleted from User Access.');
+        if (!$svc->deleteSubAdmin($id, (int) $manager['id'], $elevated, $manager)) {
+            return $this->redirect($r, '/settings/user-access/' . $id . '/edit', 'This user cannot be deleted from User Access.', 'danger');
         }
         $this->audit($r, 'delete', 'user_access', $id, ['email' => $existing['email']], null);
-        return $this->redirect($r, '/settings/user-access', 'Sub-admin deleted.');
+        return $this->redirect($r, '/settings/user-access', 'User deleted.');
     }
 
     private function denyUnlessAllowed(Request $r): ?Response
@@ -204,7 +210,8 @@ final class UserAccessController extends BaseController
             return null;
         }
         $role = (string) ($user['role'] ?? '');
-        if (!in_array($role, ['super_admin', 'admin'], true)) {
+        // Staff + reseller: resellers manage only the sub-admins they create.
+        if (!in_array($role, ['super_admin', 'admin', 'reseller'], true)) {
             return $this->forbidden();
         }
         $svc = new FeatureVisibilityService($this->db());
@@ -216,8 +223,15 @@ final class UserAccessController extends BaseController
 
     private function canWrite(Request $r): bool
     {
-        return in_array($this->user($r)['role'] ?? '', ['super_admin', 'admin'], true)
+        return in_array($this->user($r)['role'] ?? '', ['super_admin', 'admin', 'reseller'], true)
             || FeatureVisibilityService::isVendorUser($this->user($r));
+    }
+
+    /** @param array<string,mixed> $user */
+    private function isElevated(array $user): bool
+    {
+        return FeatureVisibilityService::isVendorUser($user)
+            || (string) ($user['role'] ?? '') === 'super_admin';
     }
 
     /**

@@ -88,6 +88,49 @@ final class CdrController extends BaseController
         ]);
     }
 
+    /**
+     * Later CDR — most recent 500 CDRs with pagination (no date filter required).
+     */
+    public function later(Request $r, array $p = []): Response
+    {
+        $scope = $this->scope($r);
+        $svc = new CdrSearchService($this->db());
+        $perPage = 25;
+        $cap = 500;
+        $page = max(1, (int) $r->query('page', 1));
+        $maxPage = (int) ceil($cap / $perPage);
+        if ($page > $maxPage) {
+            $page = $maxPage;
+        }
+        $f = ['tz' => $this->userTimezone($r)];
+        $res = $svc->search($scope, $f, $page, $perPage, 'setup_at', 'desc');
+        if ($res['total'] > $cap) {
+            $res['total'] = $cap;
+            $res['pages'] = $maxPage;
+        } else {
+            $res['pages'] = max(1, (int) ceil($res['total'] / $perPage));
+        }
+        $customers = [];
+        if (!$scope->isCustomerRole()) {
+            foreach ((new CustomerRepository($this->db()))->all($scope, [], 500, 'name') as $c) {
+                $customers[$c['id']] = $c['name'];
+            }
+        }
+        return $this->view('cdr/search', [
+            'title' => 'Later CDR',
+            'result' => $res,
+            'f' => $f,
+            'customers' => $customers,
+            'carriers' => [],
+            'dispositions' => CdrSearchService::DISPOSITIONS,
+            'showCost' => $scope->isStaff(),
+            'query' => ['sort' => 'setup_at', 'dir' => 'desc', 'page' => $page],
+            'canDelete' => false,
+            'laterCdr' => true,
+            'listBase' => '/reports/later-cdr',
+        ]);
+    }
+
     public function export(Request $r, array $p = []): Response
     {
         $scope = $this->scope($r);

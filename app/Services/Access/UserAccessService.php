@@ -58,23 +58,27 @@ final class UserAccessService
     }
 
     /**
-     * @param bool $asVendor when true (xceedconnections), list every non-vendor admin/super_admin
+     * Vendor / super_admin: list every non-vendor admin, super_admin, and reseller (except self).
+     * Regular admin / reseller: only users they created (managed_by_user_id).
+     *
      * @return list<array<string,mixed>>
      */
-    public function listManagedBy(int $managerId, bool $asVendor = false): array
+    public function listManagedBy(int $managerId, bool $asElevated = false): array
     {
-        if ($asVendor) {
-            $st = $this->db->query(
+        if ($asElevated) {
+            $st = $this->db->prepare(
                 "SELECT u.id, u.email, u.name, u.status, u.created_at, u.last_login_at, u.managed_by_user_id,
                         r.code AS role,
                         (SELECT COUNT(*) FROM user_feature_access f WHERE f.user_id = u.id AND f.enabled = 1) AS grant_count
                  FROM users u
                  JOIN roles r ON r.id = u.role_id
                  WHERE IFNULL(u.is_vendor, 0) = 0
-                   AND r.code IN ('admin', 'super_admin')
+                   AND r.code IN ('admin', 'super_admin', 'reseller')
+                   AND u.id <> ?
                  ORDER BY u.name, u.email
                  LIMIT 500"
             );
+            $st->execute([$managerId]);
             return $st->fetchAll(PDO::FETCH_ASSOC) ?: [];
         }
         $st = $this->db->prepare(
@@ -92,17 +96,20 @@ final class UserAccessService
     }
 
     /**
-     * @param bool $asVendor when true, any non-vendor admin/super_admin is editable
+     * @param bool $asElevated vendor / super_admin may open any non-vendor admin/reseller
      * @return array<string,mixed>|null
      */
-    public function findManaged(int $id, int $managerId, bool $asVendor = false): ?array
+    public function findManaged(int $id, int $managerId, bool $asElevated = false): ?array
     {
-        if ($asVendor) {
+        if ($id === $managerId) {
+            return null;
+        }
+        if ($asElevated) {
             $st = $this->db->prepare(
                 "SELECT u.*, r.code AS role FROM users u
                  JOIN roles r ON r.id = u.role_id
                  WHERE u.id = ? AND IFNULL(u.is_vendor, 0) = 0
-                   AND r.code IN ('admin', 'super_admin')
+                   AND r.code IN ('admin', 'super_admin', 'reseller')
                  LIMIT 1"
             );
             $st->execute([$id]);
@@ -118,6 +125,28 @@ final class UserAccessService
         $st->execute([$id, $managerId]);
         $row = $st->fetch(PDO::FETCH_ASSOC);
         return $row === false ? null : $row;
+    }
+
+    /** Whether the actor may delete this row (never self / vendor). */
+    public function canDeleteUser(array $actor, array $target): bool
+    {
+        $actorId = (int) ($actor['id'] ?? 0);
+        $targetId = (int) ($target['id'] ?? 0);
+        if ($actorId <= 0 || $targetId <= 0 || $actorId === $targetId) {
+            return false;
+        }
+        if (!empty($target['is_vendor'])) {
+            return false;
+        }
+        $elevated = FeatureVisibilityService::isVendorUser($actor)
+            || (string) ($actor['role'] ?? '') === 'super_admin';
+        if ($elevated) {
+            $role = (string) ($target['role'] ?? '');
+            return in_array($role, ['admin', 'super_admin', 'reseller'], true)
+                || (int) ($target['managed_by_user_id'] ?? 0) > 0;
+        }
+        // Admin / reseller: only sub-admins they created
+        return (int) ($target['managed_by_user_id'] ?? 0) === $actorId;
     }
 
     /** @return array<string,bool> feature_key => enabled */
@@ -317,20 +346,23 @@ final class UserAccessService
         }
     }
 
-    public function deleteSubAdmin(int $userId, int $managerId, bool $asVendor = false): bool
+    public function deleteSubAdmin(int $userId, int $managerId, bool $asElevated = false, ?array $actor = null): bool
     {
-        $row = $this->findManaged($userId, $managerId, $asVendor);
+        $row = $this->findManaged($userId, $managerId, $asElevated);
         if ($row === null) {
             return false;
         }
-        // Vendor may delete managed sub-admins; never delete unmanaged platform admins from this screen.
-        if ($asVendor) {
-            if ((int) ($row['managed_by_user_id'] ?? 0) <= 0) {
-                return false;
-            }
+        if ($actor !== null && !$this->canDeleteUser($actor, $row)) {
+            return false;
+        }
+        if ($asElevated) {
+            // Vendor / super_admin may delete any non-vendor admin, reseller, or managed sub-admin (not self).
             $this->db->prepare(
-                'DELETE FROM users WHERE id = ? AND IFNULL(is_vendor,0) = 0 AND managed_by_user_id IS NOT NULL'
-            )->execute([$userId]);
+                "DELETE u FROM users u
+                 JOIN roles r ON r.id = u.role_id
+                 WHERE u.id = ? AND u.id <> ? AND IFNULL(u.is_vendor,0) = 0
+                   AND r.code IN ('admin', 'super_admin', 'reseller')"
+            )->execute([$userId, $managerId]);
             return true;
         }
         $this->db->prepare('DELETE FROM users WHERE id = ? AND managed_by_user_id = ? AND IFNULL(is_vendor,0) = 0')

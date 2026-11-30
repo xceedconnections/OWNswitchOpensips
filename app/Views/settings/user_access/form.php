@@ -95,7 +95,7 @@ $action = $isEdit
         <div class="d-flex flex-wrap gap-2">
             <button class="btn btn-primary" type="submit" data-once>Save</button>
             <?php if ($isEdit && $canDelete): ?>
-                <button class="btn btn-outline-danger" type="submit" form="ua-delete" data-once onclick="return confirm('Delete this sub-admin?');">Delete</button>
+                <button class="btn btn-outline-danger" type="submit" form="ua-delete" data-once onclick="return confirm('Delete this user? This cannot be undone.');">Delete</button>
             <?php endif; ?>
         </div>
     <?php endif; ?>
