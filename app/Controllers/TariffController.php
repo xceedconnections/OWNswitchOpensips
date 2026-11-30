@@ -246,12 +246,10 @@ final class TariffController extends CrudController
             'batchPriceLabel' => $this->kind === 'carrier' ? 'Buy price' : 'Sell price',
             'headerLinks' => $this->kind === 'carrier'
                 ? [
-                    ['href' => '/provider-rates/import', 'label' => 'Import CSV/Excel', 'icon' => 'upload', 'class' => 'btn-outline-secondary'],
-                    ['href' => '/tariffs/export?kind=carrier', 'label' => 'Export CSV', 'icon' => 'download', 'class' => 'btn-outline-secondary'],
+                    ['href' => '/tariffs/import?kind=carrier', 'label' => 'Import / Export', 'icon' => 'upload', 'class' => 'btn-outline-secondary'],
                 ]
                 : [
-                    ['href' => '/tariffs/import', 'label' => 'Import CSV/Excel', 'icon' => 'upload', 'class' => 'btn-outline-secondary'],
-                    ['href' => '/tariffs/export?kind=customer', 'label' => 'Export CSV', 'icon' => 'download', 'class' => 'btn-outline-secondary'],
+                    ['href' => '/tariffs/import?kind=customer', 'label' => 'Import / Export', 'icon' => 'upload', 'class' => 'btn-outline-secondary'],
                 ],
         ];
         if ($this->kind === 'customer') {

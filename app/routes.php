@@ -194,8 +194,10 @@ $router->group('', ['auth', 'tenant', 'features', 'csrf'], function (Router $r) 
     $r->get('/provider-rates/import', static fn () => Response::redirect(url('/tariffs/import?kind=carrier')));
     $r->get('/provider-rates/export', static function ($req) {
         $oid = (string) ($req->query('owner_id') ?? '');
-        $q = 'kind=carrier' . ($oid !== '' ? '&owner_id=' . rawurlencode($oid) : '');
-        return Response::redirect(url('/tariffs/export?' . $q));
+        if ($oid !== '' && ctype_digit($oid)) {
+            return Response::redirect(url('/tariffs/export?kind=carrier&owner_id=' . rawurlencode($oid)));
+        }
+        return Response::redirect(url('/tariffs/import?kind=carrier'));
     });
     $r->post('/provider-rates/bulk-delete', [$providerRates, 'bulkDestroy'], [$STAFF]);
     $r->post('/provider-rates/bulk-rate-update', [$providerRates, 'bulkRateUpdate'], [$STAFF]);
