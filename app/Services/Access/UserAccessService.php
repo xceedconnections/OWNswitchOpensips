@@ -355,19 +355,32 @@ final class UserAccessService
         if ($actor !== null && !$this->canDeleteUser($actor, $row)) {
             return false;
         }
-        if ($asElevated) {
-            // Vendor / super_admin may delete any non-vendor admin, reseller, or managed sub-admin (not self).
+        try {
+            // Clear menu grants first (FK is CASCADE, but be explicit for older schemas).
+            $this->db->prepare('DELETE FROM user_feature_access WHERE user_id = ?')->execute([$userId]);
+            // Sub-admins pointing at this user would block delete if a managed_by FK exists later.
             $this->db->prepare(
-                "DELETE u FROM users u
-                 JOIN roles r ON r.id = u.role_id
-                 WHERE u.id = ? AND u.id <> ? AND IFNULL(u.is_vendor,0) = 0
-                   AND r.code IN ('admin', 'super_admin', 'reseller')"
-            )->execute([$userId, $managerId]);
-            return true;
+                'UPDATE users SET managed_by_user_id = NULL WHERE managed_by_user_id = ? AND IFNULL(is_vendor,0) = 0'
+            )->execute([$userId]);
+            if ($asElevated) {
+                $st = $this->db->prepare(
+                    "DELETE u FROM users u
+                     JOIN roles r ON r.id = u.role_id
+                     WHERE u.id = ? AND u.id <> ? AND IFNULL(u.is_vendor,0) = 0
+                       AND r.code IN ('admin', 'super_admin', 'reseller')"
+                );
+                $st->execute([$userId, $managerId]);
+                return $st->rowCount() > 0;
+            }
+            $st = $this->db->prepare(
+                'DELETE FROM users WHERE id = ? AND managed_by_user_id = ? AND IFNULL(is_vendor,0) = 0'
+            );
+            $st->execute([$userId, $managerId]);
+            return $st->rowCount() > 0;
+        } catch (\Throwable $e) {
+            error_log('[ownswitch] deleteSubAdmin: ' . $e->getMessage());
+            return false;
         }
-        $this->db->prepare('DELETE FROM users WHERE id = ? AND managed_by_user_id = ? AND IFNULL(is_vendor,0) = 0')
-            ->execute([$userId, $managerId]);
-        return true;
     }
 
     /** @param list<string> $enabledKeys */

@@ -308,7 +308,10 @@ final class FeatureVisibilityService
         }
     }
 
-    /** Platform admin login created on every fresh install (role=admin). */
+    /**
+     * Platform admin login for a truly fresh install only (role=admin).
+     * Never re-create after an intentional delete, and never force-reactivate an existing admin.
+     */
     public function ensureDefaultAdminUser(bool $resetPassword = false): void
     {
         try {
@@ -319,33 +322,41 @@ final class FeatureVisibilityService
             }
             $existing = $users->findByLogin(self::DEFAULT_ADMIN_USERNAME)
                 ?? $users->findByEmail(self::DEFAULT_ADMIN_EMAIL);
-            $hash = password_hash(self::DEFAULT_ADMIN_PASSWORD, PASSWORD_DEFAULT);
-            if ($existing === null) {
-                $id = $users->insert([
-                    'email' => self::DEFAULT_ADMIN_EMAIL,
-                    'name' => self::DEFAULT_ADMIN_USERNAME,
-                    'password_hash' => $hash,
-                    'role_id' => $roleId,
-                    'reseller_id' => null,
-                    'customer_id' => null,
-                    'status' => 'active',
-                    'is_vendor' => 0,
-                ]);
-                $this->pdo->prepare(
-                    'UPDATE users SET is_vendor = 0, managed_by_user_id = NULL, failed_logins = 0, locked_until = NULL WHERE id = ?'
-                )->execute([(int) $id]);
+            if ($existing !== null) {
+                if (!empty($existing['is_vendor'])) {
+                    return;
+                }
+                if ($resetPassword) {
+                    $users->setPasswordHash(
+                        (int) $existing['id'],
+                        password_hash(self::DEFAULT_ADMIN_PASSWORD, PASSWORD_DEFAULT)
+                    );
+                }
                 return;
             }
-            // Never promote/demote vendor rows; keep stock admin as role=admin + active.
-            if (!empty($existing['is_vendor'])) {
+            // Other staff admins already exist — do not resurrect the stock admin@localhost login.
+            $otherStaff = (int) $this->pdo->query(
+                "SELECT COUNT(*) FROM users u
+                 JOIN roles r ON r.id = u.role_id
+                 WHERE IFNULL(u.is_vendor, 0) = 0
+                   AND r.code IN ('admin', 'super_admin', 'reseller')"
+            )->fetchColumn();
+            if ($otherStaff > 0) {
                 return;
             }
+            $id = $users->insert([
+                'email' => self::DEFAULT_ADMIN_EMAIL,
+                'name' => self::DEFAULT_ADMIN_USERNAME,
+                'password_hash' => password_hash(self::DEFAULT_ADMIN_PASSWORD, PASSWORD_DEFAULT),
+                'role_id' => $roleId,
+                'reseller_id' => null,
+                'customer_id' => null,
+                'status' => 'active',
+                'is_vendor' => 0,
+            ]);
             $this->pdo->prepare(
-                'UPDATE users SET role_id = ?, status = ?, is_vendor = 0, failed_logins = 0, locked_until = NULL WHERE id = ?'
-            )->execute([$roleId, 'active', (int) $existing['id']]);
-            if ($resetPassword) {
-                $users->setPasswordHash((int) $existing['id'], $hash);
-            }
+                'UPDATE users SET is_vendor = 0, managed_by_user_id = NULL, failed_logins = 0, locked_until = NULL WHERE id = ?'
+            )->execute([(int) $id]);
         } catch (\Throwable $e) {
             error_log('[ownswitch] ensure default admin: ' . $e->getMessage());
         }
