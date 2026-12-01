@@ -35,7 +35,7 @@ final class PrefixRepository extends BaseRepository
         return $v === false ? null : (string) $v;
     }
 
-    /** Ensure a prefix row exists (used when importing tariffs). */
+    /** Ensure a prefix catalog row exists (Import Prefixes / manual create only — not rate CSV import). */
     public function upsert(string $prefix, string $destination): void
     {
         $prefix = preg_replace('/\D+/', '', $prefix) ?? '';

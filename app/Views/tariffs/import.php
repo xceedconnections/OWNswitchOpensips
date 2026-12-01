@@ -77,6 +77,8 @@ $exportHref = $hasOwner
     With country code <span class="os-mono">1</span> already on the plan/provider, import rows like
     <span class="os-mono">1213</span> or <span class="os-mono">1416</span>. Longest-prefix match applies.
     Required columns: <span class="os-mono">prefix</span>, <span class="os-mono">rate</span>.
+    Rate import writes tariff rows only — it does <strong>not</strong> add entries to
+    <a href="<?= e(url('/prefixes')) ?>">Prefixes</a> (create those manually or via Import Prefixes). Billing still matches the imported dial codes.
 </div>
 
 <?php if ($step === 'upload'): ?>

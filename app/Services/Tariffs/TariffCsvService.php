@@ -434,7 +434,9 @@ final class TariffCsvService
     }
 
     /**
-     * Batch upsert prefixes + tariffs (ON DUPLICATE KEY) so 100k–300k CSV imports finish.
+     * Batch upsert tariffs only (ON DUPLICATE KEY) so 100k–300k CSV imports finish.
+     * Does not touch the Prefixes catalog — that stays manual (/prefixes or Import Prefixes).
+     * Destination labels are stored on the tariff row; billing matches tariff.prefix, not prefixes.
      *
      * @param list<array<string,mixed>> $rows
      */
@@ -444,7 +446,6 @@ final class TariffCsvService
         $count = 0;
         for ($offset = 0, $n = count($rows); $offset < $n; $offset += $chunk) {
             $slice = array_slice($rows, $offset, $chunk);
-            $this->bulkUpsertPrefixes($slice);
             if ($kind === 'carrier') {
                 $count += $this->bulkUpsertCarrier($ownerId, $slice);
             } else {
@@ -452,35 +453,6 @@ final class TariffCsvService
             }
         }
         return $count;
-    }
-
-    /** @param list<array<string,mixed>> $rows */
-    private function bulkUpsertPrefixes(array $rows): void
-    {
-        if ($rows === []) {
-            return;
-        }
-        $placeholders = [];
-        $params = [];
-        foreach ($rows as $row) {
-            $prefix = preg_replace('/\D+/', '', (string) ($row['prefix'] ?? '')) ?? '';
-            if ($prefix === '') {
-                continue;
-            }
-            $destination = trim((string) ($row['destination'] ?? ''));
-            if ($destination === '') {
-                $destination = 'Prefix ' . $prefix;
-            }
-            $placeholders[] = '(?,?)';
-            $params[] = $prefix;
-            $params[] = $destination;
-        }
-        if ($placeholders === []) {
-            return;
-        }
-        $sql = 'INSERT INTO prefixes (prefix, destination) VALUES ' . implode(',', $placeholders) . '
-            ON DUPLICATE KEY UPDATE destination = IF(VALUES(destination) <> "" AND VALUES(destination) NOT LIKE "Prefix %", VALUES(destination), destination)';
-        $this->db->prepare($sql)->execute($params);
     }
 
     /** @param list<array<string,mixed>> $rows */

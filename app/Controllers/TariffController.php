@@ -104,8 +104,10 @@ final class TariffController extends CrudController
                 'list' => true,
                 'wide' => true,
                 'help' => $prefixes === []
-                    ? 'Create Prefixes first (Rates → Prefixes).'
-                    : ($carrier ? 'From Rates → Prefixes.' : 'Digits after the plan prefix, from Prefixes. Example: 203.'),
+                    ? 'Create the dial code under Rates → Prefixes first (rate CSV import does not add Prefixes).'
+                    : ($carrier
+                        ? 'From Rates → Prefixes (manual catalog). CSV import can still add buy rates without listing them here.'
+                        : 'Digits after the plan prefix, from Rates → Prefixes. Example: 203. CSV import can still add sell rates without listing them here.'),
             ];
         if (!$carrier) {
             $groups = ['' => '— use user’s Trunk Group —'];
