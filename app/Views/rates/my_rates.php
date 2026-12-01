@@ -1,10 +1,11 @@
 <?php
 /** @var ?array $plan @var list<array> $tariffs @var list<array> $overrides @var list<array> $sipCaps */
-$fmtCap = static function ($v): string {
+$fmtCap = static function ($v, $type = null): string {
     if ($v === null || $v === '') {
         return 'No CAP';
     }
-    return (string) $v;
+    $slot = strtolower(trim((string) ($type ?? 'intra'))) === 'inter' ? 'Inter' : 'Intra';
+    return (string) $v . ' · ' . $slot;
 };
 $fmtLim = static function ($v): string {
     $n = (int) $v;
@@ -48,7 +49,7 @@ $fmtLim = static function ($v): string {
         <?php else: ?>
             <div class="table-responsive">
                 <table class="table table-sm mb-0 os-table">
-                    <thead><tr><th>SIP user</th><th>Status</th><th class="os-num">CC</th><th class="os-num">CPS</th><th class="os-num">CAP (tariff $/min)</th></tr></thead>
+                    <thead><tr><th>SIP user</th><th>Status</th><th class="os-num">CC</th><th class="os-num">CPS</th><th class="os-num">CAP (sell $/min)</th></tr></thead>
                     <tbody>
                     <?php foreach ($sipCaps as $s): ?>
                         <tr>
@@ -56,13 +57,13 @@ $fmtLim = static function ($v): string {
                             <td><?= e((string) $s['status']) ?></td>
                             <td class="os-num"><?= e($fmtLim($s['max_channels'] ?? 0)) ?></td>
                             <td class="os-num"><?= e($fmtLim($s['max_cps'] ?? 0)) ?></td>
-                            <td class="os-num os-mono"><?= e($fmtCap($s['rate_cap'] ?? null)) ?></td>
+                            <td class="os-num os-mono"><?= e($fmtCap($s['rate_cap'] ?? null, $s['rate_cap_type'] ?? 'intra')) ?></td>
                         </tr>
                     <?php endforeach; ?>
                     </tbody>
                 </table>
             </div>
-            <p class="form-text mb-0 mt-2">SIP CAP rejects calls when the customer tariff (sell) rate for the dialled prefix is higher than the CAP. Trunk CAP (on Providers → Trunks) separately limits by provider buy rate.</p>
+            <p class="form-text mb-0 mt-2">SIP CAP rejects calls when the chosen sell Intra/Inter rate for the dialled prefix is higher than the CAP. Trunk CAP (Providers → Trunks) separately limits by provider buy Intra/Inter.</p>
         <?php endif; ?>
     </div>
 

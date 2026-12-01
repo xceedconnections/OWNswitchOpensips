@@ -395,7 +395,19 @@ final class SipUserController extends CrudController
                 'type' => 'number',
                 'min' => 0,
                 'placeholder' => '0.006',
-                'help' => 'Compared to this customer’s tariff (sell) rate for the dialled prefix — independent of trunk/vendor CAP. Example: CAP 0.006 allows tariff 1213@0.0055, blocks 1204@0.007 and 1456@0.01. Blank = no CAP.',
+                'help' => 'Compared to this customer’s sell Intra or Inter (see CAP rate type) for the dialled prefix — independent of trunk CAP. Blank = no CAP.',
+                'section' => 'Routing & media',
+            ],
+            [
+                'name' => 'rate_cap_type',
+                'label' => 'CAP rate type',
+                'type' => 'select',
+                'options' => [
+                    'intra' => 'Intra (initial block rate)',
+                    'inter' => 'Inter (subsequent block rate)',
+                ],
+                'default' => 'intra',
+                'help' => 'Which sell rate CAP compares before the call is connected. Only used when CAP is set.',
                 'section' => 'Routing & media',
             ],
             [
@@ -738,6 +750,7 @@ final class SipUserController extends CrudController
             $cap = (float) $data['rate_cap'];
             $data['rate_cap'] = $cap > 0 ? number_format($cap, 8, '.', '') : null;
         }
+        $data['rate_cap_type'] = \Ownswitch\Services\Billing\RateCapService::normalizeType($data['rate_cap_type'] ?? 'intra');
         $rawLists = $data['cli_restriction_ids'] ?? null;
         unset($data['cli_restriction_ids']);
         $ids = [];

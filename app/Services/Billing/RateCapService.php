@@ -8,14 +8,16 @@ use PDO;
 
 /**
  * Two independent CAPs:
- * - SIP user CAP → compared to the customer's tariff (sell) rate for the dialled prefix.
- * - Trunk CAP → compared to the provider (buy) rate for that trunk/carrier.
+ * - SIP user CAP → compared to the customer's tariff (sell) Intra or Inter rate.
+ * - Trunk CAP → compared to the provider (buy) Intra or Inter rate for that trunk.
  *
- * Example: user CAP 0.006 blocks tariff 1204@0.007 and 1456@0.01, allows 1213@0.0055.
- * Trunk CAP 0.008 allows buy 1213@0.005, skips buy 1456@0.009 on that trunk.
+ * rate_cap_type: intra (default) or inter — chosen on the SIP user / trunk form.
  */
 final class RateCapService
 {
+    public const TYPE_INTRA = 'intra';
+    public const TYPE_INTER = 'inter';
+
     public function __construct(private PDO $pdo, private RateResolver $rates)
     {
     }
@@ -24,7 +26,8 @@ final class RateCapService
      * @return array{
      *   allow:bool,reason:string,
      *   sell_rate:?string,buy_rate:?string,
-     *   user_cap:?string,trunk_cap:?string
+     *   user_cap:?string,trunk_cap:?string,
+     *   user_cap_type:?string,trunk_cap_type:?string
      * }
      */
     public function authorize(?string $sipUsername, string $destination, int $trunkId): array
@@ -38,10 +41,14 @@ final class RateCapService
                 'buy_rate' => null,
                 'user_cap' => null,
                 'trunk_cap' => null,
+                'user_cap_type' => null,
+                'trunk_cap_type' => null,
             ];
         }
 
-        $userCap = $this->userCap($sipUsername);
+        $userCapRow = $this->userCapRow($sipUsername);
+        $userCap = $userCapRow['cap'] ?? null;
+        $userType = $userCapRow['type'] ?? self::TYPE_INTRA;
         $sellRate = null;
         if ($userCap !== null) {
             $customerId = $this->customerIdForSip($sipUsername);
@@ -53,10 +60,12 @@ final class RateCapService
                     'buy_rate' => null,
                     'user_cap' => $userCap,
                     'trunk_cap' => null,
+                    'user_cap_type' => $userType,
+                    'trunk_cap_type' => null,
                 ];
             }
             $sell = $this->rates->customer($customerId, $dst);
-            $sellRate = $sell !== null ? (string) $sell['rate'] : null;
+            $sellRate = $sell !== null ? $this->pickRate($sell, $userType) : null;
             if ($sellRate === null) {
                 return [
                     'allow' => false,
@@ -65,32 +74,42 @@ final class RateCapService
                     'buy_rate' => null,
                     'user_cap' => $userCap,
                     'trunk_cap' => null,
+                    'user_cap_type' => $userType,
+                    'trunk_cap_type' => null,
                 ];
             }
             if (bccomp($sellRate, $userCap, 8) === 1) {
+                $label = $this->typeLabel($userType);
                 return [
                     'allow' => false,
-                    'reason' => 'User CAP exceeded (tariff ' . $sellRate . ' > cap ' . $userCap . ')',
+                    'reason' => 'User CAP exceeded (' . $label . ' tariff ' . $sellRate . ' > cap ' . $userCap . ')',
                     'sell_rate' => $sellRate,
                     'buy_rate' => null,
                     'user_cap' => $userCap,
                     'trunk_cap' => null,
+                    'user_cap_type' => $userType,
+                    'trunk_cap_type' => null,
                 ];
             }
         }
 
+        $trunkCapRow = $this->trunkCapRow($trunkId);
+        $trunkCap = $trunkCapRow['cap'] ?? null;
+        $trunkType = $trunkCapRow['type'] ?? self::TYPE_INTRA;
         $buy = $this->rates->carrier($trunkId, $dst);
-        $buyRate = $buy !== null ? (string) $buy['rate'] : null;
-        $trunkCap = $this->trunkCap($trunkId);
+        $buyRate = $buy !== null ? $this->pickRate($buy, $trunkType) : null;
 
         if ($trunkCap !== null && $buyRate !== null && bccomp($buyRate, $trunkCap, 8) === 1) {
+            $label = $this->typeLabel($trunkType);
             return [
                 'allow' => false,
-                'reason' => 'Trunk CAP exceeded (buy ' . $buyRate . ' > cap ' . $trunkCap . ')',
+                'reason' => 'Trunk CAP exceeded (' . $label . ' buy ' . $buyRate . ' > cap ' . $trunkCap . ')',
                 'sell_rate' => $sellRate,
                 'buy_rate' => $buyRate,
                 'user_cap' => $userCap,
                 'trunk_cap' => $trunkCap,
+                'user_cap_type' => $userType,
+                'trunk_cap_type' => $trunkType,
             ];
         }
         if ($trunkCap !== null && $buyRate === null) {
@@ -101,6 +120,8 @@ final class RateCapService
                 'buy_rate' => null,
                 'user_cap' => $userCap,
                 'trunk_cap' => $trunkCap,
+                'user_cap_type' => $userType,
+                'trunk_cap_type' => $trunkType,
             ];
         }
 
@@ -111,7 +132,36 @@ final class RateCapService
             'buy_rate' => $buyRate,
             'user_cap' => $userCap,
             'trunk_cap' => $trunkCap,
+            'user_cap_type' => $userCap !== null ? $userType : null,
+            'trunk_cap_type' => $trunkCap !== null ? $trunkType : null,
         ];
+    }
+
+    /** @param array<string,mixed> $row */
+    private function pickRate(array $row, string $type): ?string
+    {
+        if ($type === self::TYPE_INTER) {
+            $inter = trim((string) ($row['rate_inter'] ?? ''));
+            if ($inter !== '' && is_numeric($inter)) {
+                return number_format((float) $inter, 8, '.', '');
+            }
+        }
+        $intra = trim((string) ($row['rate'] ?? ''));
+        if ($intra === '' || !is_numeric($intra)) {
+            return null;
+        }
+        return number_format((float) $intra, 8, '.', '');
+    }
+
+    private function typeLabel(string $type): string
+    {
+        return $type === self::TYPE_INTER ? 'Inter' : 'Intra';
+    }
+
+    public static function normalizeType(mixed $raw): string
+    {
+        $t = strtolower(trim((string) $raw));
+        return $t === self::TYPE_INTER ? self::TYPE_INTER : self::TYPE_INTRA;
     }
 
     private function customerIdForSip(?string $sipUsername): ?int
@@ -128,24 +178,54 @@ final class RateCapService
         return ($id !== false && $id !== null) ? (int) $id : null;
     }
 
-    private function userCap(?string $sipUsername): ?string
+    /** @return array{cap:?string,type:string} */
+    private function userCapRow(?string $sipUsername): array
     {
         $u = trim((string) $sipUsername);
         if ($u === '') {
-            return null;
+            return ['cap' => null, 'type' => self::TYPE_INTRA];
         }
-        $st = $this->pdo->prepare(
-            "SELECT rate_cap FROM sip_accounts WHERE username = ? AND status = 'active' LIMIT 1"
-        );
-        $st->execute([$u]);
-        return $this->capOrNull($st->fetchColumn());
+        try {
+            $st = $this->pdo->prepare(
+                "SELECT rate_cap, rate_cap_type FROM sip_accounts WHERE username = ? AND status = 'active' LIMIT 1"
+            );
+            $st->execute([$u]);
+            $row = $st->fetch(PDO::FETCH_ASSOC);
+        } catch (\Throwable) {
+            $st = $this->pdo->prepare(
+                "SELECT rate_cap FROM sip_accounts WHERE username = ? AND status = 'active' LIMIT 1"
+            );
+            $st->execute([$u]);
+            $row = ['rate_cap' => $st->fetchColumn(), 'rate_cap_type' => self::TYPE_INTRA];
+        }
+        if (!is_array($row)) {
+            return ['cap' => null, 'type' => self::TYPE_INTRA];
+        }
+        return [
+            'cap' => $this->capOrNull($row['rate_cap'] ?? null),
+            'type' => self::normalizeType($row['rate_cap_type'] ?? self::TYPE_INTRA),
+        ];
     }
 
-    private function trunkCap(int $trunkId): ?string
+    /** @return array{cap:?string,type:string} */
+    private function trunkCapRow(int $trunkId): array
     {
-        $st = $this->pdo->prepare('SELECT rate_cap FROM carrier_trunks WHERE id = ? LIMIT 1');
-        $st->execute([$trunkId]);
-        return $this->capOrNull($st->fetchColumn());
+        try {
+            $st = $this->pdo->prepare('SELECT rate_cap, rate_cap_type FROM carrier_trunks WHERE id = ? LIMIT 1');
+            $st->execute([$trunkId]);
+            $row = $st->fetch(PDO::FETCH_ASSOC);
+        } catch (\Throwable) {
+            $st = $this->pdo->prepare('SELECT rate_cap FROM carrier_trunks WHERE id = ? LIMIT 1');
+            $st->execute([$trunkId]);
+            $row = ['rate_cap' => $st->fetchColumn(), 'rate_cap_type' => self::TYPE_INTRA];
+        }
+        if (!is_array($row)) {
+            return ['cap' => null, 'type' => self::TYPE_INTRA];
+        }
+        return [
+            'cap' => $this->capOrNull($row['rate_cap'] ?? null),
+            'type' => self::normalizeType($row['rate_cap_type'] ?? self::TYPE_INTRA),
+        ];
     }
 
     private function capOrNull(mixed $v): ?string

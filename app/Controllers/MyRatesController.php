@@ -74,7 +74,7 @@ final class MyRatesController extends BaseController
             $overrides = $o->fetchAll(\PDO::FETCH_ASSOC) ?: [];
 
             $s = $this->db()->prepare(
-                "SELECT username, max_channels, max_cps, rate_cap, status
+                "SELECT username, max_channels, max_cps, rate_cap, rate_cap_type, status
                  FROM sip_accounts
                  WHERE customer_id = ?
                  ORDER BY username ASC

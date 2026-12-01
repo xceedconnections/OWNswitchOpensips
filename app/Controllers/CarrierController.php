@@ -111,7 +111,20 @@ final class CarrierController extends CrudController
             ['name' => 'max_channels', 'label' => 'Channels', 'type' => 'int', 'min' => -1, 'max' => 1000000, 'required' => true, 'default' => '100', 'list' => true, 'help' => 'Max concurrent calls on this trunk (-1 = unlimited). When exceeded, OpenSIPS tries the next trunk in the group / plan.', 'section' => 'Limits'],
             ['name' => 'max_cps', 'label' => 'CPS (calls/sec)', 'type' => 'int', 'min' => -1, 'max' => 10000, 'required' => true, 'default' => '-1', 'list' => true, 'help' => 'Max new calls per second toward this trunk. -1 = unlimited. 0 is treated as 1. When exceeded, next route in the trunk group is tried.', 'section' => 'Limits'],
             ['name' => 'max_call_duration', 'label' => 'Max call duration (s)', 'type' => 'default_or_seconds', 'min' => 60, 'max' => 604800, 'default' => '0', 'list' => true, 'system_seconds' => (new \Ownswitch\Services\Settings\MaxCallDuration($this->db()))->systemDefault(), 'help' => 'Default uses system max call duration. Custom sets OpenSIPS max call duration on this gateway. SIP user / prepaid caps still apply.', 'section' => 'Limits'],
-            ['name' => 'rate_cap', 'label' => 'CAP (max buy $/min)', 'type' => 'number', 'min' => 0, 'placeholder' => '0.008', 'list' => true, 'help' => 'Compared to this provider’s buy rate for the dialled prefix — independent of SIP user CAP. Example: CAP 0.008 allows buy 1213@0.005, skips this trunk for 1456@0.009 (try next trunk). Blank = no CAP.', 'section' => 'Limits'],
+            ['name' => 'rate_cap', 'label' => 'CAP (max buy $/min)', 'type' => 'number', 'min' => 0, 'placeholder' => '0.008', 'list' => true, 'help' => 'Compared to this provider’s buy Intra or Inter (see CAP rate type) for the dialled prefix — independent of SIP user CAP. Blank = no CAP; when exceeded, this trunk is skipped (try next).', 'section' => 'Limits'],
+            [
+                'name' => 'rate_cap_type',
+                'label' => 'CAP rate type',
+                'type' => 'select',
+                'options' => [
+                    'intra' => 'Intra (initial block rate)',
+                    'inter' => 'Inter (subsequent block rate)',
+                ],
+                'default' => 'intra',
+                'list' => true,
+                'help' => 'Which buy rate CAP compares before inviting this trunk. Only used when CAP is set.',
+                'section' => 'Limits',
+            ],
             ['name' => 'dnc_group_id', 'label' => 'DNC group', 'type' => 'select', 'options' => $this->dncGroupOptions(), 'list' => true, 'help' => 'Instant 403 before the vendor is INVITEd when the dialled number is on this list. Prefer also assigning the same group on the SIP user for a pre-routing block. Leave blank for no trunk DNC.', 'section' => 'Limits'],
             [
                 'name' => 'delayed_bye',
@@ -333,6 +346,7 @@ final class CarrierController extends CrudController
                 $cap = (float) $data['rate_cap'];
                 $data['rate_cap'] = $cap > 0 ? number_format($cap, 8, '.', '') : null;
             }
+            $data['rate_cap_type'] = \Ownswitch\Services\Billing\RateCapService::normalizeType($data['rate_cap_type'] ?? 'intra');
             if (array_key_exists('max_channels', $data)) {
                 $ch = (int) $data['max_channels'];
                 if ($ch < -1) {
