@@ -9,6 +9,8 @@ use PDO;
 
 /**
  * Single per-trunk dial helper: optional Rate CAP + optional trunk limits + optional trunk CallerID pick.
+ *
+ * One carrier_trunks SELECT feeds CAP + limit checks (no double trunk query on the hot path).
  */
 final class DialTrunkGateService
 {
@@ -52,32 +54,44 @@ final class DialTrunkGateService
             return $out;
         }
 
-        $needsCap = $this->needsCapCheck($user, $trunkId);
-        $out['has_trunkcap'] = $needsCap ? 1 : 0;
-        if ($needsCap) {
-            $cap = $this->caps->authorize($user !== '' ? $user : null, $dst, $trunkId);
-            if (!$cap['allow']) {
-                $reason = (string) ($cap['reason'] ?? 'cap');
-                $isUser = str_starts_with($reason, 'User CAP')
-                    || str_contains($reason, 'SIP account has no customer')
-                    || str_contains($reason, 'no customer tariff');
-                return [
-                    'ok' => false,
-                    'deny' => $reason,
-                    'deny_class' => $isUser ? 'DENY_USER' : 'DENY_TRUNK',
-                    'trunk_cid' => '',
-                    'has_trunkcap' => 1,
-                    'has_trklim' => 0,
-                    'has_trunkcidg' => $out['has_trunkcidg'],
-                    'reason' => $reason,
-                ];
-            }
+        $trunk = $this->loadTrunk($trunkId);
+        if ($trunk === null) {
+            $out['reason'] = 'no-trunk';
+            return $out;
         }
 
-        $needsLim = $this->needsTrunkLimits($trunkId);
+        // Single CAP authorize; trunk row reused (no second CAP trunk SELECT).
+        $cap = $this->caps->authorize($user !== '' ? $user : null, $dst, $trunkId, $trunk);
+        $out['has_trunkcap'] = (($cap['user_cap'] ?? null) !== null || ($cap['trunk_cap'] ?? null) !== null) ? 1 : 0;
+        if (!$cap['allow']) {
+            $reason = (string) ($cap['reason'] ?? 'cap');
+            $isUser = str_starts_with($reason, 'User CAP')
+                || str_contains($reason, 'SIP account has no customer')
+                || str_contains($reason, 'no customer tariff');
+            return [
+                'ok' => false,
+                'deny' => $reason,
+                'deny_class' => $isUser ? 'DENY_USER' : 'DENY_TRUNK',
+                'trunk_cid' => '',
+                'has_trunkcap' => 1,
+                'has_trklim' => 0,
+                'has_trunkcidg' => $out['has_trunkcidg'],
+                'reason' => $reason,
+            ];
+        }
+
+        $maxCh = (int) ($trunk['max_channels'] ?? -1);
+        $maxCps = (int) ($trunk['max_cps'] ?? -1);
+        if ($maxCps === 0) {
+            $maxCps = 1;
+        }
+        $needsLim = $maxCh >= 0 || $maxCps >= 0;
         $out['has_trklim'] = $needsLim ? 1 : 0;
         if ($needsLim) {
-            $lim = $this->limits->authorizeTrunk($trunkId);
+            $lim = $this->limits->authorizeTrunk($trunkId, [
+                'max_channels' => $maxCh,
+                'max_cps' => $maxCps,
+            ]);
             if (!$lim['allow']) {
                 $reason = (string) ($lim['reason'] ?? 'trunk-limit');
                 return [
@@ -103,50 +117,33 @@ final class DialTrunkGateService
         return $out;
     }
 
-    private function needsCapCheck(string $user, int $trunkId): bool
-    {
-        if ($user !== '') {
-            try {
-                $st = $this->pdo->prepare(
-                    "SELECT rate_cap FROM sip_accounts WHERE username = ? AND status = 'active' LIMIT 1"
-                );
-                $st->execute([$user]);
-                $v = $st->fetchColumn();
-                if ($v !== false && $v !== null && $v !== '' && is_numeric($v) && (float) $v > 0) {
-                    return true;
-                }
-            } catch (\Throwable) {
-            }
-        }
-        try {
-            $st = $this->pdo->prepare('SELECT rate_cap FROM carrier_trunks WHERE id = ? LIMIT 1');
-            $st->execute([$trunkId]);
-            $v = $st->fetchColumn();
-            return $v !== false && $v !== null && $v !== '' && is_numeric($v) && (float) $v > 0;
-        } catch (\Throwable) {
-            return false;
-        }
-    }
-
-    private function needsTrunkLimits(int $trunkId): bool
+    /** @return array<string,mixed>|null */
+    private function loadTrunk(int $trunkId): ?array
     {
         try {
             $st = $this->pdo->prepare(
-                "SELECT max_channels, max_cps FROM carrier_trunks WHERE id = ? AND status = 'active' LIMIT 1"
+                "SELECT id, rate_cap, rate_cap_type, max_channels, max_cps, status
+                 FROM carrier_trunks WHERE id = ? AND status = 'active' LIMIT 1"
             );
             $st->execute([$trunkId]);
             $row = $st->fetch(PDO::FETCH_ASSOC);
-            if (!is_array($row)) {
-                return false;
-            }
-            $maxCh = (int) ($row['max_channels'] ?? -1);
-            $maxCps = (int) ($row['max_cps'] ?? -1);
-            if ($maxCps === 0) {
-                $maxCps = 1;
-            }
-            return $maxCh >= 0 || $maxCps >= 0;
+            return is_array($row) ? $row : null;
         } catch (\Throwable) {
-            return false;
+            try {
+                $st = $this->pdo->prepare(
+                    "SELECT id, rate_cap, max_channels, max_cps, status
+                     FROM carrier_trunks WHERE id = ? AND status = 'active' LIMIT 1"
+                );
+                $st->execute([$trunkId]);
+                $row = $st->fetch(PDO::FETCH_ASSOC);
+                if (!is_array($row)) {
+                    return null;
+                }
+                $row['rate_cap_type'] = RateCapService::TYPE_INTRA;
+                return $row;
+            } catch (\Throwable) {
+                return null;
+            }
         }
     }
 }

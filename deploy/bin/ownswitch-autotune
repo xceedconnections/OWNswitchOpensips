@@ -1,0 +1,276 @@
+#!/usr/bin/env bash
+# Ownswitch hardware auto-tune — scales PHP-FPM / MySQL / nginx / OpenSIPS workers
+# from current CPU + RAM. Re-run after a resize (boot service + hourly timer).
+# No portal config changes required.
+#
+# Usage:
+#   ownswitch-autotune            # live (FPM/MySQL/nginx; OpenSIPS cfg only)
+#   ownswitch-autotune --boot     # also restart OpenSIPS if workers changed
+#   ownswitch-autotune --dry-run  # print plan only
+set -Eeuo pipefail
+
+MODE=live
+DRY=0
+for a in "$@"; do
+  case "$a" in
+    --boot) MODE=boot ;;
+    --live) MODE=live ;;
+    --dry-run|--dry) DRY=1 ;;
+    -h|--help)
+      sed -n '1,12p' "$0"; exit 0 ;;
+  esac
+done
+
+log() { printf '[ownswitch-autotune] %s\n' "$*"; }
+clamp() { # clamp VAL MIN MAX
+  local v="$1" lo="$2" hi="$3"
+  (( v < lo )) && v=$lo
+  (( v > hi )) && v=$hi
+  printf '%s' "$v"
+}
+
+cpus="$(nproc 2>/dev/null || echo 1)"
+ram_mb="$(awk '/MemTotal/ {printf "%d", $2/1024}' /proc/meminfo)"
+(( cpus >= 1 )) || cpus=1
+(( ram_mb >= 512 )) || ram_mb=512
+
+# --- OpenSIPS workers (signalling capacity scales with CPU) ---
+udp_workers="$(clamp $((cpus * 3)) 4 48)"
+tcp_workers="$(clamp $((cpus * 2)) 2 24)"
+# Tiny hosts: keep lighter
+if (( ram_mb < 3072 )); then
+  udp_workers="$(clamp $((cpus * 2)) 4 8)"
+  tcp_workers="$(clamp "$cpus" 2 4)"
+fi
+
+# --- MySQL: buffer pool ~40–50% RAM on larger boxes; connections grow with size ---
+if (( ram_mb < 4096 )); then
+  innodb_mb=1024
+  max_conn=500
+elif (( ram_mb < 8192 )); then
+  innodb_mb=2048
+  max_conn=800
+elif (( ram_mb < 16384 )); then
+  innodb_mb="$(clamp $((ram_mb * 40 / 100)) 3072 8192)"
+  max_conn=1500
+elif (( ram_mb < 32768 )); then
+  innodb_mb="$(clamp $((ram_mb * 45 / 100)) 6144 16384)"
+  max_conn=2500
+else
+  innodb_mb="$(clamp $((ram_mb * 50 / 100)) 12288 49152)"
+  max_conn=4000
+fi
+
+# --- PHP-FPM: use leftover RAM after MySQL + OpenSIPS package estimate ---
+# OpenSIPS pkg ≈ 64MB × workers (stage 50); reserve OS + redis.
+opensips_est_mb=$(( (udp_workers + tcp_workers) * 64 + 256 ))
+reserved_mb=$((innodb_mb + opensips_est_mb + 512))
+(( reserved_mb < ram_mb / 2 )) || reserved_mb=$((ram_mb / 2))
+avail_mb=$((ram_mb - reserved_mb))
+(( avail_mb >= 512 )) || avail_mb=512
+per_child_mb=128
+# No artificial low caps (old "14 children"): scale with RAM and CPU.
+fpm_children="$(clamp $((avail_mb / per_child_mb)) 8 $((cpus * 64)))"
+# Absolute safety ceiling (very large dedicated hosts)
+fpm_children="$(clamp "$fpm_children" 8 512)"
+fpm_start="$(clamp $((fpm_children / 5)) 2 $((fpm_children / 2)))"
+fpm_min_spare="$(clamp $((fpm_children / 10)) 2 "$fpm_start")"
+fpm_max_spare="$(clamp $((fpm_children / 3)) $((fpm_min_spare + 2)) "$fpm_children")"
+fpm_memory=256
+if (( ram_mb >= 16384 )); then fpm_memory=384; fi
+if (( ram_mb >= 32768 )); then fpm_memory=512; fi
+
+# --- nginx ---
+worker_conn="$(clamp $((cpus * 4096)) 4096 65535)"
+
+log "host cpus=${cpus} ram_mb=${ram_mb} mode=${MODE}"
+log "plan fpm_children=${fpm_children} start=${fpm_start} spare=${fpm_min_spare}-${fpm_max_spare} mem=${fpm_memory}M"
+log "plan mysql innodb=${innodb_mb}M max_conn=${max_conn}"
+log "plan nginx worker_connections=${worker_conn}"
+log "plan opensips udp_workers=${udp_workers} tcp_workers=${tcp_workers}"
+
+STATE_DIR=/var/lib/ownswitch
+mkdir -p "$STATE_DIR" /etc/ownswitch /etc/mysql/mysql.conf.d
+PLAN_FILE="${STATE_DIR}/autotune.plan"
+{
+  echo "cpus=${cpus}"
+  echo "ram_mb=${ram_mb}"
+  echo "fpm_children=${fpm_children}"
+  echo "fpm_start=${fpm_start}"
+  echo "fpm_min_spare=${fpm_min_spare}"
+  echo "fpm_max_spare=${fpm_max_spare}"
+  echo "fpm_memory=${fpm_memory}"
+  echo "innodb_mb=${innodb_mb}"
+  echo "max_conn=${max_conn}"
+  echo "worker_conn=${worker_conn}"
+  echo "udp_workers=${udp_workers}"
+  echo "tcp_workers=${tcp_workers}"
+  echo "tuned_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+} >"${PLAN_FILE}.tmp"
+mv -f "${PLAN_FILE}.tmp" "$PLAN_FILE"
+# Also expose for portal / ops
+cp -f "$PLAN_FILE" /etc/ownswitch/autotune.env 2>/dev/null || true
+chmod 0644 /etc/ownswitch/autotune.env 2>/dev/null || true
+
+if (( DRY )); then
+  log "dry-run: no files changed"
+  exit 0
+fi
+
+changed=0
+
+# ---------- PHP-FPM pool ----------
+pool=""
+for p in /etc/php/*/fpm/pool.d/ownswitch.conf; do
+  [[ -f "$p" ]] || continue
+  pool="$p"
+  break
+done
+if [[ -n "$pool" ]]; then
+  before="$(md5sum "$pool" | awk '{print $1}')"
+  # Ensure keys exist, then set values
+  grep -qE '^pm\.max_children\s*=' "$pool" || echo "pm.max_children = ${fpm_children}" >>"$pool"
+  grep -qE '^pm\.start_servers\s*=' "$pool" || echo "pm.start_servers = ${fpm_start}" >>"$pool"
+  grep -qE '^pm\.min_spare_servers\s*=' "$pool" || echo "pm.min_spare_servers = ${fpm_min_spare}" >>"$pool"
+  grep -qE '^pm\.max_spare_servers\s*=' "$pool" || echo "pm.max_spare_servers = ${fpm_max_spare}" >>"$pool"
+  grep -qE '^pm\.max_requests\s*=' "$pool" || echo "pm.max_requests = 1000" >>"$pool"
+  grep -qE '^request_terminate_timeout\s*=' "$pool" || echo "request_terminate_timeout = 300" >>"$pool"
+  sed -i -E \
+    -e "s/^(pm\\.max_children\\s*=\\s*).*/\\1${fpm_children}/" \
+    -e "s/^(pm\\.start_servers\\s*=\\s*).*/\\1${fpm_start}/" \
+    -e "s/^(pm\\.min_spare_servers\\s*=\\s*).*/\\1${fpm_min_spare}/" \
+    -e "s/^(pm\\.max_spare_servers\\s*=\\s*).*/\\1${fpm_max_spare}/" \
+    -e "s/^(pm\\.max_requests\\s*=\\s*).*/\\11000/" \
+    -e "s/^(request_terminate_timeout\\s*=\\s*).*/\\1300/" \
+    "$pool"
+  if grep -qE '^php_admin_value\[memory_limit\]' "$pool"; then
+    sed -i -E "s|^(php_admin_value\\[memory_limit\\]\\s*=\\s*).*|\\1${fpm_memory}M|" "$pool"
+  else
+    echo "php_admin_value[memory_limit] = ${fpm_memory}M" >>"$pool"
+  fi
+  if grep -qE '^php_admin_value\[max_execution_time\]' "$pool"; then
+    sed -i -E "s|^(php_admin_value\\[max_execution_time\\]\\s*=\\s*).*|\\1300|" "$pool"
+  fi
+  if grep -qE '^php_admin_value\[upload_max_filesize\]' "$pool"; then
+    sed -i -E "s|^(php_admin_value\\[upload_max_filesize\\]\\s*=\\s*).*|\\1128M|" "$pool"
+  fi
+  if grep -qE '^php_admin_value\[post_max_size\]' "$pool"; then
+    sed -i -E "s|^(php_admin_value\\[post_max_size\\]\\s*=\\s*).*|\\1128M|" "$pool"
+  fi
+  after="$(md5sum "$pool" | awk '{print $1}')"
+  if [[ "$before" != "$after" ]]; then
+    changed=1
+    log "updated ${pool}"
+    fpm_unit=""
+    for u in php8.3-fpm php8.2-fpm php8.1-fpm php-fpm; do
+      if systemctl list-unit-files "${u}.service" >/dev/null 2>&1; then fpm_unit="$u"; break; fi
+    done
+    if [[ -n "$fpm_unit" ]]; then
+      systemctl reload "$fpm_unit" 2>/dev/null || systemctl restart "$fpm_unit" || true
+      log "reloaded ${fpm_unit}"
+    fi
+  fi
+else
+  log "no ownswitch FPM pool found (skip)"
+fi
+
+# ---------- MySQL ----------
+mysql_cnf=/etc/mysql/mysql.conf.d/zz-ownswitch-autotune.cnf
+innodb_bytes=$((innodb_mb * 1024 * 1024))
+cat >"${mysql_cnf}.tmp" <<EOF
+# Generated by ownswitch-autotune — do not edit; re-run after resize
+[mysqld]
+max_connections = ${max_conn}
+table_open_cache = 8000
+thread_cache_size = 100
+innodb_buffer_pool_size = ${innodb_bytes}
+innodb_flush_log_at_trx_commit = 2
+tmp_table_size = 128M
+max_heap_table_size = 128M
+slow_query_log = ON
+long_query_time = 1
+EOF
+if ! cmp -s "${mysql_cnf}.tmp" "$mysql_cnf" 2>/dev/null; then
+  mv -f "${mysql_cnf}.tmp" "$mysql_cnf"
+  changed=1
+  log "wrote ${mysql_cnf}"
+else
+  rm -f "${mysql_cnf}.tmp"
+fi
+# Apply dynamic globals now (buffer pool may require restart on some builds)
+if command -v mysql >/dev/null 2>&1; then
+  mysql -e "
+    SET GLOBAL max_connections=${max_conn};
+    SET GLOBAL table_open_cache=8000;
+    SET GLOBAL thread_cache_size=100;
+    SET GLOBAL innodb_flush_log_at_trx_commit=2;
+  " 2>/dev/null && log "mysql globals applied" || log "mysql globals skip (not ready)"
+  # Best-effort live buffer pool resize (MySQL 8.4 supports online change when possible)
+  mysql -e "SET GLOBAL innodb_buffer_pool_size=${innodb_bytes};" 2>/dev/null \
+    && log "mysql buffer_pool set to ${innodb_mb}M" \
+    || log "mysql buffer_pool applies on next mysqld restart (${innodb_mb}M in cnf)"
+fi
+
+# ---------- nginx ----------
+if [[ -f /etc/nginx/nginx.conf ]]; then
+  before="$(md5sum /etc/nginx/nginx.conf | awk '{print $1}')"
+  sed -i -E "s/worker_connections[[:space:]]+[0-9]+/worker_connections ${worker_conn}/" /etc/nginx/nginx.conf
+  after="$(md5sum /etc/nginx/nginx.conf | awk '{print $1}')"
+  site=""
+  for s in /etc/nginx/sites-enabled/ownswitch.conf /etc/nginx/sites-available/ownswitch.conf; do
+    [[ -f "$s" ]] || continue
+    site="$s"; break
+  done
+  if [[ -n "$site" ]]; then
+    if grep -qE 'fastcgi_read_timeout' "$site"; then
+      sed -i -E 's/fastcgi_read_timeout[[:space:]]+[^;]+;/fastcgi_read_timeout 300s;/' "$site"
+    fi
+    if grep -qE 'client_max_body_size' "$site"; then
+      sed -i -E 's/client_max_body_size[[:space:]]+[^;]+;/client_max_body_size 128M;/' "$site"
+    fi
+  fi
+  if [[ "$before" != "$after" ]]; then
+    changed=1
+  fi
+  if nginx -t >/dev/null 2>&1; then
+    systemctl reload nginx 2>/dev/null || true
+    log "nginx worker_connections=${worker_conn}"
+  else
+    log "nginx -t failed; left previous config"
+  fi
+fi
+
+# ---------- OpenSIPS workers ----------
+OS_CFG=/etc/opensips/opensips.cfg
+os_changed=0
+if [[ -f "$OS_CFG" ]]; then
+  cur_udp="$(grep -E '^udp_workers=' "$OS_CFG" | head -1 | cut -d= -f2 || true)"
+  cur_tcp="$(grep -E '^tcp_workers=' "$OS_CFG" | head -1 | cut -d= -f2 || true)"
+  if [[ -n "$cur_udp" && "$cur_udp" != "$udp_workers" ]]; then
+    sed -i -E "s/^udp_workers=.*/udp_workers=${udp_workers}/" "$OS_CFG"
+    os_changed=1
+  fi
+  if [[ -n "$cur_tcp" && "$cur_tcp" != "$tcp_workers" ]]; then
+    sed -i -E "s/^tcp_workers=.*/tcp_workers=${tcp_workers}/" "$OS_CFG"
+    os_changed=1
+  fi
+  if (( os_changed )); then
+    changed=1
+    log "opensips.cfg workers -> udp=${udp_workers} tcp=${tcp_workers}"
+    if opensips -c -f "$OS_CFG" >/dev/null 2>&1; then
+      if [[ "$MODE" == "boot" ]]; then
+        systemctl try-restart opensips 2>/dev/null || systemctl restart opensips 2>/dev/null || true
+        log "opensips restarted (boot mode)"
+      else
+        log "opensips.cfg updated; restart opensips (or reboot) to apply workers under live traffic"
+      fi
+    else
+      log "opensips -c failed after edit; check ${OS_CFG}"
+    fi
+  fi
+fi
+
+# Persist last applied fingerprint for ops
+echo "changed=${changed}" >>"$PLAN_FILE"
+log "done changed=${changed}"
+exit 0

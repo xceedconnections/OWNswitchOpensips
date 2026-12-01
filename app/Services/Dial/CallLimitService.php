@@ -131,21 +131,25 @@ final class CallLimitService
     }
 
     /**
+     * @param array{max_channels?:int,max_cps?:int}|null $preloaded Optional limits from a prior trunk SELECT
      * @return array{allow:bool,reason:string}
      */
-    public function authorizeTrunk(int $trunkId): array
+    public function authorizeTrunk(int $trunkId, ?array $preloaded = null): array
     {
         if ($trunkId <= 0) {
             return ['allow' => true, 'reason' => 'skip-empty-trunk'];
         }
 
-        $limits = $this->trunkLimits($trunkId);
+        $limits = $preloaded;
+        if ($limits === null) {
+            $limits = $this->trunkLimits($trunkId);
+        }
         if ($limits === null) {
             return ['allow' => true, 'reason' => 'no-trunk'];
         }
 
-        $maxCh = (int) $limits['max_channels'];
-        $maxCps = (int) $limits['max_cps'];
+        $maxCh = (int) ($limits['max_channels'] ?? -1);
+        $maxCps = (int) ($limits['max_cps'] ?? -1);
         if ($maxCps === 0) {
             $maxCps = 1;
         }

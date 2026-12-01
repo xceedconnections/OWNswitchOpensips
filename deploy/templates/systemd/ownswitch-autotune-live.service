@@ -1,0 +1,9 @@
+# Live pass: FPM/MySQL/nginx only (OpenSIPS workers written to cfg, restart deferred)
+[Unit]
+Description=Ownswitch hardware auto-tune (live / no OpenSIPS restart)
+After=network-online.target mysql.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/ownswitch-autotune --live
+Nice=10

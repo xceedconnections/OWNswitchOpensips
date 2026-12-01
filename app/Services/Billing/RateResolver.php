@@ -105,7 +105,9 @@ final class RateResolver
             }
             $in = Destination::placeholders($cands);
             $hit = $this->longest(
-                "SELECT * FROM rate_plan_tariffs WHERE rate_plan_id = ? AND status = 'active' AND prefix IN ({$in})
+                "SELECT prefix, destination, rate, rate_inter, initial_increment, subsequent_increment, additional_time,
+                        connect_fee, routing_plan_id, plan_prefix_id
+                 FROM rate_plan_tariffs WHERE rate_plan_id = ? AND status = 'active' AND prefix IN ({$in})
                  {$attempt['sql']}
                  AND (effective_from IS NULL OR effective_from <= ?) AND (effective_to IS NULL OR effective_to > ?)",
                 [(int) $planId, ...$cands, ...$attempt['params'], $now, $now]
@@ -228,7 +230,10 @@ final class RateResolver
      */
     public function carrier(int $trunkId, string $dst): ?array
     {
-        $t = $this->pdo->prepare('SELECT * FROM carrier_trunks WHERE id = ?');
+        $t = $this->pdo->prepare(
+            'SELECT id, carrier_id, initial_increment, subsequent_increment, default_rate, connect_fee
+             FROM carrier_trunks WHERE id = ? LIMIT 1'
+        );
         $t->execute([$trunkId]);
         $trunk = $t->fetch(PDO::FETCH_ASSOC);
         if (!$trunk) {
@@ -240,7 +245,8 @@ final class RateResolver
         $in = Destination::placeholders($cands);
         $now = gmdate('Y-m-d H:i:s');
         $row = $cands === [] ? null : $this->longest(
-            "SELECT * FROM carrier_tariffs WHERE carrier_id = ? AND status = 'active' AND prefix IN ({$in})
+            "SELECT prefix, rate, rate_inter, initial_increment, subsequent_increment, additional_time, connect_fee
+             FROM carrier_tariffs WHERE carrier_id = ? AND status = 'active' AND prefix IN ({$in})
              AND (effective_from IS NULL OR effective_from <= ?) AND (effective_to IS NULL OR effective_to > ?)",
             [(int) $trunk['carrier_id'], ...$cands, $now, $now]
         );

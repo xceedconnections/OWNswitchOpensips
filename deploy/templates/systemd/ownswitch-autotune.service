@@ -1,0 +1,18 @@
+# Managed by Ownswitch installer — scales FPM/MySQL/nginx/OpenSIPS from CPU+RAM
+[Unit]
+Description=Ownswitch hardware auto-tune (CPU/RAM → FPM/MySQL/nginx/OpenSIPS)
+Documentation=file:///usr/local/sbin/ownswitch-autotune
+After=network-online.target
+Wants=network-online.target
+# Before app services so boot resize takes effect before heavy traffic
+Before=php8.3-fpm.service php8.2-fpm.service nginx.service opensips.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/ownswitch-autotune --boot
+RemainAfterExit=yes
+TimeoutStartSec=120
+Nice=5
+
+[Install]
+WantedBy=multi-user.target

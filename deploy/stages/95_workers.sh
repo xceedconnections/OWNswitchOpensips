@@ -28,10 +28,18 @@ EOF
   note_change "wrote ${OWN_ETC}/backup.conf"
 fi
 
+# --- hardware auto-tune (CPU/RAM → FPM/MySQL/nginx/OpenSIPS) ----------------
+install -d -m 0755 /usr/local/sbin /var/lib/ownswitch
+if ! cmp -s "${DEPLOY_DIR}/bin/ownswitch-autotune" /usr/local/sbin/ownswitch-autotune 2>/dev/null; then
+  install -m 0755 -o root -g root "${DEPLOY_DIR}/bin/ownswitch-autotune" /usr/local/sbin/ownswitch-autotune
+  note_change "installed /usr/local/sbin/ownswitch-autotune"
+fi
+
 # --- systemd units ----------------------------------------------------------
 units_changed=0
 for u in ownswitch-worker.service ownswitch-scheduler.service ownswitch-scheduler.timer \
-         ownswitch-backup.service ownswitch-backup.timer; do
+         ownswitch-backup.service ownswitch-backup.timer \
+         ownswitch-autotune.service ownswitch-autotune-live.service ownswitch-autotune.timer; do
   render_template "${TEMPLATE_DIR}/systemd/${u}" "/etc/systemd/system/${u}" 0644 root root
   [[ "${RENDER_CHANGED}" == "1" ]] && units_changed=1
 done
@@ -47,9 +55,15 @@ if [[ -f "${OWN_OPT}/current/bin/worker.php" ]]; then
 else
   log_info "bin/worker.php not deployed yet: ownswitch-worker enabled but dormant (ConditionPathExists)"
 fi
-for t in ownswitch-scheduler.timer ownswitch-backup.timer; do
+for t in ownswitch-scheduler.timer ownswitch-backup.timer ownswitch-autotune.timer; do
   systemctl enable --now "$t" >/dev/null 2>&1 || die "could not enable ${t}"
   log_ok "${t} enabled"
 done
+systemctl enable ownswitch-autotune.service >/dev/null 2>&1 || true
+# Apply once now so a fresh install / update picks up current hardware immediately
+if [[ -x /usr/local/sbin/ownswitch-autotune ]]; then
+  /usr/local/sbin/ownswitch-autotune --live || log_warn "ownswitch-autotune returned non-zero"
+fi
 
 log_ok "Workers/timers installed. Backup passphrase: $(secret_path backup_passphrase) (copy it offline!)"
+log_ok "Hardware auto-tune enabled (boot + hourly). Resize CPU/RAM → higher CPS/CC without portal changes."

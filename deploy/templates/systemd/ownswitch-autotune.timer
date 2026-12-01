@@ -1,0 +1,13 @@
+# Re-apply auto-tune periodically (picks up live CPU/RAM resize without portal changes)
+[Unit]
+Description=Ownswitch hardware auto-tune timer
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=1h
+AccuracySec=1min
+Persistent=true
+Unit=ownswitch-autotune-live.service
+
+[Install]
+WantedBy=timers.target

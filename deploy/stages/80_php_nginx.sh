@@ -30,10 +30,28 @@ log_ok "PHP ${php_v} with required extensions"
 # ---------------------------------------------------------------------------
 # 2. PHP-FPM pool
 # ---------------------------------------------------------------------------
+# Scale FPM with RAM+CPU (same math as ownswitch-autotune). No hard low caps like 14.
 ram_mb="$(awk '/MemTotal/ {printf "%d", $2/1024}' /proc/meminfo)"
-children=$(( ram_mb / 256 )); (( children >= 8 )) || children=8; (( children <= 200 )) || children=200
+cpus="$(nproc 2>/dev/null || echo 1)"
+# Rough reserve for MySQL+OpenSIPS; leftover → FPM children @ ~128MB each
+if (( ram_mb < 4096 )); then innodb_guess=1024
+elif (( ram_mb < 8192 )); then innodb_guess=2048
+else innodb_guess=$((ram_mb * 40 / 100)); fi
+reserved=$(( innodb_guess + 1024 ))
+avail=$(( ram_mb - reserved )); (( avail >= 512 )) || avail=512
+children=$(( avail / 128 ))
+(( children < 8 )) && children=8
+(( children > cpus * 64 )) && children=$((cpus * 64))
+(( children > 512 )) && children=512
+fpm_start=$(( children / 5 )); (( fpm_start < 2 )) && fpm_start=2
+fpm_min=$(( children / 10 )); (( fpm_min < 2 )) && fpm_min=2
+fpm_max=$(( children / 3 )); (( fpm_max < fpm_min + 2 )) && fpm_max=$((fpm_min + 2))
 export PHP_FPM_MAX_CHILDREN="$children"
+export PHP_FPM_START_SERVERS="$fpm_start"
+export PHP_FPM_MIN_SPARE="$fpm_min"
+export PHP_FPM_MAX_SPARE="$fpm_max"
 export PHP_VERSION OWN_ETC OWN_VAR OWN_LOG OWN_OPT PHP_FPM_SOCK
+log_info "PHP-FPM max_children=${children} (cpus=${cpus} ram_mb=${ram_mb}) — ownswitch-autotune will re-scale after resize"
 
 pool="/etc/php/${PHP_VERSION}/fpm/pool.d"
 if [[ -f "${pool}/www.conf" ]]; then

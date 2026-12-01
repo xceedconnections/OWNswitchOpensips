@@ -202,22 +202,28 @@ _pw_enc="$(python3 -c 'import urllib.parse,os; print(urllib.parse.quote(os.envir
   P="${MYSQL_OPENSIPS_PASSWORD}" 2>/dev/null || printf '%s' "${MYSQL_OPENSIPS_PASSWORD}")"
 export OPENSIPS_DB_URL="mysql://opensips:${_pw_enc}@127.0.0.1/${DB_OPENSIPS}"
 export OPENSIPS_FIFO="${OPENSIPS_FIFO:-/run/opensips/opensips_fifo}"
-# Small VPS (2 vCPU / 4 GB): fewer workers than stock 8+4 — same routing, less package-RAM and context switch.
+# Scale OpenSIPS workers with CPU (ownswitch-autotune re-applies after resize).
+# Small VPS stays light; dedicated hosts grow toward 48/24 without portal changes.
 _ncpu="$(nproc 2>/dev/null || echo 2)"
+_ram_mb="$(awk '/MemTotal/ {printf "%d", $2/1024}' /proc/meminfo 2>/dev/null || echo 4096)"
 if [[ -z "${OPENSIPS_UDP_WORKERS:-}" ]]; then
-  if (( _ncpu <= 2 )); then
-    OPENSIPS_UDP_WORKERS=4
-  elif (( _ncpu <= 4 )); then
-    OPENSIPS_UDP_WORKERS=6
-  else
-    OPENSIPS_UDP_WORKERS=8
+  OPENSIPS_UDP_WORKERS=$((_ncpu * 3))
+  (( OPENSIPS_UDP_WORKERS < 4 )) && OPENSIPS_UDP_WORKERS=4
+  (( OPENSIPS_UDP_WORKERS > 48 )) && OPENSIPS_UDP_WORKERS=48
+  if (( _ram_mb < 3072 )); then
+    OPENSIPS_UDP_WORKERS=$((_ncpu * 2))
+    (( OPENSIPS_UDP_WORKERS < 4 )) && OPENSIPS_UDP_WORKERS=4
+    (( OPENSIPS_UDP_WORKERS > 8 )) && OPENSIPS_UDP_WORKERS=8
   fi
 fi
 if [[ -z "${OPENSIPS_TCP_WORKERS:-}" ]]; then
-  if (( _ncpu <= 2 )); then
-    OPENSIPS_TCP_WORKERS=2
-  else
-    OPENSIPS_TCP_WORKERS=4
+  OPENSIPS_TCP_WORKERS=$((_ncpu * 2))
+  (( OPENSIPS_TCP_WORKERS < 2 )) && OPENSIPS_TCP_WORKERS=2
+  (( OPENSIPS_TCP_WORKERS > 24 )) && OPENSIPS_TCP_WORKERS=24
+  if (( _ram_mb < 3072 )); then
+    OPENSIPS_TCP_WORKERS=$_ncpu
+    (( OPENSIPS_TCP_WORKERS < 2 )) && OPENSIPS_TCP_WORKERS=2
+    (( OPENSIPS_TCP_WORKERS > 4 )) && OPENSIPS_TCP_WORKERS=4
   fi
 fi
 export OPENSIPS_UDP_WORKERS OPENSIPS_TCP_WORKERS
