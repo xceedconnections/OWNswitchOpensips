@@ -133,7 +133,7 @@ final class TariffController extends CrudController
         return array_merge($fields, [
             [
                 'name' => 'rate',
-                'label' => $carrier ? 'Buy IntraR1' : 'Sell IntraR1',
+                'label' => $carrier ? 'Buy Intra-R1' : 'Sell Intra-R1',
                 'type' => 'number',
                 'required' => true,
                 'list' => true,
@@ -141,14 +141,14 @@ final class TariffController extends CrudController
             ],
             [
                 'name' => 'rate_inter',
-                'label' => $carrier ? 'Buy InterR2' : 'Sell InterR2',
+                'label' => $carrier ? 'Buy Inter-R2' : 'Sell Inter-R2',
                 'type' => 'number',
                 'required' => true,
                 'list' => true,
                 'help' => 'Rate 2 · per minute for remaining billable seconds after the initial block',
             ],
-            ['name' => 'initial_increment', 'label' => 'Initial block', 'type' => 'int', 'min' => 1, 'max' => 86400, 'default' => '6', 'list' => true, 'help' => 'Seconds billed at IntraR1'],
-            ['name' => 'subsequent_increment', 'label' => 'Billing block', 'type' => 'int', 'min' => 1, 'max' => 86400, 'default' => '6', 'list' => true, 'help' => 'Seconds · subsequent blocks billed at InterR2'],
+            ['name' => 'initial_increment', 'label' => 'Initial block', 'type' => 'int', 'min' => 1, 'max' => 86400, 'default' => '6', 'list' => true, 'help' => 'Seconds billed at Intra-R1'],
+            ['name' => 'subsequent_increment', 'label' => 'Billing block', 'type' => 'int', 'min' => 1, 'max' => 86400, 'default' => '6', 'list' => true, 'help' => 'Seconds · subsequent blocks billed at Inter-R2'],
             [
                 'name' => 'additional_time',
                 'label' => 'Additional time',
@@ -288,8 +288,8 @@ final class TariffController extends CrudController
             'bulkRateUpdate' => true,
             'batchAllowDestination' => true,
             'ownerFilter' => ['name' => $ownerKey, 'label' => $ownerLabel, 'options' => $opts],
-            'batchPriceLabel' => $this->kind === 'carrier' ? 'Buy IntraR1' : 'Sell IntraR1',
-            'batchInterPriceLabel' => $this->kind === 'carrier' ? 'Buy InterR2' : 'Sell InterR2',
+            'batchPriceLabel' => $this->kind === 'carrier' ? 'Buy Intra-R1' : 'Sell Intra-R1',
+            'batchInterPriceLabel' => $this->kind === 'carrier' ? 'Buy Inter-R2' : 'Sell Inter-R2',
             'headerLinks' => $this->kind === 'carrier'
                 ? [
                     ['href' => '/tariffs/import?kind=carrier', 'label' => 'Import / Export', 'icon' => 'upload', 'class' => 'btn-outline-secondary'],

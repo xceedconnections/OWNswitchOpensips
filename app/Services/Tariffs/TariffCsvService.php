@@ -25,8 +25,8 @@ final class TariffCsvService
     public const EXPORT_LABELS = [
         'prefix' => 'Prefix',
         'destination' => 'Destination',
-        'rate' => 'IntraR1',
-        'rate_inter' => 'InterR2',
+        'rate' => 'Intra-R1',
+        'rate_inter' => 'Inter-R2',
         'initial_increment' => 'Initial block',
         'subsequent_increment' => 'Billing block',
         'additional_time' => 'Additional time',
@@ -39,8 +39,8 @@ final class TariffCsvService
     /** Import mapping fields (includes optional combined billing_increment column). */
     public const IMPORT_FIELDS = [
         'prefix' => 'Prefix',
-        'rate' => 'IntraR1 (initial rate)',
-        'rate_inter' => 'InterR2 (later rate)',
+        'rate' => 'Intra-R1 (initial rate)',
+        'rate_inter' => 'Inter-R2 (later rate)',
         'destination' => 'Destination',
         'billing_increment' => 'Increment column (e.g. 6/6)',
         'initial_increment' => 'Initial increment (sec)',

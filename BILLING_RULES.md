@@ -52,7 +52,7 @@ Apply independently for:
 
 ## 2. Charge formula
 
-Rates are stored as **per-minute** DECIMAL values. Each tariff has **IntraR1** (`rate`, initial / rate 1) and **InterR2** (`rate_inter`, later / rate 2).
+Rates are stored as **per-minute** DECIMAL values. Each tariff has **Intra-R1** (`rate`, initial / rate 1) and **Inter-R2** (`rate_inter`, later / rate 2).
 
 With increment `I/S` (e.g. `12/6`):
 
@@ -65,9 +65,9 @@ usage_charge = rate_intra * intra_seconds / 60
 total = usage_charge + connection_fee   # connection_fee policy below
 ```
 
-If `rate_inter` is blank/null, InterR2 uses the IntraR1 rate (legacy single-rate behaviour).
+If `rate_inter` is blank/null, Inter-R2 uses the Intra-R1 rate (legacy single-rate behaviour).
 
-Example: IntraR1 `0.0100`, InterR2 `0.0060`, `12/6`, `D=16` → billable 18 → 12s IntraR1 + 6s InterR2 → `0.002000 + 0.000600 = 0.002600`.
+Example: Intra-R1 `0.0100`, Inter-R2 `0.0060`, `12/6`, `D=16` → billable 18 → 12s Intra-R1 + 6s Inter-R2 → `0.002000 + 0.000600 = 0.002600`.
 
 Use `bcmath` (or integer minor units) — **never** IEEE floating point for settlement.
 

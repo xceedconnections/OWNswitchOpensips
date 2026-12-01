@@ -155,7 +155,7 @@ final class RateCapService
 
     private function typeLabel(string $type): string
     {
-        return $type === self::TYPE_INTER ? 'InterR2' : 'IntraR1';
+        return $type === self::TYPE_INTER ? 'Inter-R2' : 'Intra-R1';
     }
 
     public static function normalizeType(mixed $raw): string

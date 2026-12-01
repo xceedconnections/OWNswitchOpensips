@@ -4,7 +4,7 @@ $fmtCap = static function ($v, $type = null): string {
     if ($v === null || $v === '') {
         return 'No CAP';
     }
-    $slot = strtolower(trim((string) ($type ?? 'intra'))) === 'inter' ? 'InterR2' : 'IntraR1';
+    $slot = strtolower(trim((string) ($type ?? 'intra'))) === 'inter' ? 'Inter-R2' : 'Intra-R1';
     return (string) $v . ' · ' . $slot;
 };
 $fmtLim = static function ($v): string {
@@ -63,7 +63,7 @@ $fmtLim = static function ($v): string {
                     </tbody>
                 </table>
             </div>
-            <p class="form-text mb-0 mt-2">SIP CAP rejects calls when the chosen sell IntraR1/InterR2 rate for the dialled prefix is higher than the CAP. Trunk CAP (Providers → Trunks) separately limits by provider buy IntraR1/InterR2.</p>
+            <p class="form-text mb-0 mt-2">SIP CAP rejects calls when the chosen sell Intra-R1/Inter-R2 rate for the dialled prefix is higher than the CAP. Trunk CAP (Providers → Trunks) separately limits by provider buy Intra-R1/Inter-R2.</p>
         <?php endif; ?>
     </div>
 
@@ -95,7 +95,7 @@ $fmtLim = static function ($v): string {
         <?php else: ?>
             <div class="table-responsive">
                 <table class="table table-sm table-hover mb-0 os-table">
-                    <thead><tr><th>Prefix</th><th>Name</th><th>Code</th><th>Destination</th><th class="os-num">IntraR1</th><th class="os-num">InterR2</th><th class="os-num">I/S</th><th class="os-num">Connect</th></tr></thead>
+                    <thead><tr><th>Prefix</th><th>Name</th><th>Code</th><th>Destination</th><th class="os-num">Intra-R1</th><th class="os-num">Inter-R2</th><th class="os-num">I/S</th><th class="os-num">Connect</th></tr></thead>
                     <tbody>
                     <?php foreach ($tariffs as $row):
                         $intra = (string) ($row['rate'] ?? '');

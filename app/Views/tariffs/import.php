@@ -59,7 +59,7 @@ $exportHref = $hasOwner
                     <option value="<?= e((string) $ppId) ?>"<?= $planPrefixId === (int) $ppId ? ' selected' : '' ?>><?= e((string) $ppLabel) ?></option>
                 <?php endforeach; ?>
             </select>
-            <div class="form-text">Rates land on this plan prefix (same IntraR1/InterR2 columns as provider import). Manage prefixes at <a href="<?= e(url('/plan-prefixes')) ?>">Plan prefixes</a>.</div>
+            <div class="form-text">Rates land on this plan prefix (same Intra-R1/Inter-R2 columns as provider import). Manage prefixes at <a href="<?= e(url('/plan-prefixes')) ?>">Plan prefixes</a>.</div>
         </div>
         <?php endif; ?>
         <div class="col-auto">
@@ -281,8 +281,8 @@ $exportHref = $hasOwner
             $previewHeaders = [
                 'prefix' => 'Prefix',
                 'destination' => 'Destination',
-                'rate' => 'IntraR1',
-                'rate_inter' => 'InterR2',
+                'rate' => 'Intra-R1',
+                'rate_inter' => 'Inter-R2',
                 'initial_increment' => 'Initial block',
                 'subsequent_increment' => 'Billing block',
                 'additional_time' => 'Additional time',
