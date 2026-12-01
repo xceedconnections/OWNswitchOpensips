@@ -1035,9 +1035,18 @@
     var batchForm = document.getElementById('os-batch-rate-form');
     if (batchForm) {
         batchForm.addEventListener('submit', function (ev) {
+            var modeInput = document.getElementById('os-batch-selection-mode');
+            var btn = ev.submitter;
+            var selectionMode = (btn && btn.getAttribute && btn.getAttribute('data-selection-mode')) || 'selected';
+            if (modeInput) {
+                modeInput.value = selectionMode;
+            }
             var box = document.getElementById('os-batch-rate-ids');
             if (!box) { return; }
             while (box.firstChild) { box.removeChild(box.firstChild); }
+            if (selectionMode === 'filtered') {
+                return;
+            }
             var n = 0;
             document.querySelectorAll('.os-bulk-id:checked').forEach(function (cb) {
                 var input = document.createElement('input');
@@ -1049,7 +1058,7 @@
             });
             if (n === 0) {
                 ev.preventDefault();
-                window.alert('Select at least one row to update.');
+                window.alert('Select at least one row to update, or use Update matching filter.');
             }
         });
         var prefixFilter = document.getElementById('prefix_filter');

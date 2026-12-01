@@ -268,7 +268,8 @@ final class TariffController extends CrudController
             'bulkRateUpdate' => true,
             'batchAllowDestination' => true,
             'ownerFilter' => ['name' => $ownerKey, 'label' => $ownerLabel, 'options' => $opts],
-            'batchPriceLabel' => $this->kind === 'carrier' ? 'Buy price' : 'Sell price',
+            'batchPriceLabel' => $this->kind === 'carrier' ? 'Buy Intra' : 'Sell Intra',
+            'batchInterPriceLabel' => $this->kind === 'carrier' ? 'Buy Inter' : 'Sell Inter',
             'headerLinks' => $this->kind === 'carrier'
                 ? [
                     ['href' => '/tariffs/import?kind=carrier', 'label' => 'Import / Export', 'icon' => 'upload', 'class' => 'btn-outline-secondary'],
@@ -307,26 +308,25 @@ final class TariffController extends CrudController
         return $extra;
     }
 
-    /** Mass-edit rates: percent change and/or absolute new rate on selected rows. */
+    /** Mass-edit rates: percent/absolute Intra+Inter, additional time, blocks on selected or filter-matched rows. */
     public function bulkRateUpdate(Request $r, array $p = []): Response
     {
         if (!$this->canWrite($r)) {
             return $this->forbidden();
         }
-        $raw = $r->input('ids', []);
-        $ids = [];
-        if (is_array($raw)) {
-            $ids = $raw;
-        } elseif (is_string($raw)) {
-            $ids = preg_split('/[\s,]+/', $raw) ?: [];
-        }
-        $idList = array_values(array_unique(array_filter(array_map('intval', $ids), static fn ($i) => $i > 0)));
+        /** @var TariffRepository $repo */
+        $repo = $this->repo();
+        $scope = $this->scope($r);
+        $selectionMode = (string) $r->input('selection_mode', 'selected');
         $mode = (string) $r->input('rate_mode', 'percent');
         $value = trim((string) $r->input('rate_value', ''));
+        $interMode = (string) $r->input('rate_inter_mode', 'percent');
+        $interValue = trim((string) $r->input('rate_inter_value', ''));
         $prefix = trim((string) $r->input('prefix_filter', ''));
         $prefixMode = (string) $r->input('prefix_mode', 'starts');
         $initial = trim((string) $r->input('initial_increment', ''));
         $subsequent = trim((string) $r->input('subsequent_increment', ''));
+        $additional = trim((string) $r->input('additional_time', ''));
         $destination = trim((string) $r->input('destination', ''));
         $status = trim((string) $r->input('status', ''));
         $connectFee = trim((string) $r->input('connect_fee', ''));
@@ -350,28 +350,67 @@ final class TariffController extends CrudController
         }
         $q = is_string($qRaw) ? trim($qRaw) : '';
 
+        $idList = [];
+        if ($selectionMode === 'filtered') {
+            $hasFilter = false;
+            foreach ($filters as $v) {
+                if ($v !== null && $v !== '') {
+                    $hasFilter = true;
+                    break;
+                }
+            }
+            if (!$hasFilter && $q === '') {
+                return $this->redirect($r, $this->base, 'Apply a search or filter before updating all matching rows.', 'warning');
+            }
+            $rows = $repo->findIdsFiltered($scope, $filters, $q !== '' ? $q : null);
+            $idList = array_values(array_unique(array_filter(
+                array_map(static fn ($row) => (int) ($row['id'] ?? 0), $rows),
+                static fn ($i) => $i > 0
+            )));
+        } else {
+            $raw = $r->input('ids', []);
+            $ids = [];
+            if (is_array($raw)) {
+                $ids = $raw;
+            } elseif (is_string($raw)) {
+                $ids = preg_split('/[\s,]+/', $raw) ?: [];
+            }
+            $idList = array_values(array_unique(array_filter(array_map('intval', $ids), static fn ($i) => $i > 0)));
+        }
+
         if ($idList === []) {
-            return $this->redirect($r, $this->base, 'Select at least one row to update.', 'warning');
+            return $this->redirect(
+                $r,
+                $this->base,
+                $selectionMode === 'filtered'
+                    ? 'No rows match the current filter.'
+                    : 'Select at least one row to update.',
+                'warning'
+            );
         }
         try {
             $res = (new \Ownswitch\Services\Billing\BatchRateUpdateService($this->db()))->apply(
                 $this->kind,
-                $this->scope($r),
+                $scope,
                 $idList,
                 [
                     'rate_mode' => $mode,
                     'rate_value' => $value,
+                    'rate_inter_mode' => $interMode,
+                    'rate_inter_value' => $interValue,
                     'prefix_filter' => $prefix !== '' ? $prefix : null,
                     'prefix_mode' => $prefixMode === 'exact' ? 'exact' : 'starts',
                     'routing_plan_id' => $trunk,
                     'plan_prefix_id' => $planPrefix,
                     'initial_increment' => $initial !== '' ? $initial : null,
                     'subsequent_increment' => $subsequent !== '' ? $subsequent : null,
+                    'additional_time' => $additional !== '' ? $additional : null,
                     'destination' => $destination !== '' ? $destination : null,
                     'status' => $status !== '' ? $status : null,
                     'connect_fee' => $connectFee !== '' ? $connectFee : null,
                 ],
-            );        } catch (\InvalidArgumentException $e) {
+            );
+        } catch (\InvalidArgumentException $e) {
             return $this->redirect($r, $this->base, $e->getMessage(), 'danger');
         }
 
@@ -386,10 +425,14 @@ final class TariffController extends CrudController
             }
         }
         $this->audit($r, 'tariff_bulk_rate_update', $this->kind === 'carrier' ? 'carrier_tariffs' : 'rate_plan_tariffs', null, null, [
-            'mode' => $mode, 'value' => $value, 'prefix_filter' => $prefix, 'prefix_mode' => $prefixMode,
+            'selection_mode' => $selectionMode,
+            'mode' => $mode, 'value' => $value,
+            'rate_inter_mode' => $interMode, 'rate_inter_value' => $interValue,
+            'prefix_filter' => $prefix, 'prefix_mode' => $prefixMode,
             'routing_plan_id' => $trunk, 'plan_prefix_id' => $planPrefix,
             'initial_increment' => $initial, 'subsequent_increment' => $subsequent,
-            'ids' => $idList, 'updated' => $res['updated'],
+            'additional_time' => $additional,
+            'ids_count' => count($idList), 'updated' => $res['updated'],
         ]);
         $qs = http_build_query(array_filter($filters + ($q !== '' ? ['q' => $q] : []), static fn ($v) => $v !== null && $v !== ''));
         return $this->redirect(

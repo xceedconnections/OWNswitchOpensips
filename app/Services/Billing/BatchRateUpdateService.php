@@ -35,12 +35,15 @@ final class BatchRateUpdateService
      * @param array{
      *   rate_mode?:string,
      *   rate_value?:string,
+     *   rate_inter_mode?:string,
+     *   rate_inter_value?:string,
      *   prefix_filter?:?string,
      *   prefix_mode?:string,
      *   routing_plan_id?:?string,
      *   plan_prefix_id?:?string,
      *   initial_increment?:?string,
      *   subsequent_increment?:?string,
+     *   additional_time?:?string,
      *   destination?:?string,
      *   status?:?string,
      *   connect_fee?:?string
@@ -59,19 +62,19 @@ final class BatchRateUpdateService
         $rateMode = (string) ($changes['rate_mode'] ?? 'percent');
         $changeRate = $rateValue !== '';
         if ($changeRate) {
-            if (!in_array($rateMode, ['percent', 'absolute'], true)) {
-                throw new \InvalidArgumentException('Price mode must be percent or absolute');
-            }
-            if (!preg_match('/^-?\d+(\.\d{1,8})?$/', $rateValue)) {
-                throw new \InvalidArgumentException('Price must be a decimal');
-            }
-            if ($rateMode === 'absolute' && bccomp($rateValue, '0', 8) < 0) {
-                throw new \InvalidArgumentException('Price cannot be negative');
-            }
+            $this->assertRateChange($rateMode, $rateValue, 'Intra');
+        }
+
+        $rateInterValue = trim((string) ($changes['rate_inter_value'] ?? ''));
+        $rateInterMode = (string) ($changes['rate_inter_mode'] ?? 'percent');
+        $changeInter = $rateInterValue !== '';
+        if ($changeInter) {
+            $this->assertRateChange($rateInterMode, $rateInterValue, 'Inter');
         }
 
         $initial = $this->block($changes['initial_increment'] ?? null, 'Initial block');
         $subsequent = $this->block($changes['subsequent_increment'] ?? null, 'Billing block');
+        $additional = $this->additionalTime($changes['additional_time'] ?? null);
         $destination = trim((string) ($changes['destination'] ?? ''));
         $destination = $destination !== '' ? mb_substr($destination, 0, 120) : null;
         $status = trim((string) ($changes['status'] ?? ''));
@@ -126,10 +129,11 @@ final class BatchRateUpdateService
         }
 
         if (
-            !$changeRate && $initial === null && $subsequent === null && !$setTrunk && !$setPrefix
+            !$changeRate && !$changeInter && $initial === null && $subsequent === null && $additional === null
+            && !$setTrunk && !$setPrefix
             && $destination === null && $status === null && $connectFee === null
         ) {
-            throw new \InvalidArgumentException('Choose at least one field to update (price, blocks, destination, status, connect fee, etc.).');
+            throw new \InvalidArgumentException('Choose at least one field to update (Intra/Inter, additional time, blocks, destination, status, etc.).');
         }
 
         $prefixFilter = trim((string) ($changes['prefix_filter'] ?? ''));
@@ -137,7 +141,7 @@ final class BatchRateUpdateService
 
         [$tw, $tp] = $scope->where('none');
         $ph = implode(',', array_fill(0, count($ids), '?'));
-        $cols = 'id, rate, prefix, destination, initial_increment, subsequent_increment, connect_fee, status';
+        $cols = 'id, rate, rate_inter, prefix, destination, initial_increment, subsequent_increment, additional_time, connect_fee, status';
         if ($kind !== 'carrier') {
             $cols .= ', routing_plan_id';
             if ($setPrefix) {
@@ -159,20 +163,14 @@ final class BatchRateUpdateService
             $set = [];
             $params = [];
             if ($changeRate) {
-                $old = RatingService::round((string) $row['rate'], 8);
-                if ($rateMode === 'absolute') {
-                    $new = RatingService::round($rateValue, 8);
-                } else {
-                    $factor = bcadd('1', bcdiv($rateValue, '100', 10), 10);
-                    $new = RatingService::round(bcmul($old, $factor, 10), 8);
+                $this->applyRateChange($set, $params, (string) ($row['rate'] ?? '0'), $rateMode, $rateValue, 'rate');
+            }
+            if ($changeInter) {
+                $oldInter = trim((string) ($row['rate_inter'] ?? ''));
+                if ($oldInter === '') {
+                    $oldInter = (string) ($row['rate'] ?? '0');
                 }
-                if (bccomp($new, '0', 8) < 0) {
-                    $new = '0.00000000';
-                }
-                if (bccomp($old, $new, 8) !== 0) {
-                    $set[] = 'rate = ?';
-                    $params[] = $new;
-                }
+                $this->applyRateChange($set, $params, $oldInter, $rateInterMode, $rateInterValue, 'rate_inter');
             }
             if ($initial !== null && (int) ($row['initial_increment'] ?? 0) !== $initial) {
                 $set[] = 'initial_increment = ?';
@@ -181,6 +179,10 @@ final class BatchRateUpdateService
             if ($subsequent !== null && (int) ($row['subsequent_increment'] ?? 0) !== $subsequent) {
                 $set[] = 'subsequent_increment = ?';
                 $params[] = $subsequent;
+            }
+            if ($additional !== null && (int) ($row['additional_time'] ?? 0) !== $additional) {
+                $set[] = 'additional_time = ?';
+                $params[] = $additional;
             }
             if ($destination !== null && (string) ($row['destination'] ?? '') !== $destination) {
                 $set[] = 'destination = ?';
@@ -226,6 +228,57 @@ final class BatchRateUpdateService
             $n++;
         }
         return ['updated' => $n];
+    }
+
+    /** @param list<string> $set @param list<mixed> $params */
+    private function applyRateChange(array &$set, array &$params, string $oldRaw, string $mode, string $value, string $column): void
+    {
+        $old = RatingService::round($oldRaw, 8);
+        if ($mode === 'absolute') {
+            $new = RatingService::round($value, 8);
+        } else {
+            $factor = bcadd('1', bcdiv($value, '100', 10), 10);
+            $new = RatingService::round(bcmul($old, $factor, 10), 8);
+        }
+        if (bccomp($new, '0', 8) < 0) {
+            $new = '0.00000000';
+        }
+        if (bccomp($old, $new, 8) !== 0) {
+            $set[] = $column . ' = ?';
+            $params[] = $new;
+        }
+    }
+
+    private function assertRateChange(string $mode, string $value, string $label): void
+    {
+        if (!in_array($mode, ['percent', 'absolute'], true)) {
+            throw new \InvalidArgumentException($label . ' price mode must be percent or absolute');
+        }
+        if (!preg_match('/^-?\d+(\.\d{1,8})?$/', $value)) {
+            throw new \InvalidArgumentException($label . ' price must be a decimal');
+        }
+        if ($mode === 'absolute' && bccomp($value, '0', 8) < 0) {
+            throw new \InvalidArgumentException($label . ' price cannot be negative');
+        }
+    }
+
+    private function additionalTime(mixed $raw): ?int
+    {
+        if ($raw === null) {
+            return null;
+        }
+        $v = trim((string) $raw);
+        if ($v === '') {
+            return null;
+        }
+        if (!preg_match('/^\d+$/', $v)) {
+            throw new \InvalidArgumentException('Additional time must be a whole number of seconds');
+        }
+        $n = (int) $v;
+        if ($n < 0 || $n > 3600) {
+            throw new \InvalidArgumentException('Additional time must be between 0 and 3600 seconds');
+        }
+        return $n;
     }
 
     private function block(mixed $raw, string $label): ?int

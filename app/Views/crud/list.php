@@ -247,7 +247,7 @@ $ownerFilter = $ownerFilter ?? null;
                         <i class="bi bi-pencil-square me-1"></i>Bulk update destination
                     </button>
                     <?php endif; ?>
-                    <span class="small text-muted">Select rows below<?= $bulkDelete ? ', or delete everything that matches the current filter' : '' ?><?= $bulkPrefixUpdate ? '; or match dial codes like 1,1213' : '' ?>.</span>
+                    <span class="small text-muted">Select rows below<?= $bulkRateUpdate ? ', or update all matching filter results' : '' ?><?= $bulkDelete ? ', or delete everything that matches the current filter' : '' ?><?= $bulkPrefixUpdate ? '; or match dial codes like 1,1213' : '' ?>.</span>
                 </div>
         <?php endif; ?>
         <?php
@@ -300,15 +300,18 @@ $ownerFilter = $ownerFilter ?? null;
         </div>
         <?php if ($showBulk): ?></form>
             <?php if ($bulkRateUpdate):
-                $batchPriceLabel = (string) ($batchPriceLabel ?? 'Sell price');
+                $batchPriceLabel = (string) ($batchPriceLabel ?? 'Sell Intra');
+                $batchInterPriceLabel = (string) ($batchInterPriceLabel ?? 'Sell Inter');
                 $batchTrunkGroups = $batchTrunkGroups ?? null;
                 $batchPlanPrefixes = $batchPlanPrefixes ?? null;
                 $batchAllowDestination = !empty($batchAllowDestination);
+                $filterTotal = (int) ($result['total'] ?? 0);
             ?>
             <div class="modal fade" id="os-batch-rate-modal" tabindex="-1" aria-labelledby="os-batch-rate-title" aria-hidden="true">
                 <div class="modal-dialog modal-lg">
-                    <form method="post" action="<?= e(url($base . '/bulk-rate-update')) ?>" class="modal-content" id="os-batch-rate-form">
+                    <form method="post" action="<?= e(url($base . '/bulk-rate-update')) ?>" class="modal-content" id="os-batch-rate-form" data-submitter-confirm>
                         <?= csrf_field() ?>
+                        <input type="hidden" name="selection_mode" id="os-batch-selection-mode" value="selected">
                         <input type="hidden" name="q" value="<?= e($q) ?>">
                         <?php foreach ($filters as $fk => $fv): ?>
                             <input type="hidden" name="<?= e((string) $fk) ?>" value="<?= e((string) $fv) ?>">
@@ -319,7 +322,7 @@ $ownerFilter = $ownerFilter ?? null;
                             <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                         </div>
                         <div class="modal-body">
-                            <p class="small text-muted">Updates the selected rows on this page. Leave a field blank to keep its current value. Prefix filter keeps only the codes you name.</p>
+                            <p class="small text-muted">Update checked rows on this page, or all <?= e((string) $filterTotal) ?> rows matching the current search/filter. Leave a field blank to keep its current value.</p>
                             <?php if (is_array($batchTrunkGroups)): ?>
                             <div class="mb-3">
                                 <label class="form-label" for="batch_routing_plan_id">Trunk groups</label>
@@ -360,25 +363,36 @@ $ownerFilter = $ownerFilter ?? null;
                                 </div>
                             </div>
                             <?php endif; ?>
-                            <div class="mb-3">
-                                <label class="form-label" for="rate_mode"><?= e($batchPriceLabel) ?></label>
-                                <select name="rate_mode" id="rate_mode" class="form-select form-select-sm">
-                                    <option value="percent">Percent change (10 = +10%, -5 = −5%)</option>
-                                    <option value="absolute">Replace with this price</option>
-                                </select>
-                            </div>
-                            <div class="mb-3">
-                                <label class="form-label" for="rate_value"><?= e($batchPriceLabel) ?> value</label>
-                                <input type="text" class="form-control form-control-sm os-mono" name="rate_value" id="rate_value" placeholder="Blank leaves the price unchanged" inputmode="decimal">
+                            <div class="row g-2 mb-3">
+                                <div class="col-md-6">
+                                    <label class="form-label" for="rate_mode"><?= e($batchPriceLabel) ?></label>
+                                    <select name="rate_mode" id="rate_mode" class="form-select form-select-sm">
+                                        <option value="percent">Percent change (10 = +10%, -5 = −5%)</option>
+                                        <option value="absolute">Replace with this price</option>
+                                    </select>
+                                    <input type="text" class="form-control form-control-sm os-mono mt-1" name="rate_value" id="rate_value" placeholder="Blank = unchanged" inputmode="decimal">
+                                </div>
+                                <div class="col-md-6">
+                                    <label class="form-label" for="rate_inter_mode"><?= e($batchInterPriceLabel) ?></label>
+                                    <select name="rate_inter_mode" id="rate_inter_mode" class="form-select form-select-sm">
+                                        <option value="percent">Percent change (10 = +10%, -5 = −5%)</option>
+                                        <option value="absolute">Replace with this price</option>
+                                    </select>
+                                    <input type="text" class="form-control form-control-sm os-mono mt-1" name="rate_inter_value" id="rate_inter_value" placeholder="Blank = unchanged" inputmode="decimal">
+                                </div>
                             </div>
                             <div class="row g-2 mb-3">
-                                <div class="col-6">
+                                <div class="col-md-4">
                                     <label class="form-label" for="batch_initial_increment">Initial block</label>
                                     <input type="text" class="form-control form-control-sm os-mono" name="initial_increment" id="batch_initial_increment" placeholder="Seconds" inputmode="numeric" maxlength="5">
                                 </div>
-                                <div class="col-6">
+                                <div class="col-md-4">
                                     <label class="form-label" for="batch_subsequent_increment">Billing block</label>
                                     <input type="text" class="form-control form-control-sm os-mono" name="subsequent_increment" id="batch_subsequent_increment" placeholder="Seconds" inputmode="numeric" maxlength="5">
+                                </div>
+                                <div class="col-md-4">
+                                    <label class="form-label" for="batch_additional_time">Additional time (sec)</label>
+                                    <input type="text" class="form-control form-control-sm os-mono" name="additional_time" id="batch_additional_time" placeholder="Blank = unchanged" inputmode="numeric" maxlength="4">
                                 </div>
                             </div>
                             <div class="mb-3">
@@ -393,9 +407,12 @@ $ownerFilter = $ownerFilter ?? null;
                                 </select>
                             </div>
                         </div>
-                        <div class="modal-footer">
+                        <div class="modal-footer flex-wrap gap-2">
                             <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
-                            <button type="submit" class="btn btn-primary btn-sm">Update selected</button>
+                            <button type="submit" class="btn btn-outline-primary btn-sm" data-selection-mode="selected">Update selected</button>
+                            <button type="submit" class="btn btn-primary btn-sm" data-selection-mode="filtered" data-confirm="Update ALL <?= e((string) $filterTotal) ?> <?= e(strtolower($plural)) ?> matching this search/filter (not only this page)?">
+                                <i class="bi bi-funnel me-1"></i>Update matching filter (<?= e((string) $filterTotal) ?>)
+                            </button>
                         </div>
                     </form>
                 </div>
