@@ -254,7 +254,7 @@ $ownerFilter = $ownerFilter ?? null;
         $sipLivePollUrl = is_string($sipLivePollUrl ?? null) ? (string) $sipLivePollUrl : '';
         $sipLiveEnabled = $sipLivePollUrl !== '' && ($base ?? '') === '/sip-users';
         ?>
-        <div class="os-table-scroll"<?= $sipLiveEnabled ? ' data-os-sip-live data-url="' . e($sipLivePollUrl) . '" data-interval="5000"' : '' ?>>
+        <div class="os-table-scroll"<?= $sipLiveEnabled ? ' data-os-sip-live data-url="' . e($sipLivePollUrl) . '" data-interval="10000"' : '' ?>>
             <table class="os-table">
                 <colgroup>
                     <?php if ($showBulk): ?><col style="width:2.25rem"><?php endif; ?>

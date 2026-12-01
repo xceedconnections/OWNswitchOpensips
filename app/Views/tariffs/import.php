@@ -6,14 +6,17 @@ $isCarrier = $kind === 'carrier';
 $ownerLabel = $isCarrier ? 'Provider' : 'Customer plan';
 $ownerName = (string) ($owner_name ?? ($owners[$owner_id] ?? ''));
 $hasOwner = $owner_id > 0 && isset($owners[$owner_id]);
+$planPrefixId = (int) ($plan_prefix_id ?? 0);
+$planPrefixes = is_array($plan_prefixes ?? null) ? $plan_prefixes : [];
 $exportHref = $hasOwner
-    ? url('/tariffs/export?kind=' . rawurlencode($kind) . '&owner_id=' . (int) $owner_id)
+    ? url('/tariffs/export?kind=' . rawurlencode($kind) . '&owner_id=' . (int) $owner_id
+        . (!$isCarrier && $planPrefixId > 0 ? '&plan_prefix_id=' . $planPrefixId : ''))
     : '#';
 ?>
 <div class="os-page-head">
     <div>
         <h1 class="os-page-title"><?= $isCarrier ? 'Provider rate import / export' : 'Customer plan import / export' ?></h1>
-        <p class="os-page-sub">Pick <?= $isCarrier ? 'a provider' : 'a customer rate plan' ?>, download the current CSV, or upload a new list</p>
+        <p class="os-page-sub">Pick <?= $isCarrier ? 'a provider' : 'a customer rate plan (+ plan prefix)' ?>, download the current CSV, or upload a new list</p>
     </div>
     <a class="btn btn-outline-secondary btn-sm" href="<?= e(url($isCarrier ? '/provider-rates' : '/tariffs')) ?>">Back</a>
 </div>
@@ -22,14 +25,14 @@ $exportHref = $hasOwner
 <div class="os-panel p-3 mb-3">
     <div class="d-flex flex-wrap gap-2 mb-3" role="tablist" aria-label="Import type">
         <a class="btn btn-sm <?= !$isCarrier ? 'btn-primary' : 'btn-outline-secondary' ?>"
-           href="<?= e(url('/tariffs/import?kind=customer' . ($hasOwner && !$isCarrier ? '&owner_id=' . (int) $owner_id : ''))) ?>">Customer plan</a>
+           href="<?= e(url('/tariffs/import?kind=customer' . ($hasOwner && !$isCarrier ? '&owner_id=' . (int) $owner_id . ($planPrefixId > 0 ? '&plan_prefix_id=' . $planPrefixId : '') : ''))) ?>">Customer plan</a>
         <a class="btn btn-sm <?= $isCarrier ? 'btn-primary' : 'btn-outline-secondary' ?>"
            href="<?= e(url('/tariffs/import?kind=carrier' . ($hasOwner && $isCarrier ? '&owner_id=' . (int) $owner_id : ''))) ?>">Provider</a>
     </div>
 
     <form method="get" action="<?= e(url('/tariffs/import')) ?>" class="row g-2 align-items-end">
         <input type="hidden" name="kind" value="<?= e($kind) ?>">
-        <div class="col-md-6 col-lg-5">
+        <div class="col-md-5 col-lg-4">
             <label class="form-label fw-semibold mb-1" for="owner_id"><?= e($ownerLabel) ?> <span class="text-danger">*</span></label>
             <select name="owner_id" id="owner_id" class="form-select" data-autosubmit required>
                 <option value="">— select <?= e(strtolower($ownerLabel)) ?> —</option>
@@ -42,8 +45,23 @@ $exportHref = $hasOwner
             </select>
             <div class="form-text"><?= $isCarrier
                 ? 'Provider rates (buy) are imported for the selected provider only.'
-                : 'Customer tariffs (sell) are imported for the selected rate plan only.' ?></div>
+                : 'Customer tariffs (sell) are imported for the selected rate plan.' ?></div>
         </div>
+        <?php if (!$isCarrier): ?>
+        <div class="col-md-5 col-lg-4">
+            <label class="form-label fw-semibold mb-1" for="plan_prefix_id">Plan prefix</label>
+            <select name="plan_prefix_id" id="plan_prefix_id" class="form-select" data-autosubmit<?= !$hasOwner ? ' disabled' : '' ?>>
+                <option value="0"<?= $planPrefixId <= 0 ? ' selected' : '' ?>>Base plan (no plan prefix)</option>
+                <?php if ($hasOwner && $planPrefixes === []): ?>
+                    <option value="" disabled>No plan prefixes — create one under Plan prefixes</option>
+                <?php endif; ?>
+                <?php foreach ($planPrefixes as $ppId => $ppLabel): ?>
+                    <option value="<?= e((string) $ppId) ?>"<?= $planPrefixId === (int) $ppId ? ' selected' : '' ?>><?= e((string) $ppLabel) ?></option>
+                <?php endforeach; ?>
+            </select>
+            <div class="form-text">Rates land on this plan prefix (same Intra/Inter columns as provider import). Manage prefixes at <a href="<?= e(url('/plan-prefixes')) ?>">Plan prefixes</a>.</div>
+        </div>
+        <?php endif; ?>
         <div class="col-auto">
             <?php if ($hasOwner): ?>
                 <a class="btn btn-outline-secondary" href="<?= e($exportHref) ?>"><i class="bi bi-download me-1"></i>Download CSV</a>
@@ -74,14 +92,22 @@ $exportHref = $hasOwner
             <?= csrf_field() ?>
             <input type="hidden" name="kind" value="<?= e($kind) ?>">
             <input type="hidden" name="owner_id" value="<?= (int) $owner_id ?>">
+            <?php if (!$isCarrier): ?>
+                <input type="hidden" name="plan_prefix_id" value="<?= (int) $planPrefixId ?>">
+            <?php endif; ?>
             <p class="mb-3">Upload rates for <strong><?= e($ownerName) ?></strong>
                 <span class="badge text-bg-<?= $isCarrier ? 'info' : 'primary' ?>"><?= e($ownerLabel) ?></span>
+                <?php if (!$isCarrier): ?>
+                    <span class="badge text-bg-secondary"><?= $planPrefixId > 0
+                        ? e((string) ($planPrefixes[$planPrefixId] ?? ('Plan prefix #' . $planPrefixId)))
+                        : 'Base plan' ?></span>
+                <?php endif; ?>
             </p>
             <div class="row g-3">
                 <div class="col-md-8">
                     <label class="form-label fw-semibold">CSV or Excel (.xlsx)</label>
                     <input type="file" name="file" class="form-control" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required>
-                    <div class="form-text">Example: <span class="os-mono">1213,Los Angeles,0.005</span> · <span class="os-mono">1416,Toronto,0.006</span></div>
+                    <div class="form-text">CSV/XLSX up to ~64&nbsp;MB · Example: <span class="os-mono">1213,Los Angeles,0.005</span> · large NPA/NXX lists are supported</div>
                 </div>
                 <div class="col-md-4 d-flex align-items-end">
                     <button class="btn btn-primary w-100" type="submit" data-once>Upload &amp; map columns</button>
@@ -96,24 +122,46 @@ $exportHref = $hasOwner
     $incrementMode = (string) ($increment_mode ?? '1/1');
     $customIncrement = (string) ($custom_increment ?? '30/1');
     $incrementPresets = $incrementPresets ?? ['1/1', '6/6', '12/6', '30/6', '60/60'];
-    $coreFields = ['prefix', 'rate', 'rate_inter', 'destination', 'additional_time'];
+    $fieldModes = is_array($field_modes ?? null) ? $field_modes : [];
+    $fieldCustoms = is_array($field_customs ?? null) ? $field_customs : [];
+    $coreFields = ['prefix', 'rate', 'rate_inter', 'destination'];
     $incMapFields = ['billing_increment', 'initial_increment', 'subsequent_increment'];
-    $extraFields = ['connect_fee', 'status', 'effective_from', 'effective_to'];
+    $applyFields = [
+        'additional_time' => ['label' => 'Additional time (sec)', 'type' => 'number', 'placeholder' => '0'],
+        'connect_fee' => ['label' => 'Connect fee', 'type' => 'text', 'placeholder' => '0.0000'],
+        'status' => ['label' => 'Status', 'type' => 'select', 'options' => ['active' => 'active', 'disabled' => 'disabled']],
+        'effective_from' => ['label' => 'Effective from', 'type' => 'date'],
+        'effective_to' => ['label' => 'Effective to', 'type' => 'date'],
+    ];
     $previewOk = $step === 'preview' && is_array($preview) && !empty($preview['ok']);
+    $modeOf = static function (string $k) use ($fieldModes): string {
+        return (($fieldModes[$k] ?? 'csv') === 'custom') ? 'custom' : 'csv';
+    };
+    $customOf = static function (string $k, string $fallback = '') use ($fieldCustoms): string {
+        return (string) ($fieldCustoms[$k] ?? $fallback);
+    };
     ?>
 <form method="post" action="<?= e(url($previewOk ? '/tariffs/import/commit' : '/tariffs/import/preview')) ?>" class="os-panel p-3 p-md-4 mb-3" data-tariff-import-map>
     <?= csrf_field() ?>
     <input type="hidden" name="kind" value="<?= e($kind) ?>">
     <input type="hidden" name="owner_id" value="<?= (int) $owner_id ?>">
+    <?php if (!$isCarrier): ?>
+        <input type="hidden" name="plan_prefix_id" value="<?= (int) $planPrefixId ?>">
+    <?php endif; ?>
     <input type="hidden" name="token" value="<?= e($token) ?>">
     <p class="small text-muted mb-3"><?= e((string) $row_count) ?> data row(s) · <?= e($ownerLabel) ?>
         <strong><?= e($ownerName !== '' ? $ownerName : ('#' . (int) $owner_id)) ?></strong>
-        · map file columns, then set billing increment</p>
+        <?php if (!$isCarrier): ?>
+            · <?= $planPrefixId > 0
+                ? 'plan prefix <strong>' . e((string) ($planPrefixes[$planPrefixId] ?? ('#' . $planPrefixId))) . '</strong>'
+                : '<strong>base plan</strong> (no plan prefix)' ?>
+        <?php endif; ?>
+        · map file columns, then set defaults for all rows</p>
 
     <?php if (!$previewOk): ?>
     <div class="os-form-section-kicker mb-2">Column mapping</div>
     <div class="row g-2 mb-3">
-        <?php foreach (array_merge($coreFields, $extraFields) as $f): ?>
+        <?php foreach ($coreFields as $f): ?>
             <div class="col-md-6 col-lg-4">
                 <label class="form-label small mb-0"><?= e((string) ($fieldLabels[$f] ?? $f)) ?><?= in_array($f, $required, true) ? ' <span class="text-danger">*</span>' : '' ?></label>
                 <select name="map_<?= e($f) ?>" class="form-select form-select-sm">
@@ -160,28 +208,77 @@ $exportHref = $hasOwner
         <div class="col-12"><div class="form-text">Map a single column like <span class="os-mono">6/6</span>, or separate initial/subsequent columns. Missing values default to 1/1.</div></div>
     </div>
 
+    <div class="os-form-section-kicker mb-2">Other parameters</div>
+    <div class="row g-3 mb-3">
+        <?php foreach ($applyFields as $fkey => $meta):
+            $fmode = $modeOf($fkey);
+            $fcustom = $customOf($fkey, $fkey === 'status' ? 'active' : ($fkey === 'additional_time' || $fkey === 'connect_fee' ? '0' : ''));
+            ?>
+            <div class="col-md-6 col-xl-4" data-field-apply="<?= e($fkey) ?>">
+                <label class="form-label small mb-0"><?= e((string) $meta['label']) ?></label>
+                <select name="mode_<?= e($fkey) ?>" class="form-select form-select-sm mb-1" data-field-mode>
+                    <option value="csv"<?= $fmode === 'csv' ? ' selected' : '' ?>>From CSV column</option>
+                    <option value="custom"<?= $fmode === 'custom' ? ' selected' : '' ?>>Custom (apply to all rows)</option>
+                </select>
+                <div data-field-csv<?= $fmode === 'csv' ? '' : ' hidden' ?>>
+                    <select name="map_<?= e($fkey) ?>" class="form-select form-select-sm">
+                        <option value="">— skip —</option>
+                        <?php foreach ($headers as $h): ?>
+                            <option value="<?= e($h) ?>"<?= (($map[$fkey] ?? '') === $h) ? ' selected' : '' ?>><?= e($h) ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+                <div data-field-custom<?= $fmode === 'custom' ? '' : ' hidden' ?>>
+                    <?php if (($meta['type'] ?? '') === 'select'): ?>
+                        <select name="custom_<?= e($fkey) ?>" class="form-select form-select-sm">
+                            <?php foreach (($meta['options'] ?? []) as $ov => $ol): ?>
+                                <option value="<?= e((string) $ov) ?>"<?= $fcustom === (string) $ov ? ' selected' : '' ?>><?= e((string) $ol) ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    <?php elseif (($meta['type'] ?? '') === 'date'): ?>
+                        <input type="date" class="form-control form-control-sm" name="custom_<?= e($fkey) ?>" value="<?= e($fcustom) ?>">
+                        <div class="form-text">Leave blank to clear / leave empty on all rows.</div>
+                    <?php elseif (($meta['type'] ?? '') === 'number'): ?>
+                        <input type="number" class="form-control form-control-sm os-mono" name="custom_<?= e($fkey) ?>"
+                               value="<?= e($fcustom) ?>" min="0" max="3600" step="1" inputmode="numeric" placeholder="<?= e((string) ($meta['placeholder'] ?? '')) ?>">
+                    <?php else: ?>
+                        <input type="text" class="form-control form-control-sm os-mono" name="custom_<?= e($fkey) ?>"
+                               value="<?= e($fcustom) ?>" placeholder="<?= e((string) ($meta['placeholder'] ?? '')) ?>" inputmode="decimal">
+                    <?php endif; ?>
+                </div>
+            </div>
+        <?php endforeach; ?>
+    </div>
+
     <?php if ($sample): ?>
         <p class="form-text mt-1 mb-1">Sample rows from your file</p>
         <div class="table-responsive mb-3"><table class="table table-sm table-bordered mb-0"><thead><tr><?php foreach ($headers as $h): ?><th class="small"><?= e($h) ?></th><?php endforeach; ?></tr></thead>
             <tbody><?php foreach ($sample as $row): ?><tr><?php foreach ($headers as $i => $_): ?><td class="small os-mono"><?= e((string) ($row[$i] ?? '')) ?></td><?php endforeach; ?></tr><?php endforeach; ?></tbody></table></div>
     <?php endif; ?>
     <?php if ($step === 'preview' && is_array($preview) && empty($preview['ok'])): ?>
-        <ul class="text-danger"><?php foreach ($preview['errors'] as $err): ?><li><?= e($err) ?></li><?php endforeach; ?></ul>
+        <ul class="text-danger"><?php foreach (array_slice($preview['errors'] ?? [], 0, 80) as $err): ?><li><?= e($err) ?></li><?php endforeach; ?></ul>
+        <?php if (!empty($preview['warnings'])): ?>
+            <ul class="text-warning"><?php foreach ($preview['warnings'] as $w): ?><li><?= e((string) $w) ?></li><?php endforeach; ?></ul>
+        <?php endif; ?>
     <?php endif; ?>
         <button class="btn btn-primary btn-sm mt-2" type="submit">Validate</button>
-        <a class="btn btn-outline-secondary btn-sm mt-2" href="<?= e(url('/tariffs/import?kind=' . rawurlencode($kind) . '&owner_id=' . (int) $owner_id)) ?>">Cancel</a>
+        <a class="btn btn-outline-secondary btn-sm mt-2" href="<?= e(url('/tariffs/import?kind=' . rawurlencode($kind) . '&owner_id=' . (int) $owner_id . (!$isCarrier && $planPrefixId > 0 ? '&plan_prefix_id=' . $planPrefixId : ''))) ?>">Cancel</a>
     <?php else: ?>
         <?php foreach ($map as $f => $h): ?><input type="hidden" name="map_<?= e($f) ?>" value="<?= e((string) $h) ?>"><?php endforeach; ?>
         <input type="hidden" name="increment_mode" value="<?= e($incrementMode) ?>">
         <input type="hidden" name="custom_increment" value="<?= e($customIncrement) ?>">
+        <?php foreach (array_keys($applyFields) as $fkey): ?>
+            <input type="hidden" name="mode_<?= e($fkey) ?>" value="<?= e($modeOf($fkey)) ?>">
+            <input type="hidden" name="custom_<?= e($fkey) ?>" value="<?= e($customOf($fkey)) ?>">
+        <?php endforeach; ?>
         <p class="text-success">Ready to import <?= e((string) count($preview['rows'])) ?> row(s) into <?= e($ownerName !== '' ? $ownerName : $ownerLabel) ?>
             · increment <?= e($incrementMode === 'custom' ? $customIncrement : ($incrementMode === 'csv' ? 'from CSV' : $incrementMode)) ?>.</p>
         <button class="btn btn-success btn-sm me-2" type="submit" data-once>Commit import</button>
         <button class="btn btn-outline-secondary btn-sm" type="submit" formaction="<?= e(url('/tariffs/import/preview')) ?>">Back to mapping</button>
         <?php if (!empty($preview['rows'])): ?>
-            <div class="table-responsive mt-3"><table class="table table-sm table-striped"><thead><tr><?php foreach (['prefix','destination','rate','rate_inter','initial_increment','subsequent_increment','additional_time','connect_fee','status'] as $h): ?><th><?= e($h) ?></th><?php endforeach; ?></tr></thead>
+            <div class="table-responsive mt-3"><table class="table table-sm table-striped"><thead><tr><?php foreach (['prefix','destination','rate','rate_inter','initial_increment','subsequent_increment','additional_time','connect_fee','status','effective_from','effective_to'] as $h): ?><th><?= e($h) ?></th><?php endforeach; ?></tr></thead>
                 <tbody><?php foreach (array_slice($preview['rows'], 0, 40) as $row): ?>
-                    <tr><?php foreach (['prefix','destination','rate','rate_inter','initial_increment','subsequent_increment','additional_time','connect_fee','status'] as $h): ?><td class="os-mono small"><?= e((string) ($row[$h] ?? '')) ?></td><?php endforeach; ?></tr>
+                    <tr><?php foreach (['prefix','destination','rate','rate_inter','initial_increment','subsequent_increment','additional_time','connect_fee','status','effective_from','effective_to'] as $h): ?><td class="os-mono small"><?= e((string) ($row[$h] ?? '')) ?></td><?php endforeach; ?></tr>
                 <?php endforeach; ?></tbody></table></div>
         <?php endif; ?>
     <?php endif; ?>

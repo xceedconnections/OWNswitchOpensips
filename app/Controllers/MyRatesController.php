@@ -40,7 +40,7 @@ final class MyRatesController extends BaseController
             if ($plan && !empty($plan['rate_plan_id'])) {
                 try {
                     $t = $this->db()->prepare(
-                        "SELECT t.prefix, t.destination, t.rate, t.initial_increment, t.subsequent_increment, t.connect_fee, t.status,
+                        "SELECT t.prefix, t.destination, t.rate, t.rate_inter, t.initial_increment, t.subsequent_increment, t.connect_fee, t.status,
                                 pp.prefix AS dial_prefix, pp.name AS dial_name
                          FROM rate_plan_tariffs t
                          LEFT JOIN plan_prefixes pp ON pp.id = t.plan_prefix_id
@@ -52,7 +52,7 @@ final class MyRatesController extends BaseController
                     $tariffs = $t->fetchAll(\PDO::FETCH_ASSOC) ?: [];
                 } catch (\Throwable) {
                     $t = $this->db()->prepare(
-                        "SELECT prefix, destination, rate, initial_increment, subsequent_increment, connect_fee, status
+                        "SELECT prefix, destination, rate, rate_inter, initial_increment, subsequent_increment, connect_fee, status
                          FROM rate_plan_tariffs
                          WHERE rate_plan_id = ? AND status = 'active'
                          ORDER BY LENGTH(prefix) DESC, prefix ASC
@@ -106,7 +106,7 @@ final class MyRatesController extends BaseController
         $rows = [];
         try {
             $st = $this->db()->prepare(
-                "SELECT t.prefix, t.destination, t.rate, t.initial_increment, t.subsequent_increment, t.connect_fee,
+                "SELECT t.prefix, t.destination, t.rate, t.rate_inter, t.initial_increment, t.subsequent_increment, t.connect_fee,
                         pp.prefix AS dial_prefix, pp.name AS dial_name
                  FROM customers c
                  JOIN rate_plan_tariffs t ON t.rate_plan_id = c.rate_plan_id AND t.status = 'active'
@@ -118,7 +118,7 @@ final class MyRatesController extends BaseController
             $rows = $st->fetchAll(\PDO::FETCH_ASSOC) ?: [];
         } catch (\Throwable) {
             $st = $this->db()->prepare(
-                "SELECT t.prefix, t.destination, t.rate, t.initial_increment, t.subsequent_increment, t.connect_fee
+                "SELECT t.prefix, t.destination, t.rate, t.rate_inter, t.initial_increment, t.subsequent_increment, t.connect_fee
                  FROM customers c
                  JOIN rate_plan_tariffs t ON t.rate_plan_id = c.rate_plan_id AND t.status = 'active'
                  WHERE c.id = ?
@@ -132,14 +132,20 @@ final class MyRatesController extends BaseController
             return $this->view('error', ['title' => 'Export', 'message' => 'Could not build the file.', 'code' => 500], 500);
         }
         fwrite($fh, "\xEF\xBB\xBF");
-        fputcsv($fh, ['Prefix', 'Name', 'Code', 'Destination', 'Sell price', 'Initial block', 'Billing block', 'Connection charge']);
+        fputcsv($fh, ['Prefix', 'Name', 'Code', 'Destination', 'Rate Intra', 'Rate Inter', 'Initial block', 'Billing block', 'Connection charge']);
         foreach ($rows as $row) {
+            $intra = (string) ($row['rate'] ?? '');
+            $inter = trim((string) ($row['rate_inter'] ?? ''));
+            if ($inter === '') {
+                $inter = $intra;
+            }
             fputcsv($fh, [
                 (string) ($row['dial_prefix'] ?? ''),
                 (string) ($row['dial_name'] ?? ''),
                 (string) ($row['prefix'] ?? ''),
                 (string) ($row['destination'] ?? ''),
-                (string) ($row['rate'] ?? ''),
+                $intra,
+                $inter,
                 (string) ($row['initial_increment'] ?? ''),
                 (string) ($row['subsequent_increment'] ?? ''),
                 (string) ($row['connect_fee'] ?? ''),

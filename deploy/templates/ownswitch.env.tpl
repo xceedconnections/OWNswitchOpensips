@@ -71,3 +71,6 @@ RECORDING_NOTIFY_TOKEN=@@RECORDING_NOTIFY_TOKEN@@
 # --- Public addressing ---
 PUBLIC_IP=@@PUBLIC_IP@@
 PRIVATE_IP=@@PRIVATE_IP@@
+
+# Optional GitHub token (private repo) so Settings → Update can show GitHub main SHA
+# GITHUB_TOKEN=

@@ -14,11 +14,20 @@ use Ownswitch\Services\System\HostMetricsService;
 /** JSON endpoints for realtime dashboard widgets (10s poll). */
 final class LiveMetricsController extends BaseController
 {
+    /** Release PHP session lock so polls do not serialize the whole portal UI. */
+    private function releaseSession(): void
+    {
+        if (session_status() === PHP_SESSION_ACTIVE) {
+            session_write_close();
+        }
+    }
+
     public function host(Request $r, array $p = []): Response
     {
         if (!$this->scope($r)->isStaff()) {
             return Response::json(['error' => 'forbidden'], 403);
         }
+        $this->releaseSession();
         return Response::json((new HostMetricsService())->snapshot());
     }
 
@@ -36,6 +45,7 @@ final class LiveMetricsController extends BaseController
         if ($scope->isCustomerRole() && (int) $scope->customerId !== (int) $cid) {
             return Response::json(['error' => 'forbidden'], 403);
         }
+        $this->releaseSession();
         return Response::json((new ConcurrentCallsService($this->db()))->forCustomer((int) $cid));
     }
 
@@ -46,6 +56,7 @@ final class LiveMetricsController extends BaseController
         if ($sip !== '' && !preg_match('/^[A-Za-z0-9_.\-]+$/', $sip)) {
             return Response::json(['error' => 'bad sip'], 400);
         }
+        $this->releaseSession();
         return Response::json((new LiveDialStatsService($this->db()))->snapshot($sip !== '' ? strtolower($sip) : null));
     }
 
@@ -58,6 +69,7 @@ final class LiveMetricsController extends BaseController
     public function sipPresence(Request $r, array $p = []): Response
     {
         $scope = $this->scope($r);
+        $this->releaseSession();
         $idQ = trim((string) $r->query('id', ''));
         $idsQ = trim((string) $r->query('ids', ''));
         $ids = [];

@@ -448,9 +448,24 @@ final class SipUserController extends CrudController
         if ($mode !== 'ip' || $ips === []) {
             return ['peerIpLatency' => [], 'sipLivePollUrl' => null, 'sipLiveId' => null];
         }
-        $info = (new SipPresenceService())->forAccount($existing);
+        // Do not OPTIONS-probe during HTML render — that blocked FPM and caused nginx 504s.
+        // JS polls /api/live/sip-presence (budgeted) to paint Live ms.
+        $port = (int) ($existing['sip_port'] ?? 5060);
+        if ($port <= 0) {
+            $port = 5060;
+        }
+        $peers = [];
+        foreach ($ips as $ip) {
+            $peers[] = [
+                'ip' => $ip,
+                'port' => $port,
+                'online' => false,
+                'ms' => null,
+                'state' => '…',
+            ];
+        }
         return [
-            'peerIpLatency' => $info['peers'],
+            'peerIpLatency' => $peers,
             'sipLivePollUrl' => url('/api/live/sip-presence'),
             'sipLiveId' => (int) ($existing['id'] ?? 0),
         ];
@@ -469,6 +484,7 @@ final class SipUserController extends CrudController
                 . ($prov->initError() !== '' ? $prov->initError() : 'OPENSIPS_DB_* / OPENSIPS_ENABLED missing in ownswitch.env')
             );
         }
+        // List HTML must stay fast — OPTIONS probes run only via /api/live/sip-presence (JS poll).
         $regs = $prov->enabled() ? $prov->registeredContacts() : [];
         $presence = new SipPresenceService();
         foreach ($rows as &$row) {
@@ -479,7 +495,10 @@ final class SipUserController extends CrudController
                 $row['sip_host'] = $peerIps[0] . (count($peerIps) > 1 ? ' +' . (count($peerIps) - 1) : '');
             }
 
-            $info = $presence->forAccount($row, $regs);
+            // Temporarily disable qualify so list render never blocks on UDP OPTIONS.
+            $probeRow = $row;
+            $probeRow['qualify'] = 'no';
+            $info = $presence->forAccount($probeRow, $regs);
             $peers = is_array($info['peers'] ?? null) ? $info['peers'] : [];
             $row['presence'] = [
                 'online' => $info['online'],

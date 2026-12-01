@@ -17,11 +17,18 @@ final class SpreadsheetReader
         if (($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
             return ['headers' => [], 'rows' => [], 'error' => 'Upload failed.'];
         }
-        if (($file['size'] ?? 0) > 8_000_000) {
-            return ['headers' => [], 'rows' => [], 'error' => 'File too large (max 8 MB).'];
+        if (($file['size'] ?? 0) > 64_000_000) {
+            return ['headers' => [], 'rows' => [], 'error' => 'File too large (max 64 MB).'];
         }
         $tmp = (string) ($file['tmp_name'] ?? '');
         $name = strtolower((string) ($file['name'] ?? ''));
+        if ($tmp === '' || !is_file($tmp)) {
+            return ['headers' => [], 'rows' => [], 'error' => 'Upload failed.'];
+        }
+        // Stream CSV from disk — avoid loading multi‑MB files twice into memory.
+        if (str_ends_with($name, '.csv') || str_ends_with($name, '.txt') || str_ends_with($name, '.tsv')) {
+            return self::fromCsvFile($tmp);
+        }
         $raw = (string) file_get_contents($tmp);
         if ($raw === '') {
             return ['headers' => [], 'rows' => [], 'error' => 'Empty file.'];
@@ -57,6 +64,44 @@ final class SpreadsheetReader
         $delimiter = self::delimiter($contents);
         fwrite($fh, $contents);
         rewind($fh);
+        return self::parseCsvHandle($fh, $delimiter);
+    }
+
+    /**
+     * Stream-parse a CSV/TSV file from disk (preferred for large provider rate lists).
+     *
+     * @return array{headers:list<string>,rows:list<list<string>>,error:?string}
+     */
+    public static function fromCsvFile(string $path): array
+    {
+        $fh = fopen($path, 'rb');
+        if ($fh === false) {
+            return ['headers' => [], 'rows' => [], 'error' => 'Unable to open CSV.'];
+        }
+        $probe = fread($fh, 8192);
+        if ($probe === false || $probe === '') {
+            fclose($fh);
+            return ['headers' => [], 'rows' => [], 'error' => 'Empty CSV.'];
+        }
+        if (str_starts_with($probe, "\xEF\xBB\xBF")) {
+            $probe = substr($probe, 3);
+        }
+        $delimiter = self::delimiter($probe);
+        rewind($fh);
+        // Skip BOM if present.
+        $bom = fread($fh, 3);
+        if ($bom !== "\xEF\xBB\xBF") {
+            rewind($fh);
+        }
+        return self::parseCsvHandle($fh, $delimiter);
+    }
+
+    /**
+     * @param resource $fh
+     * @return array{headers:list<string>,rows:list<list<string>>,error:?string}
+     */
+    private static function parseCsvHandle($fh, string $delimiter): array
+    {
         $header = fgetcsv($fh, 0, $delimiter);
         if ($header === false) {
             fclose($fh);
@@ -333,8 +378,8 @@ final class SpreadsheetReader
             'name' => ['name', 'description', 'city', 'destination', 'region', 'location', 'desc'],
             'notes' => ['notes', 'note', 'comment', 'comments', 'remarks'],
             'destination' => ['destination', 'dest', 'name', 'description', 'country', 'city', 'location', 'area'],
-            'rate' => ['rate', 'rates', 'rate_intra', 'intra', 'intra_rate', 'price', 'prices', 'sell', 'sell_price', 'sellrate', 'cost', 'buy', 'buy_price', 'buyrate', 'amount'],
-            'rate_inter' => ['rate_inter', 'inter', 'inter_rate', 'rates_inter', 'interlata', 'interstate'],
+            'rate' => ['rate', 'rates', 'rate_intra', 'intra', 'intra_rate', 'intra_l', 'intral', 'intraa', 'intra_', 'int_ra', 'int_ra_', 'price', 'prices', 'sell', 'sell_price', 'sellrate', 'cost', 'buy', 'buy_price', 'buyrate', 'amount'],
+            'rate_inter' => ['rate_inter', 'inter', 'inter_rate', 'rates_inter', 'interlata', 'interstate', 'int_er', 'inter_'],
             'billing_increment' => ['billing_increment', 'billing', 'increment', 'increments', 'bill_inc', 'i_s', 'is', 'block'],
             'initial_increment' => ['initial_increment', 'initial', 'initblock', 'init_block', 'min_time', 'first_inc', 'init'],
             'subsequent_increment' => ['subsequent_increment', 'subsequent', 'billingblock', 'billing_block', 'next_inc', 'inc'],

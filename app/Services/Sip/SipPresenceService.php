@@ -11,11 +11,27 @@ use Ownswitch\Support\SipHosts;
 /**
  * Live presence + SIP OPTIONS RTT for portal SIP Users.
  * Dynamic peers: OpenSIPS usrloc. IP peers: REGISTER match when present, else OPTIONS to the allowed IP.
+ *
+ * OPTIONS probes are budgeted so a dead multi-IP peer cannot exhaust PHP-FPM and cause nginx 504s.
  */
 final class SipPresenceService
 {
     /** @var array<string, array{online:bool,ms:?int,state:string,at:float}> */
     private static array $sticky = [];
+
+    /** Wall-clock budget for all OPTIONS probes in one HTTP request (seconds). */
+    private const PROBE_BUDGET_SEC = 1.2;
+
+    /** Reuse last-good Live without re-probing for this long (seconds). */
+    private const STICKY_FRESH_SEC = 45.0;
+
+    /** Keep offline sticky briefly so we do not flip-flop. */
+    private const STICKY_HOLD_SEC = 90.0;
+
+    /** Hard cap on peers probed per account (remaining peers use sticky / offline). */
+    private const MAX_PEERS_PROBED = 8;
+
+    private float $deadline = 0.0;
 
     /**
      * @param array<string,mixed> $row sip_accounts row
@@ -24,6 +40,10 @@ final class SipPresenceService
      */
     public function forAccount(array $row, ?array $regs = null): array
     {
+        if ($this->deadline <= 0.0) {
+            $this->deadline = microtime(true) + self::PROBE_BUDGET_SEC;
+        }
+
         $user = strtolower(trim((string) ($row['username'] ?? '')));
         $qualify = strtolower((string) ($row['qualify'] ?? 'yes')) === 'yes';
         $hostRaw = (string) ($row['sip_host'] ?? 'dynamic');
@@ -34,6 +54,8 @@ final class SipPresenceService
         }
         $isDynamic = $peerIps === [];
         $accountId = (int) ($row['id'] ?? 0);
+        $stickyKey = $accountId > 0 ? 'acct:' . $accountId : ('user:' . $user . ':' . $hostRaw);
+        $now = microtime(true);
 
         if ($regs === null) {
             $prov = OpensipsProvisioner::fromConfig();
@@ -81,49 +103,25 @@ final class SipPresenceService
             }
         }
 
+        // Dynamic / REGISTER: one OPTIONS probe only when usrloc has no latency.
         if ($online && $qualify && ($ms === null || $ms <= 0) && $user !== '' && is_array($reg)) {
-            $ms = $this->probeRegisteredContact($reg, $user);
-        } elseif (!$online && !$isDynamic && $qualify) {
-            foreach ($peerIps as $pip) {
-                $probe = SipOptionsProbe::rttMs($pip, $port, 2.0, $user !== '' ? $user : null);
-                if ($probe !== null && $probe > 0) {
-                    $online = true;
-                    $ms = $probe;
-                    $state = 'IP AUTH';
-                    break;
-                }
-            }
-            if (!$online) {
-                $state = 'offline';
-            }
-        } elseif (!$online && !$isDynamic) {
-            $state = 'offline';
-        }
-
-        // Sticky last-good: brief OPTIONS misses must not flip a working IP peer to offline.
-        $stickyKey = $accountId > 0 ? 'acct:' . $accountId : ('user:' . $user . ':' . $hostRaw);
-        $now = microtime(true);
-        if ($online && $ms !== null && $ms > 0) {
-            self::$sticky[$stickyKey] = [
-                'online' => true,
-                'ms' => $ms,
-                'state' => $state !== '' ? $state : 'IP AUTH',
-                'at' => $now,
-            ];
-        } elseif (!$online && isset(self::$sticky[$stickyKey])) {
-            $prev = self::$sticky[$stickyKey];
-            if (!empty($prev['online']) && ($now - (float) $prev['at']) < 90.0) {
-                $online = true;
+            if (!$this->stickyFresh($stickyKey, $now)) {
+                $ms = $this->probeRegisteredContact($reg, $user);
+            } else {
+                $prev = self::$sticky[$stickyKey];
                 $ms = isset($prev['ms']) && is_numeric($prev['ms']) ? (int) $prev['ms'] : null;
-                $state = (string) ($prev['state'] ?? 'IP AUTH');
+                $state = (string) ($prev['state'] ?? $state);
             }
         }
 
         if (!$isDynamic) {
+            $probed = 0;
             foreach ($peerIps as $pip) {
+                $peerKey = $stickyKey . ':ip:' . $pip;
                 $pOnline = false;
                 $pMs = null;
                 $pState = 'offline';
+
                 if ($reg !== null && $this->registrationMatchesIp($reg, $pip)) {
                     $reachable = !isset($reg['reachable']) || !empty($reg['reachable']);
                     $st = strtoupper(trim((string) ($reg['state'] ?? 'REGED')));
@@ -141,15 +139,23 @@ final class SipPresenceService
                         $pState = $st !== '' ? $st : 'UNREACHABLE';
                     }
                 }
-                if (!$pOnline && $qualify) {
-                    $probe = SipOptionsProbe::rttMs($pip, $port, 2.0, $user !== '' ? $user : null);
+
+                // Prefer fresh sticky over another OPTIONS round-trip.
+                if ((!$pOnline || $pMs === null || $pMs <= 0) && $this->stickyFresh($peerKey, $now)) {
+                    $prev = self::$sticky[$peerKey];
+                    $pOnline = !empty($prev['online']);
+                    $pMs = isset($prev['ms']) && is_numeric($prev['ms']) ? (int) $prev['ms'] : null;
+                    $pState = (string) ($prev['state'] ?? ($pOnline ? 'IP AUTH' : 'offline'));
+                } elseif (!$pOnline && $qualify && $probed < self::MAX_PEERS_PROBED && $this->budgetLeft() > 0.15) {
+                    $probed++;
+                    $probe = SipOptionsProbe::rttMs($pip, $port, min(0.7, $this->budgetLeft()), $user !== '' ? $user : null);
                     if ($probe !== null && $probe > 0) {
                         $pOnline = true;
                         $pMs = $probe;
                         $pState = 'IP AUTH';
                     }
                 }
-                $peerKey = $stickyKey . ':ip:' . $pip;
+
                 if ($pOnline && $pMs !== null && $pMs > 0) {
                     self::$sticky[$peerKey] = [
                         'online' => true,
@@ -159,12 +165,13 @@ final class SipPresenceService
                     ];
                 } elseif (!$pOnline && isset(self::$sticky[$peerKey])) {
                     $prev = self::$sticky[$peerKey];
-                    if (!empty($prev['online']) && ($now - (float) $prev['at']) < 90.0) {
+                    if (!empty($prev['online']) && ($now - (float) $prev['at']) < self::STICKY_HOLD_SEC) {
                         $pOnline = true;
                         $pMs = isset($prev['ms']) && is_numeric($prev['ms']) ? (int) $prev['ms'] : null;
                         $pState = (string) ($prev['state'] ?? 'IP AUTH');
                     }
                 }
+
                 $peers[] = [
                     'ip' => $pip,
                     'port' => $port,
@@ -173,7 +180,8 @@ final class SipPresenceService
                     'state' => $pState,
                 ];
             }
-            // Account-level Live = best peer (online with lowest ms, else any online).
+
+            // Account-level Live = best online peer (lowest ms).
             if ($peers !== []) {
                 $best = null;
                 foreach ($peers as $p) {
@@ -194,7 +202,27 @@ final class SipPresenceService
                     $online = true;
                     $ms = $best['ms'] ?? null;
                     $state = (string) ($best['state'] ?? 'IP AUTH');
+                } elseif (!$online) {
+                    $state = 'offline';
                 }
+            }
+        } elseif (!$online) {
+            $state = $state !== '' ? $state : 'offline';
+        }
+
+        if ($online && $ms !== null && $ms > 0) {
+            self::$sticky[$stickyKey] = [
+                'online' => true,
+                'ms' => $ms,
+                'state' => $state !== '' ? $state : 'IP AUTH',
+                'at' => $now,
+            ];
+        } elseif (!$online && isset(self::$sticky[$stickyKey])) {
+            $prev = self::$sticky[$stickyKey];
+            if (!empty($prev['online']) && ($now - (float) $prev['at']) < self::STICKY_HOLD_SEC) {
+                $online = true;
+                $ms = isset($prev['ms']) && is_numeric($prev['ms']) ? (int) $prev['ms'] : null;
+                $state = (string) ($prev['state'] ?? 'IP AUTH');
             }
         }
 
@@ -214,6 +242,7 @@ final class SipPresenceService
      */
     public function forAccounts(array $rows): array
     {
+        $this->deadline = microtime(true) + self::PROBE_BUDGET_SEC;
         $prov = OpensipsProvisioner::fromConfig();
         $regs = $prov->enabled() ? $prov->registeredContacts() : [];
         $out = [];
@@ -231,11 +260,36 @@ final class SipPresenceService
         return $out;
     }
 
+    private function budgetLeft(): float
+    {
+        if ($this->deadline <= 0.0) {
+            return self::PROBE_BUDGET_SEC;
+        }
+        return max(0.0, $this->deadline - microtime(true));
+    }
+
+    private function stickyFresh(string $key, float $now): bool
+    {
+        if (!isset(self::$sticky[$key])) {
+            return false;
+        }
+        $prev = self::$sticky[$key];
+        return !empty($prev['online'])
+            && isset($prev['ms'])
+            && is_numeric($prev['ms'])
+            && (int) $prev['ms'] > 0
+            && ($now - (float) $prev['at']) < self::STICKY_FRESH_SEC;
+    }
+
     /**
      * @param array<string,mixed> $reg
      */
     private function probeRegisteredContact(array $reg, string $user): ?int
     {
+        if ($this->budgetLeft() < 0.15) {
+            return null;
+        }
+        $timeout = min(0.8, $this->budgetLeft());
         $probeHost = trim((string) App::config('app.integrations.opensips.public_ip', ''));
         if ($probeHost === '') {
             $probeHost = trim((string) App::config('app.integrations.opensips.sip_domain', ''));
@@ -246,12 +300,15 @@ final class SipPresenceService
         }
         $ms = null;
         if ($probeHost !== '') {
-            $ms = SipOptionsProbe::rttMs($probeHost, $probePort, 2.5, $user);
+            $ms = SipOptionsProbe::rttMs($probeHost, $probePort, $timeout, $user);
         }
         if ($ms !== null && $ms > 0) {
             return $ms;
         }
         foreach (['received', 'contact'] as $uriKey) {
+            if ($this->budgetLeft() < 0.15) {
+                break;
+            }
             $uri = trim((string) ($reg[$uriKey] ?? ''));
             if ($uri === '') {
                 continue;
@@ -263,7 +320,7 @@ final class SipPresenceService
             $ms = SipOptionsProbe::rttMs(
                 $ep['host'],
                 $ep['port'],
-                1.5,
+                min(0.6, $this->budgetLeft()),
                 $user !== '' ? $user : ($ep['user'] ?: null)
             );
             if ($ms !== null && $ms > 0) {

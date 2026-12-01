@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Ownswitch\Services\System;
 
+use Ownswitch\App;
+
 /**
  * Current install vs GitHub main (xceedconnections/OWNswitchOpensips).
  */
@@ -156,12 +158,38 @@ final class VersionService
     /** @return array{sha:string,short:string,date:string,message:string,error:string} */
     private function githubHead(): array
     {
+        $api = $this->githubApiHead();
+        if ($api['sha'] !== '') {
+            return $api;
+        }
+        // Private repos return GitHub API 404 without a token. Fall back to the
+        // last-fetched origin/main ref in /opt/ownswitch-src (updated by refresh-ui).
+        $local = $this->originMainHead();
+        if ($local['sha'] !== '') {
+            // Do not surface API 404 as a blocking warning when origin/main is available.
+            $local['error'] = '';
+            return $local;
+        }
+        return $api['error'] !== ''
+            ? $api
+            : ['sha' => '', 'short' => '', 'date' => '', 'message' => '', 'error' => 'Could not read GitHub main'];
+    }
+
+    /** @return array{sha:string,short:string,date:string,message:string,error:string} */
+    private function githubApiHead(): array
+    {
         $url = 'https://api.github.com/repos/' . self::REPO . '/commits/main';
+        $headers = "Accept: application/vnd.github+json\r\nUser-Agent: Ownswitch-Portal\r\n";
+        $token = trim((string) App::config('app.github_token', ''));
+        if ($token !== '') {
+            $headers .= 'Authorization: Bearer ' . $token . "\r\n";
+        }
         $ctx = stream_context_create([
             'http' => [
                 'method' => 'GET',
-                'header' => "Accept: application/vnd.github+json\r\nUser-Agent: Ownswitch-Portal\r\n",
+                'header' => $headers,
                 'timeout' => 8,
+                'ignore_errors' => true,
             ],
         ]);
         $raw = @file_get_contents($url, false, $ctx);
@@ -170,6 +198,16 @@ final class VersionService
         }
         $j = json_decode($raw, true);
         if (!is_array($j) || empty($j['sha'])) {
+            $msg = is_array($j) ? trim((string) ($j['message'] ?? '')) : '';
+            if ($msg === 'Not Found' || str_contains(strtolower($msg), 'not found')) {
+                return [
+                    'sha' => '',
+                    'short' => '',
+                    'date' => '',
+                    'message' => '',
+                    'error' => 'GitHub API 404 (private repo needs GITHUB_TOKEN in ownswitch.env)',
+                ];
+            }
             return ['sha' => '', 'short' => '', 'date' => '', 'message' => '', 'error' => 'Unexpected GitHub response'];
         }
         $sha = strtolower((string) $j['sha']);
@@ -182,6 +220,32 @@ final class VersionService
             'short' => substr($sha, 0, 7),
             'date' => (string) ($j['commit']['committer']['date'] ?? ''),
             'message' => mb_substr($msg, 0, 160),
+            'error' => '',
+        ];
+    }
+
+    /** @return array{sha:string,short:string,date:string,message:string,error:string} */
+    private function originMainHead(): array
+    {
+        if (!is_dir(self::SRC . '/.git')) {
+            return ['sha' => '', 'short' => '', 'date' => '', 'message' => '', 'error' => ''];
+        }
+        $out = [];
+        $code = 1;
+        exec('git -C ' . escapeshellarg(self::SRC) . ' rev-parse origin/main 2>/dev/null', $out, $code);
+        if ($code !== 0 || !isset($out[0]) || !preg_match('/^[0-9a-f]{7,40}$/i', trim($out[0]))) {
+            return ['sha' => '', 'short' => '', 'date' => '', 'message' => '', 'error' => ''];
+        }
+        $sha = strtolower(trim($out[0]));
+        $dout = [];
+        exec('git -C ' . escapeshellarg(self::SRC) . ' show -s --format=%ci origin/main 2>/dev/null', $dout);
+        $mout = [];
+        exec('git -C ' . escapeshellarg(self::SRC) . ' show -s --format=%s origin/main 2>/dev/null', $mout);
+        return [
+            'sha' => $sha,
+            'short' => substr($sha, 0, 7),
+            'date' => trim($dout[0] ?? ''),
+            'message' => mb_substr(trim($mout[0] ?? ''), 0, 160),
             'error' => '',
         ];
     }

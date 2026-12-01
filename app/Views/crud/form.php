@@ -130,7 +130,7 @@ $panelClass = 'os-panel col-12' . ($enhancedForm ? ' os-entity-form' : '');
                 $sipLiveId = isset($sipLiveId) ? (int) $sipLiveId : 0;
                 $sipLiveIpsAttrs = '';
                 if ($sipLivePollUrl !== '' && $sipLiveId > 0) {
-                    $sipLiveIpsAttrs = ' data-os-sip-live-ips data-url="' . e($sipLivePollUrl) . '" data-id="' . e((string) $sipLiveId) . '" data-interval="5000"';
+                    $sipLiveIpsAttrs = ' data-os-sip-live-ips data-url="' . e($sipLivePollUrl) . '" data-id="' . e((string) $sipLiveId) . '" data-interval="10000"';
                 }
                 ?>
                 <div class="os-ip-latency"<?= $sipLiveIpsAttrs ?>>

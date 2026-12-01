@@ -13,14 +13,14 @@ final class SipOptionsProbe
     /** @var array<string, array{ms:?int, at:float}> */
     private static array $cache = [];
 
-    /** Success replies stay fresh briefly; failures expire fast so Live can recover. */
-    private const CACHE_OK_SEC = 5.0;
-    private const CACHE_FAIL_SEC = 1.5;
+    /** Success replies stay fresh briefly; failures must cool down longer so dead peers cannot stack FPM workers. */
+    private const CACHE_OK_SEC = 8.0;
+    private const CACHE_FAIL_SEC = 25.0;
 
     /**
      * @return int|null Round-trip milliseconds from a SIP reply, or null if no SIP response
      */
-    public static function rttMs(string $host, int $port = 5060, float $timeoutSec = 1.5, ?string $user = null): ?int
+    public static function rttMs(string $host, int $port = 5060, float $timeoutSec = 0.7, ?string $user = null): ?int
     {
         $host = trim($host);
         $port = $port > 0 && $port <= 65535 ? $port : 5060;
@@ -30,6 +30,8 @@ final class SipOptionsProbe
         if (str_starts_with($host, '[') && str_ends_with($host, ']')) {
             $host = substr($host, 1, -1);
         }
+        // Cap hard — nginx 504s were caused by multi-IP OPTIONS stacks exceeding FPM capacity.
+        $timeoutSec = max(0.2, min(0.8, $timeoutSec));
         $user = $user !== null ? trim($user) : '';
         $key = strtolower($host) . ':' . $port . ':' . strtolower($user);
         $now = microtime(true);
@@ -46,13 +48,16 @@ final class SipOptionsProbe
             return null;
         }
 
+        // At most two candidates; one R-URI attempt each (no username+anonymous double wait).
         $ms = null;
-        foreach ($targets as $t) {
-            // Prefer AOR username in R-URI (Asterisk/softphones often ignore sip:ping@…)
-            $ms = self::sipOptionsRtt($t['ip'], $t['host'], $t['port'], $timeoutSec, $user !== '' ? $user : null);
-            if ($ms === null && $user !== '') {
-                $ms = self::sipOptionsRtt($t['ip'], $t['host'], $t['port'], $timeoutSec, null);
-            }
+        foreach (array_slice($targets, 0, 2) as $t) {
+            $ms = self::sipOptionsRtt(
+                $t['ip'],
+                $t['host'],
+                $t['port'],
+                $timeoutSec,
+                $user !== '' ? $user : null
+            );
             if ($ms !== null && $ms > 0) {
                 break;
             }
@@ -192,6 +197,7 @@ final class SipOptionsProbe
 
     private static function sipOptionsRtt(string $ip, string $host, int $port, float $timeoutSec, ?string $user): ?int
     {
+        $timeoutSec = max(0.2, min(0.8, $timeoutSec));
         $target = filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) ? "[{$ip}]" : $ip;
         $sock = @stream_socket_client(
             'udp://' . $target . ':' . $port,
@@ -202,7 +208,7 @@ final class SipOptionsProbe
         if ($sock === false) {
             return null;
         }
-        stream_set_timeout($sock, (int) floor($timeoutSec), (int) (($timeoutSec - floor($timeoutSec)) * 1_000_000));
+        stream_set_blocking($sock, false);
 
         $branch = 'z9hG4bK' . bin2hex(random_bytes(6));
         $callId = bin2hex(random_bytes(8)) . '@ownswitch';
@@ -227,12 +233,32 @@ final class SipOptionsProbe
 
         $t0 = hrtime(true);
         @fwrite($sock, $msg);
-        $resp = @fread($sock, 4096);
+        // Hard wall-clock wait — stream_set_timeout alone can hang on UDP (skb_wait_for_more_packets).
+        $deadline = microtime(true) + $timeoutSec;
+        $resp = '';
+        while (microtime(true) < $deadline) {
+            $read = [$sock];
+            $write = null;
+            $except = null;
+            $sec = 0;
+            $usec = (int) max(50000, min(200000, (int) round(($deadline - microtime(true)) * 1_000_000)));
+            $n = @stream_select($read, $write, $except, $sec, $usec);
+            if ($n === false) {
+                break;
+            }
+            if ($n > 0) {
+                $chunk = @fread($sock, 4096);
+                if (is_string($chunk) && $chunk !== '') {
+                    $resp = $chunk;
+                    break;
+                }
+            }
+        }
         $elapsedMs = (int) max(1, (int) round((hrtime(true) - $t0) / 1_000_000));
         fclose($sock);
 
         // Any SIP reply counts (200/404/405/480/501) — that RTT is VoIP signalling latency
-        if (is_string($resp) && $resp !== '' && str_starts_with($resp, 'SIP/2.0')) {
+        if ($resp !== '' && str_starts_with($resp, 'SIP/2.0')) {
             return min(9999, $elapsedMs);
         }
         return null;

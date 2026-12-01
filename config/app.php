@@ -64,4 +64,7 @@ return [
     ],
 
     'recordings_dir' => Env::get('RECORDINGS_DIR', ''),
+
+    // Optional: private-repo access for Settings → Update (GitHub main SHA).
+    'github_token' => (string) (Env::get('GITHUB_TOKEN') ?: Env::get('OWNSWITCH_GITHUB_TOKEN', '')),
 ];

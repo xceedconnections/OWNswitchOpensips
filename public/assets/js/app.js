@@ -61,19 +61,33 @@
         sel.addEventListener('change', function () { if (sel.form) { sel.form.submit(); } });
     });
 
-    // Tariff import: toggle CSV vs custom billing-increment panes (CSP-safe).
+    // Tariff import: toggle CSV vs custom panes for increment + other fields (CSP-safe).
     document.querySelectorAll('form[data-tariff-import-map]').forEach(function (form) {
         var mode = form.querySelector('[data-inc-mode]');
         var custom = form.querySelector('[data-inc-custom]');
         var csv = form.querySelector('[data-inc-csv]');
-        if (!mode) { return; }
-        var sync = function () {
-            var v = mode.value;
-            if (custom) { custom.hidden = v !== 'custom'; }
-            if (csv) { csv.hidden = v !== 'csv'; }
-        };
-        mode.addEventListener('change', sync);
-        sync();
+        if (mode) {
+            var syncInc = function () {
+                var v = mode.value;
+                if (custom) { custom.hidden = v !== 'custom'; }
+                if (csv) { csv.hidden = v !== 'csv'; }
+            };
+            mode.addEventListener('change', syncInc);
+            syncInc();
+        }
+        form.querySelectorAll('[data-field-apply]').forEach(function (box) {
+            var sel = box.querySelector('[data-field-mode]');
+            var csvPane = box.querySelector('[data-field-csv]');
+            var customPane = box.querySelector('[data-field-custom]');
+            if (!sel) { return; }
+            var syncField = function () {
+                var isCustom = sel.value === 'custom';
+                if (csvPane) { csvPane.hidden = isCustom; }
+                if (customPane) { customPane.hidden = !isCustom; }
+            };
+            sel.addEventListener('change', syncField);
+            syncField();
+        });
     });
 
     // Billing → Refills: two-card UI — refill type toggles user vs provider fields (CSP-safe).
@@ -715,14 +729,19 @@
         document.querySelectorAll('[data-os-sip-live]').forEach(function (root) {
             var url = root.getAttribute('data-url');
             if (!url) { return; }
-            var interval = parseInt(root.getAttribute('data-interval') || '5000', 10);
-            if (!(interval >= 2000)) { interval = 5000; }
+            var interval = parseInt(root.getAttribute('data-interval') || '10000', 10);
+            if (!(interval >= 5000)) { interval = 10000; }
+            var busy = false;
             var tick = function () {
+                if (busy) { return; }
                 var rows = Array.prototype.slice.call(root.querySelectorAll('[data-os-sip-live-row][data-id]'));
                 if (!rows.length) { return; }
                 var ids = rows.map(function (tr) { return tr.getAttribute('data-id'); }).filter(Boolean);
                 var q = url + (url.indexOf('?') >= 0 ? '&' : '?') + 'ids=' + encodeURIComponent(ids.join(','));
-                fetch(q, { credentials: 'same-origin', headers: { 'Accept': 'application/json' } })
+                var ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+                var timer = ctrl ? window.setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, 8000) : null;
+                busy = true;
+                fetch(q, { credentials: 'same-origin', headers: { 'Accept': 'application/json' }, signal: ctrl ? ctrl.signal : undefined })
                     .then(function (r) { return r.ok ? r.json() : null; })
                     .then(function (data) {
                         if (!data || !Array.isArray(data.items)) { return; }
@@ -735,7 +754,11 @@
                             paintCell(tr.querySelector('[data-os-sip-live-cell]'), item);
                         });
                     })
-                    .catch(function () { /* keep last */ });
+                    .catch(function () { /* keep last */ })
+                    .finally(function () {
+                        if (timer) { window.clearTimeout(timer); }
+                        busy = false;
+                    });
             };
             tick();
             window.setInterval(tick, interval);
@@ -745,11 +768,16 @@
             var url = root.getAttribute('data-url');
             var id = root.getAttribute('data-id');
             if (!url || !id) { return; }
-            var interval = parseInt(root.getAttribute('data-interval') || '5000', 10);
-            if (!(interval >= 2000)) { interval = 5000; }
+            var interval = parseInt(root.getAttribute('data-interval') || '10000', 10);
+            if (!(interval >= 5000)) { interval = 10000; }
+            var busy = false;
             var tick = function () {
+                if (busy) { return; }
                 var q = url + (url.indexOf('?') >= 0 ? '&' : '?') + 'id=' + encodeURIComponent(id);
-                fetch(q, { credentials: 'same-origin', headers: { 'Accept': 'application/json' } })
+                var ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+                var timer = ctrl ? window.setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, 8000) : null;
+                busy = true;
+                fetch(q, { credentials: 'same-origin', headers: { 'Accept': 'application/json' }, signal: ctrl ? ctrl.signal : undefined })
                     .then(function (r) { return r.ok ? r.json() : null; })
                     .then(function (data) {
                         if (!data || !Array.isArray(data.items) || !data.items.length) { return; }
@@ -762,7 +790,11 @@
                             if (peer) { paintPeerCard(card, peer); }
                         });
                     })
-                    .catch(function () { /* keep last */ });
+                    .catch(function () { /* keep last */ })
+                    .finally(function () {
+                        if (timer) { window.clearTimeout(timer); }
+                        busy = false;
+                    });
             };
             tick();
             window.setInterval(tick, interval);

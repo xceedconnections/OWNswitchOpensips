@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Ownswitch\Services\Tariffs;
 
-use Ownswitch\Repositories\PrefixRepository;
 use Ownswitch\Repositories\RatePlanRepository;
 use Ownswitch\Repositories\TariffRepository;
 use Ownswitch\Services\Billing\RatingService;
@@ -49,31 +48,46 @@ final class TariffCsvService
         '60/60' => [60, 60],
     ];
 
+    private const MAX_PREVIEW_ERRORS = 80;
+
+    /** @var array<string,string>|null code => description */
+    private ?array $areaByCode = null;
+
     public function __construct(private PDO $db)
     {
     }
 
     /** @return list<array<string,mixed>> */
-    public function exportRows(string $kind, int $ownerId): array
+    public function exportRows(string $kind, int $ownerId, ?int $planPrefixId = null): array
     {
         if ($kind === 'carrier') {
             $st = $this->db->prepare('SELECT prefix, destination, rate, rate_inter, initial_increment, subsequent_increment, additional_time, connect_fee, status, effective_from, effective_to FROM carrier_tariffs WHERE carrier_id = ? ORDER BY prefix');
             $st->execute([$ownerId]);
         } else {
-            $st = $this->db->prepare('SELECT prefix, destination, rate, rate_inter, initial_increment, subsequent_increment, additional_time, connect_fee, status, effective_from, effective_to FROM rate_plan_tariffs WHERE rate_plan_id = ? ORDER BY prefix');
-            $st->execute([$ownerId]);
+            $sql = 'SELECT prefix, destination, rate, rate_inter, initial_increment, subsequent_increment, additional_time, connect_fee, status, effective_from, effective_to
+                    FROM rate_plan_tariffs WHERE rate_plan_id = ?';
+            $params = [$ownerId];
+            if ($planPrefixId !== null && $planPrefixId > 0) {
+                $sql .= ' AND plan_prefix_id = ?';
+                $params[] = $planPrefixId;
+            } else {
+                $sql .= ' AND plan_prefix_id IS NULL';
+            }
+            $sql .= ' ORDER BY prefix';
+            $st = $this->db->prepare($sql);
+            $st->execute($params);
         }
         return $st->fetchAll(PDO::FETCH_ASSOC) ?: [];
     }
 
-    public function exportCsv(string $kind, int $ownerId): string
+    public function exportCsv(string $kind, int $ownerId, ?int $planPrefixId = null): string
     {
         $out = fopen('php://temp', 'r+');
         if ($out === false) {
             throw new RuntimeException('Unable to open temp stream');
         }
         fputcsv($out, self::HEADERS);
-        foreach ($this->exportRows($kind, $ownerId) as $row) {
+        foreach ($this->exportRows($kind, $ownerId, $planPrefixId) as $row) {
             $line = [];
             foreach (self::HEADERS as $h) {
                 $line[] = $row[$h] ?? '';
@@ -88,7 +102,8 @@ final class TariffCsvService
 
     /**
      * @param array<string,string> $map field => source header
-     * @param array{initial:?int,subsequent:?int}|null $defaultInc applied when row has no increments
+     * @param array{initial:?int,subsequent:?int,force?:bool}|null $defaultInc applied when row has no increments
+     * @param array<string,string> $fieldDefaults forced values for additional_time/connect_fee/status/effective_* when mode=custom
      * @return array{ok:bool,errors:list<string>,warnings:list<string>,rows:list<array<string,mixed>>,duplicates:list<string>}
      */
     public function previewMapped(
@@ -97,10 +112,11 @@ final class TariffCsvService
         array $headers,
         array $dataRows,
         array $map,
-        ?array $defaultInc = null
+        ?array $defaultInc = null,
+        array $fieldDefaults = []
     ): array {
         $mapped = SpreadsheetReader::mapRows($headers, $dataRows, $map);
-        return $this->previewRows($mapped, $defaultInc);
+        return $this->previewRows($mapped, $defaultInc, $fieldDefaults);
     }
 
     /**
@@ -118,10 +134,11 @@ final class TariffCsvService
 
     /**
      * @param list<array<string,string>> $mapped
-     * @param array{initial:?int,subsequent:?int}|null $defaultInc forced or fallback increments
+     * @param array{initial:?int,subsequent:?int,force?:bool}|null $defaultInc forced or fallback increments
+     * @param array<string,string> $fieldDefaults forced values (additional_time, connect_fee, status, effective_from, effective_to)
      * @return array{ok:bool,errors:list<string>,warnings:list<string>,rows:list<array<string,mixed>>,duplicates:list<string>}
      */
-    public function previewRows(array $mapped, ?array $defaultInc = null): array
+    public function previewRows(array $mapped, ?array $defaultInc = null, array $fieldDefaults = []): array
     {
         $errors = [];
         $warnings = [];
@@ -132,16 +149,29 @@ final class TariffCsvService
             && ($defaultInc['initial'] ?? null) !== null
             && ($defaultInc['subsequent'] ?? null) !== null
             && !empty($defaultInc['force']);
+        // Preload once — per-row SQL made 200k+ imports time out with a blank 500 page.
+        $this->loadAreaCodes();
+        $errorBudget = self::MAX_PREVIEW_ERRORS;
         foreach ($mapped as $i => $assoc) {
             $lineNo = $i + 2;
+            // Apply custom "apply to all rows" overrides before validation.
+            foreach (['additional_time', 'connect_fee', 'status', 'effective_from', 'effective_to'] as $fk) {
+                if (array_key_exists($fk, $fieldDefaults)) {
+                    $assoc[$fk] = (string) $fieldDefaults[$fk];
+                }
+            }
             $prefix = preg_replace('/\D+/', '', (string) ($assoc['prefix'] ?? '')) ?? '';
             if ($prefix === '') {
-                $errors[] = "Row {$lineNo}: invalid prefix";
+                if ($errorBudget-- > 0) {
+                    $errors[] = "Row {$lineNo}: invalid prefix";
+                }
                 continue;
             }
             $rate = trim((string) ($assoc['rate'] ?? ''));
             if ($rate === '') {
-                $errors[] = "Row {$lineNo}: rate is required";
+                if ($errorBudget-- > 0) {
+                    $errors[] = "Row {$lineNo}: rate is required";
+                }
                 continue;
             }
             $status = strtolower(trim((string) ($assoc['status'] ?? 'active')));
@@ -149,11 +179,15 @@ final class TariffCsvService
                 $status = 'active';
             }
             if (!in_array($status, ['active', 'disabled'], true)) {
-                $errors[] = "Row {$lineNo}: status must be active or disabled";
+                if ($errorBudget-- > 0) {
+                    $errors[] = "Row {$lineNo}: status must be active or disabled";
+                }
                 continue;
             }
             if (isset($seen[$prefix])) {
-                $duplicates[] = "Duplicate prefix {$prefix} (rows {$seen[$prefix]} and {$lineNo})";
+                if (count($duplicates) < 40) {
+                    $duplicates[] = "Duplicate prefix {$prefix} (rows {$seen[$prefix]} and {$lineNo})";
+                }
             } else {
                 $seen[$prefix] = $lineNo;
             }
@@ -165,22 +199,59 @@ final class TariffCsvService
                 RatingService::assertDecimal($rate, 'rate');
                 RatingService::assertDecimal($rateInter, 'rate_inter');
                 if (bccomp($rate, '0', 8) < 0 || bccomp($rateInter, '0', 8) < 0) {
-                    $errors[] = "Row {$lineNo}: negative rate rejected";
+                    if ($errorBudget-- > 0) {
+                        $errors[] = "Row {$lineNo}: negative rate rejected";
+                    }
                 }
             } catch (\Throwable $e) {
-                $errors[] = "Row {$lineNo}: " . $e->getMessage();
+                if ($errorBudget-- > 0) {
+                    $errors[] = "Row {$lineNo}: " . $e->getMessage();
+                }
             }
 
             [$initial, $subsequent, $incErr] = $this->resolveIncrements($assoc, $defaultInc, $forceInc);
-            if ($incErr !== null) {
+            if ($incErr !== null && $errorBudget-- > 0) {
                 $errors[] = "Row {$lineNo}: {$incErr}";
             }
 
             $addRaw = trim((string) ($assoc['additional_time'] ?? ''));
             $additional = $addRaw !== '' ? (int) $addRaw : 0;
             if ($additional < 0 || $additional > 3600) {
-                $errors[] = "Row {$lineNo}: additional_time must be 0–3600";
+                if ($errorBudget-- > 0) {
+                    $errors[] = "Row {$lineNo}: additional_time must be 0–3600";
+                }
                 $additional = 0;
+            }
+
+            $connectFee = trim((string) ($assoc['connect_fee'] ?? ''));
+            if ($connectFee !== '') {
+                try {
+                    RatingService::assertDecimal($connectFee, 'connect_fee');
+                    if (bccomp($connectFee, '0', 8) < 0) {
+                        if ($errorBudget-- > 0) {
+                            $errors[] = "Row {$lineNo}: negative connect_fee rejected";
+                        }
+                        $connectFee = '';
+                    }
+                } catch (\Throwable $e) {
+                    if ($errorBudget-- > 0) {
+                        $errors[] = "Row {$lineNo}: " . $e->getMessage();
+                    }
+                    $connectFee = '';
+                }
+            }
+
+            $effFrom = $this->normalizeDate((string) ($assoc['effective_from'] ?? ''));
+            $effTo = $this->normalizeDate((string) ($assoc['effective_to'] ?? ''));
+            if (($assoc['effective_from'] ?? '') !== '' && $effFrom === null) {
+                if ($errorBudget-- > 0) {
+                    $errors[] = "Row {$lineNo}: effective_from must be a valid date";
+                }
+            }
+            if (($assoc['effective_to'] ?? '') !== '' && $effTo === null) {
+                if ($errorBudget-- > 0) {
+                    $errors[] = "Row {$lineNo}: effective_to must be a valid date";
+                }
             }
 
             $destination = trim((string) ($assoc['destination'] ?? ''));
@@ -196,14 +267,20 @@ final class TariffCsvService
                 'initial_increment' => $initial !== null ? (string) $initial : '',
                 'subsequent_increment' => $subsequent !== null ? (string) $subsequent : '',
                 'additional_time' => (string) $additional,
-                'connect_fee' => (string) ($assoc['connect_fee'] ?? ''),
+                'connect_fee' => $connectFee,
                 'status' => $status,
-                'effective_from' => (string) ($assoc['effective_from'] ?? ''),
-                'effective_to' => (string) ($assoc['effective_to'] ?? ''),
+                'effective_from' => $effFrom ?? '',
+                'effective_to' => $effTo ?? '',
             ];
         }
         if ($duplicates !== []) {
             $errors = array_merge($errors, $duplicates);
+            if (count($duplicates) >= 40) {
+                $warnings[] = 'More duplicate prefixes were found; only the first 40 are listed.';
+            }
+        }
+        if ($errorBudget < 0) {
+            $warnings[] = 'Additional validation errors were truncated (showing first ' . self::MAX_PREVIEW_ERRORS . ').';
         }
         return [
             'ok' => $errors === [],
@@ -292,19 +369,49 @@ final class TariffCsvService
     }
 
     /** @param list<array<string,mixed>> $rows */
-    public function importRows(string $kind, int $ownerId, array $rows, int $actorUserId): int
+    public function importRows(string $kind, int $ownerId, array $rows, int $actorUserId, ?int $planPrefixId = null): int
     {
-        $preview = $this->previewRows(array_map(static fn ($r) => array_map('strval', $r), $rows));
-        if (!$preview['ok']) {
-            throw new RuntimeException('Validation failed: ' . implode('; ', $preview['errors']));
+        // Rows from a successful preview are already validated — re-validating 200k+
+        // rows only burns time/memory before the write.
+        $normalized = [];
+        foreach ($rows as $row) {
+            if (!is_array($row)) {
+                continue;
+            }
+            $prefix = preg_replace('/\D+/', '', (string) ($row['prefix'] ?? '')) ?? '';
+            if ($prefix === '') {
+                continue;
+            }
+            $intra = trim((string) ($row['rate'] ?? ''));
+            if ($intra === '') {
+                continue;
+            }
+            $inter = trim((string) ($row['rate_inter'] ?? ''));
+            if ($inter === '') {
+                $inter = $intra;
+            }
+            $normalized[] = [
+                'prefix' => $prefix,
+                'destination' => trim((string) ($row['destination'] ?? '')),
+                'rate' => $intra,
+                'rate_inter' => $inter,
+                'initial_increment' => $row['initial_increment'] ?? '',
+                'subsequent_increment' => $row['subsequent_increment'] ?? '',
+                'additional_time' => $row['additional_time'] ?? '0',
+                'connect_fee' => $row['connect_fee'] ?? '',
+                'status' => ((string) ($row['status'] ?? 'active')) !== '' ? (string) $row['status'] : 'active',
+                'effective_from' => $row['effective_from'] ?? '',
+                'effective_to' => $row['effective_to'] ?? '',
+            ];
         }
+        if ($normalized === []) {
+            throw new RuntimeException('No valid rows to import.');
+        }
+
+        @set_time_limit(0);
         $this->db->beginTransaction();
         try {
-            $count = 0;
-            foreach ($preview['rows'] as $row) {
-                $this->upsert($kind, $ownerId, $row);
-                $count++;
-            }
+            $count = $this->bulkUpsert($kind, $ownerId, $normalized, $planPrefixId);
             if ($kind === 'customer') {
                 (new RatePlanRepository($this->db))->createVersion($ownerId, $actorUserId ?: null);
             }
@@ -317,60 +424,148 @@ final class TariffCsvService
         }
     }
 
-    public function import(string $kind, int $ownerId, string $csvContents, int $actorUserId): int
+    public function import(string $kind, int $ownerId, string $csvContents, int $actorUserId, ?int $planPrefixId = null): int
     {
         $preview = $this->preview($kind, $ownerId, $csvContents);
         if (!$preview['ok']) {
             throw new RuntimeException('CSV validation failed: ' . implode('; ', $preview['errors']));
         }
-        return $this->importRows($kind, $ownerId, $preview['rows'], $actorUserId);
+        return $this->importRows($kind, $ownerId, $preview['rows'], $actorUserId, $planPrefixId);
     }
 
-    /** @param array<string,mixed> $row */
-    private function upsert(string $kind, int $ownerId, array $row): void
+    /**
+     * Batch upsert prefixes + tariffs (ON DUPLICATE KEY) so 100k–300k CSV imports finish.
+     *
+     * @param list<array<string,mixed>> $rows
+     */
+    private function bulkUpsert(string $kind, int $ownerId, array $rows, ?int $planPrefixId = null): int
     {
-        (new PrefixRepository($this->db))->upsert((string) $row['prefix'], (string) ($row['destination'] ?? ''));
-        $intra = (string) $row['rate'];
-        $inter = trim((string) ($row['rate_inter'] ?? ''));
-        if ($inter === '') {
-            $inter = $intra;
-        }
-        $cols = [
-            'prefix' => $row['prefix'],
-            'destination' => $row['destination'] ?: null,
-            'rate' => $intra,
-            'rate_inter' => $inter,
-            'initial_increment' => $row['initial_increment'] !== '' && $row['initial_increment'] !== null ? (int) $row['initial_increment'] : null,
-            'subsequent_increment' => $row['subsequent_increment'] !== '' && $row['subsequent_increment'] !== null ? (int) $row['subsequent_increment'] : null,
-            'additional_time' => isset($row['additional_time']) && $row['additional_time'] !== '' ? max(0, min(3600, (int) $row['additional_time'])) : 0,
-            'connect_fee' => $row['connect_fee'] !== '' && $row['connect_fee'] !== null ? $row['connect_fee'] : null,
-            'status' => $row['status'] ?: 'active',
-            'effective_from' => $row['effective_from'] ?: null,
-            'effective_to' => $row['effective_to'] ?: null,
-        ];
-        if ($kind === 'carrier') {
-            $find = $this->db->prepare('SELECT id FROM carrier_tariffs WHERE carrier_id = ? AND prefix = ? LIMIT 1');
-            $find->execute([$ownerId, $cols['prefix']]);
-            $id = $find->fetchColumn();
-            $repo = TariffRepository::carrier($this->db);
-            $cols['carrier_id'] = $ownerId;
-            if ($id) {
-                $repo->updateInternal((int) $id, $cols);
+        $chunk = 400;
+        $count = 0;
+        for ($offset = 0, $n = count($rows); $offset < $n; $offset += $chunk) {
+            $slice = array_slice($rows, $offset, $chunk);
+            $this->bulkUpsertPrefixes($slice);
+            if ($kind === 'carrier') {
+                $count += $this->bulkUpsertCarrier($ownerId, $slice);
             } else {
-                $repo->insert($cols);
-            }
-        } else {
-            $find = $this->db->prepare('SELECT id FROM rate_plan_tariffs WHERE rate_plan_id = ? AND prefix = ? AND plan_prefix_id IS NULL LIMIT 1');
-            $find->execute([$ownerId, $cols['prefix']]);
-            $id = $find->fetchColumn();
-            $repo = TariffRepository::customer($this->db);
-            $cols['rate_plan_id'] = $ownerId;
-            if ($id) {
-                $repo->updateInternal((int) $id, $cols);
-            } else {
-                $repo->insert($cols);
+                $count += $this->bulkUpsertCustomer($ownerId, $slice, $planPrefixId);
             }
         }
+        return $count;
+    }
+
+    /** @param list<array<string,mixed>> $rows */
+    private function bulkUpsertPrefixes(array $rows): void
+    {
+        if ($rows === []) {
+            return;
+        }
+        $placeholders = [];
+        $params = [];
+        foreach ($rows as $row) {
+            $prefix = preg_replace('/\D+/', '', (string) ($row['prefix'] ?? '')) ?? '';
+            if ($prefix === '') {
+                continue;
+            }
+            $destination = trim((string) ($row['destination'] ?? ''));
+            if ($destination === '') {
+                $destination = 'Prefix ' . $prefix;
+            }
+            $placeholders[] = '(?,?)';
+            $params[] = $prefix;
+            $params[] = $destination;
+        }
+        if ($placeholders === []) {
+            return;
+        }
+        $sql = 'INSERT INTO prefixes (prefix, destination) VALUES ' . implode(',', $placeholders) . '
+            ON DUPLICATE KEY UPDATE destination = IF(VALUES(destination) <> "" AND VALUES(destination) NOT LIKE "Prefix %", VALUES(destination), destination)';
+        $this->db->prepare($sql)->execute($params);
+    }
+
+    /** @param list<array<string,mixed>> $rows */
+    private function bulkUpsertCarrier(int $carrierId, array $rows): int
+    {
+        if ($rows === []) {
+            return 0;
+        }
+        $placeholders = [];
+        $params = [];
+        foreach ($rows as $row) {
+            $placeholders[] = '(?,?,?,?,?,?,?,?,?,?,?,?)';
+            $params[] = $carrierId;
+            $params[] = (string) $row['prefix'];
+            $params[] = ($row['destination'] ?? '') !== '' ? (string) $row['destination'] : null;
+            $params[] = (string) $row['rate'];
+            $params[] = (string) $row['rate_inter'];
+            $params[] = $row['initial_increment'] !== '' && $row['initial_increment'] !== null ? (int) $row['initial_increment'] : null;
+            $params[] = $row['subsequent_increment'] !== '' && $row['subsequent_increment'] !== null ? (int) $row['subsequent_increment'] : null;
+            $params[] = isset($row['additional_time']) && $row['additional_time'] !== '' ? max(0, min(3600, (int) $row['additional_time'])) : 0;
+            $params[] = $row['connect_fee'] !== '' && $row['connect_fee'] !== null ? $row['connect_fee'] : null;
+            $params[] = $row['status'] ?: 'active';
+            $params[] = $row['effective_from'] ?: null;
+            $params[] = $row['effective_to'] ?: null;
+        }
+        $sql = 'INSERT INTO carrier_tariffs
+            (carrier_id, prefix, destination, rate, rate_inter, initial_increment, subsequent_increment, additional_time, connect_fee, status, effective_from, effective_to)
+            VALUES ' . implode(',', $placeholders) . '
+            ON DUPLICATE KEY UPDATE
+              destination = VALUES(destination),
+              rate = VALUES(rate),
+              rate_inter = VALUES(rate_inter),
+              initial_increment = VALUES(initial_increment),
+              subsequent_increment = VALUES(subsequent_increment),
+              additional_time = VALUES(additional_time),
+              connect_fee = VALUES(connect_fee),
+              status = VALUES(status),
+              effective_from = VALUES(effective_from),
+              effective_to = VALUES(effective_to)';
+        $this->db->prepare($sql)->execute($params);
+        return count($rows);
+    }
+
+    /** @param list<array<string,mixed>> $rows */
+    private function bulkUpsertCustomer(int $ratePlanId, array $rows, ?int $planPrefixId = null): int
+    {
+        // Unique key is (rate_plan_id, plan_prefix_key, prefix) where plan_prefix_key = IFNULL(plan_prefix_id, 0).
+        if ($rows === []) {
+            return 0;
+        }
+        $ppid = ($planPrefixId !== null && $planPrefixId > 0) ? $planPrefixId : null;
+        $placeholders = [];
+        $params = [];
+        foreach ($rows as $row) {
+            $placeholders[] = '(?,?,?,?,?,?,?,?,?,?,?,?,?)';
+            $params[] = $ratePlanId;
+            $params[] = $ppid;
+            $params[] = (string) $row['prefix'];
+            $params[] = ($row['destination'] ?? '') !== '' ? (string) $row['destination'] : null;
+            $params[] = (string) $row['rate'];
+            $params[] = (string) $row['rate_inter'];
+            $params[] = $row['initial_increment'] !== '' && $row['initial_increment'] !== null ? (int) $row['initial_increment'] : null;
+            $params[] = $row['subsequent_increment'] !== '' && $row['subsequent_increment'] !== null ? (int) $row['subsequent_increment'] : null;
+            $params[] = isset($row['additional_time']) && $row['additional_time'] !== '' ? max(0, min(3600, (int) $row['additional_time'])) : 0;
+            $params[] = $row['connect_fee'] !== '' && $row['connect_fee'] !== null ? $row['connect_fee'] : null;
+            $params[] = $row['status'] ?: 'active';
+            $params[] = $row['effective_from'] ?: null;
+            $params[] = $row['effective_to'] ?: null;
+        }
+        $sql = 'INSERT INTO rate_plan_tariffs
+            (rate_plan_id, plan_prefix_id, prefix, destination, rate, rate_inter, initial_increment, subsequent_increment, additional_time, connect_fee, status, effective_from, effective_to)
+            VALUES ' . implode(',', $placeholders) . '
+            ON DUPLICATE KEY UPDATE
+              destination = VALUES(destination),
+              rate = VALUES(rate),
+              rate_inter = VALUES(rate_inter),
+              initial_increment = VALUES(initial_increment),
+              subsequent_increment = VALUES(subsequent_increment),
+              additional_time = VALUES(additional_time),
+              connect_fee = VALUES(connect_fee),
+              status = VALUES(status),
+              effective_from = VALUES(effective_from),
+              effective_to = VALUES(effective_to)';
+        $this->db->prepare($sql)->execute($params);
+        return count($rows);
     }
 
     private function logBatch(string $kind, int $ownerId, int $actorUserId, int $count): void
@@ -382,6 +577,50 @@ final class TariffCsvService
         }
     }
 
+    /** Accept YYYY-MM-DD or common CSV date strings; return Y-m-d or null. */
+    private function normalizeDate(string $raw): ?string
+    {
+        $raw = trim($raw);
+        if ($raw === '') {
+            return '';
+        }
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $raw)) {
+            $dt = \DateTimeImmutable::createFromFormat('Y-m-d', $raw);
+            return ($dt && $dt->format('Y-m-d') === $raw) ? $raw : null;
+        }
+        $ts = strtotime($raw);
+        if ($ts === false) {
+            return null;
+        }
+        return gmdate('Y-m-d', $ts);
+    }
+
+    /** Load active area codes once into memory for large CSV previews. */
+    private function loadAreaCodes(): void
+    {
+        if ($this->areaByCode !== null) {
+            return;
+        }
+        $this->areaByCode = [];
+        try {
+            $st = $this->db->query(
+                "SELECT code, description FROM area_codes WHERE status = 'active'"
+            );
+            foreach ($st->fetchAll(PDO::FETCH_ASSOC) ?: [] as $row) {
+                $code = preg_replace('/\D+/', '', (string) ($row['code'] ?? '')) ?? '';
+                if ($code === '') {
+                    continue;
+                }
+                $desc = trim((string) ($row['description'] ?? ''));
+                if ($desc !== '') {
+                    $this->areaByCode[$code] = $desc;
+                }
+            }
+        } catch (\Throwable) {
+            $this->areaByCode = [];
+        }
+    }
+
     /** Longest area-code match for an imported dial prefix (e.g. 1213 → Los Angeles). */
     private function areaNameForPrefix(string $prefix): string
     {
@@ -389,17 +628,14 @@ final class TariffCsvService
         if ($prefix === '') {
             return '';
         }
-        try {
-            $st = $this->db->prepare(
-                'SELECT description FROM area_codes
-                 WHERE status = \'active\' AND ? LIKE CONCAT(code, \'%\')
-                 ORDER BY CHAR_LENGTH(code) DESC LIMIT 1'
-            );
-            $st->execute([$prefix]);
-            $name = $st->fetchColumn();
-            return is_string($name) ? trim($name) : '';
-        } catch (\Throwable) {
-            return '';
+        $this->loadAreaCodes();
+        $map = $this->areaByCode ?? [];
+        for ($len = strlen($prefix); $len >= 1; $len--) {
+            $cand = substr($prefix, 0, $len);
+            if (isset($map[$cand])) {
+                return $map[$cand];
+            }
         }
+        return '';
     }
 }
