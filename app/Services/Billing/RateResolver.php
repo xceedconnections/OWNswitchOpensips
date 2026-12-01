@@ -74,38 +74,62 @@ final class RateResolver
         if ($dial !== null && $dial['remainder'] === '') {
             return null;
         }
-        $lookup = $dst;
-        $prefixSql = '';
-        $prefixParams = [];
-        if ($dial !== null) {
-            $lookup = $dial['remainder'];
-            $prefixSql = ' AND plan_prefix_id = ?';
-            $prefixParams = [$dial['id']];
-        } elseif ($this->planPrefixColumn()) {
-            $prefixSql = ' AND plan_prefix_id IS NULL';
-        }
-        $cands = Destination::candidates($lookup);
-        if ($cands === []) {
-            return null;
-        }
-        $in = Destination::placeholders($cands);
         $now = gmdate('Y-m-d H:i:s');
-
-        $row = $this->longest(
-            "SELECT * FROM rate_plan_tariffs WHERE rate_plan_id = ? AND status = 'active' AND prefix IN ({$in})
-             {$prefixSql}
-             AND (effective_from IS NULL OR effective_from <= ?) AND (effective_to IS NULL OR effective_to > ?)",
-            [(int) $planId, ...$cands, ...$prefixParams, $now, $now]
-        );
-        $source = 'tariff';
-        if ($row === null) {
-            $row = $this->longest(
-                "SELECT * FROM customer_rate_overrides WHERE customer_id = ? AND status = 'active' AND prefix IN ({$in})",
-                [$customerId, ...$cands]
-            );
-            $source = 'override';
-        }
         $versionId = $this->versionId((int) $planId);
+
+        // Rating match order:
+        // 1) Under matched plan prefix, against stripped remainder (tariffs like 21314 under PP=1)
+        // 2) Under matched plan prefix, against full dialed digits (NPAXX CSVs like 121314 under PP=1)
+        // 3) Base plan rows (plan_prefix_id NULL) against full dialed digits
+        // Trunk routing still uses the stripped remainder when a plan prefix matched.
+        $attempts = [];
+        if ($dial !== null) {
+            $attempts[] = ['lookup' => $dial['remainder'], 'sql' => ' AND plan_prefix_id = ?', 'params' => [$dial['id']]];
+            if ($dial['remainder'] !== $dst) {
+                $attempts[] = ['lookup' => $dst, 'sql' => ' AND plan_prefix_id = ?', 'params' => [$dial['id']]];
+            }
+        }
+        if ($this->planPrefixColumn()) {
+            $attempts[] = ['lookup' => $dst, 'sql' => ' AND plan_prefix_id IS NULL', 'params' => []];
+        } elseif ($dial === null) {
+            $attempts[] = ['lookup' => $dst, 'sql' => '', 'params' => []];
+        }
+
+        $row = null;
+        $source = 'tariff';
+        $lookup = $dial['remainder'] ?? $dst;
+        foreach ($attempts as $attempt) {
+            $cands = Destination::candidates((string) $attempt['lookup']);
+            if ($cands === []) {
+                continue;
+            }
+            $in = Destination::placeholders($cands);
+            $hit = $this->longest(
+                "SELECT * FROM rate_plan_tariffs WHERE rate_plan_id = ? AND status = 'active' AND prefix IN ({$in})
+                 {$attempt['sql']}
+                 AND (effective_from IS NULL OR effective_from <= ?) AND (effective_to IS NULL OR effective_to > ?)",
+                [(int) $planId, ...$cands, ...$attempt['params'], $now, $now]
+            );
+            if ($hit !== null) {
+                $row = $hit;
+                $lookup = (string) $attempt['lookup'];
+                break;
+            }
+        }
+        if ($row === null) {
+            $cands = Destination::candidates($dst);
+            if ($cands !== []) {
+                $in = Destination::placeholders($cands);
+                $row = $this->longest(
+                    "SELECT * FROM customer_rate_overrides WHERE customer_id = ? AND status = 'active' AND prefix IN ({$in})",
+                    [$customerId, ...$cands]
+                );
+                if ($row !== null) {
+                    $source = 'override';
+                    $lookup = $dst;
+                }
+            }
+        }
         if ($row === null) {
             if ($plan['default_rate'] === null || $dial !== null) {
                 return null;
@@ -113,7 +137,7 @@ final class RateResolver
             return $this->annotate(
                 $this->shape((string) $plan['default_rate'], $defI, $defS, (string) $plan['connect_fee'], $plan, '', null, 'plan_default', $versionId, (string) $plan['default_rate'], 0),
                 null,
-                $lookup
+                $dst
             );
         }
         $shaped = $this->shape(

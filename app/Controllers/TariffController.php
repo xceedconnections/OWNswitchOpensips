@@ -51,7 +51,6 @@ final class TariffController extends CrudController
         foreach ($this->db()->query($sql)->fetchAll() as $x) {
             $opts[$x['id']] = $x['name'];
         }
-        $prefixes = (new PrefixRepository($this->db()))->options();
         $fields = [
             [
                 'name' => $carrier ? 'carrier_id' : 'rate_plan_id',
@@ -94,20 +93,28 @@ final class TariffController extends CrudController
                     : 'Required on a new tariff. Pick the plan first, then one of its prefixes (1 · CC).',
             ];
         }
+        // Dial code lives on the tariff row itself (CSV/NPAXX). Prefixes catalog is optional labeling only.
         $fields[] = [
                 'name' => 'prefix',
-                'label' => $carrier ? 'Destination' : 'Code',
-                'type' => 'select',
+                'label' => 'Prefix',
+                'type' => 'prefix',
                 'required' => true,
-                'options' => $prefixes,
                 'readonly_on_edit' => true,
                 'list' => true,
                 'wide' => true,
-                'help' => $prefixes === []
-                    ? 'Create the dial code under Rates → Prefixes first (rate CSV import does not add Prefixes).'
-                    : ($carrier
-                        ? 'From Rates → Prefixes (manual catalog). CSV import can still add buy rates without listing them here.'
-                        : 'Digits after the plan prefix, from Rates → Prefixes. Example: 203. CSV import can still add sell rates without listing them here.'),
+                'max' => 20,
+                'help' => $carrier
+                    ? 'Dial code used for buy-rate match (e.g. 121314). Not tied to Rates → Prefixes.'
+                    : 'Dial code used for sell-rate match (e.g. 121314 or 21314 under plan prefix 1). Not tied to Rates → Prefixes.',
+            ];
+        $fields[] = [
+                'name' => 'destination',
+                'label' => 'Destination name',
+                'type' => 'text',
+                'required' => false,
+                'max' => 120,
+                'list' => false,
+                'help' => 'Optional label. Blank keeps the current name, or fills from Prefixes/area codes when available.',
             ];
         if (!$carrier) {
             $groups = ['' => '— use user’s Trunk Group —'];
@@ -161,13 +168,24 @@ final class TariffController extends CrudController
 
     protected function prepare(Request $r, array $data, ?array $existing): array
     {
-        $prefix = (string) ($data['prefix'] ?? ($existing['prefix'] ?? ''));
-        $dest = (new PrefixRepository($this->db()))->destinationFor($prefix);
-        if ($dest === null) {
-            throw new \DomainException('Select a Destination from Prefixes.');
+        $prefix = preg_replace('/\D+/', '', (string) ($data['prefix'] ?? ($existing['prefix'] ?? ''))) ?? '';
+        if ($prefix === '') {
+            throw new \DomainException('Prefix must be digits (e.g. 121314).');
         }
+        if ($existing !== null) {
+            // Prefix is readonly on edit — always keep the stored dial code.
+            $prefix = preg_replace('/\D+/', '', (string) ($existing['prefix'] ?? '')) ?? $prefix;
+        }
+        $postedDest = trim((string) ($data['destination'] ?? ''));
+        $existingDest = trim((string) ($existing['destination'] ?? ''));
+        $catalogDest = (new PrefixRepository($this->db()))->destinationFor($prefix);
+        $dest = $postedDest !== ''
+            ? $postedDest
+            : ($existingDest !== ''
+                ? $existingDest
+                : (is_string($catalogDest) && trim($catalogDest) !== '' ? trim($catalogDest) : ('Prefix ' . $prefix)));
         $data['prefix'] = $prefix;
-        $data['destination'] = $dest;
+        $data['destination'] = mb_substr($dest, 0, 120);
         if ($this->kind === 'customer') {
             $tg = $data['routing_plan_id'] ?? null;
             $data['routing_plan_id'] = ($tg === null || $tg === '') ? null : (int) $tg;

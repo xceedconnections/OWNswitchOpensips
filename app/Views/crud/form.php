@@ -236,15 +236,24 @@ $panelClass = 'os-panel col-12' . ($enhancedForm ? ' os-entity-form' : '');
                                     ? 'Uses Settings → Prepaid hard max call duration.'
                                     : ('Enter ' . $minSec . '–' . $maxSec . ' seconds.') ?></div>
                             </div>
-                        <?php elseif ($type === 'select'): ?>
+                        <?php elseif ($type === 'select'):
+                            $selectOpts = is_array($f['options'] ?? null) ? $f['options'] : [];
+                            // Keep current value visible when it is missing from the option list (e.g. imported dial codes).
+                            if ((string) $val !== '' && !array_key_exists((string) $val, $selectOpts) && !array_key_exists($val, $selectOpts)) {
+                                $selectOpts = [(string) $val => (string) $val] + $selectOpts;
+                            }
+                            ?>
                             <select class="form-select<?= $err ? ' is-invalid' : '' ?>" id="<?= e($id) ?>" name="<?= e($name) ?>"<?= $readonly ? ' disabled' : '' ?>>
-                                <?php if (empty($f['required']) && !isset($f['options'][''])): ?><option value="">—</option><?php endif; ?>
-                                <?php foreach ($f['options'] as $k => $label):
+                                <?php if (empty($f['required']) && !isset($selectOpts[''])): ?><option value="">—</option><?php endif; ?>
+                                <?php foreach ($selectOpts as $k => $label):
                                     $optPlan = $f['option_data'][$k]['plan'] ?? $f['option_data'][(string) $k]['plan'] ?? null;
                                     ?>
-                                    <option value="<?= e($k) ?>"<?= $optPlan !== null ? ' data-plan="' . e((string) $optPlan) . '"' : '' ?><?= ((string) $val === (string) $k) ? ' selected' : '' ?>><?= e($label) ?></option>
+                                    <option value="<?= e((string) $k) ?>"<?= $optPlan !== null ? ' data-plan="' . e((string) $optPlan) . '"' : '' ?><?= ((string) $val === (string) $k) ? ' selected' : '' ?>><?= e((string) $label) ?></option>
                                 <?php endforeach; ?>
                             </select>
+                            <?php if ($readonly): ?>
+                                <input type="hidden" name="<?= e($name) ?>" value="<?= e((string) $val) ?>">
+                            <?php endif; ?>
                         <?php elseif ($type === 'multiselect'):
                             $opts = $f['options'] ?? [];
                             $selected = [];

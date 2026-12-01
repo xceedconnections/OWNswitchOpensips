@@ -6,7 +6,6 @@ namespace Ownswitch\Controllers;
 
 use Ownswitch\Http\Request;
 use Ownswitch\Repositories\BaseRepository;
-use Ownswitch\Repositories\PrefixRepository;
 
 /** Magnus “User Custom Rates” — per-customer prefix overrides. */
 final class CustomRateController extends CrudController
@@ -39,19 +38,18 @@ final class CustomRateController extends CrudController
         foreach ($this->db()->query('SELECT id, name FROM customers ORDER BY name LIMIT 500')->fetchAll() as $c) {
             $users[$c['id']] = $c['name'];
         }
-        $prefixes = (new PrefixRepository($this->db()))->options();
         return [
             ['name' => 'customer_id', 'label' => 'User', 'type' => 'select', 'required' => true, 'options' => $users, 'readonly_on_edit' => true, 'list' => true],
             [
                 'name' => 'prefix',
-                'label' => 'Destination',
-                'type' => 'select',
+                'label' => 'Prefix',
+                'type' => 'prefix',
                 'required' => true,
-                'options' => $prefixes,
                 'readonly_on_edit' => true,
                 'list' => true,
                 'wide' => true,
-                'help' => $prefixes === [] ? 'Create Prefixes first (Rates → Prefixes).' : 'Prefix from the global Prefixes catalogue.',
+                'max' => 20,
+                'help' => 'Dial code for this override (e.g. 121314). Does not require Rates → Prefixes.',
             ],
             ['name' => 'rate', 'label' => 'Sell price', 'type' => 'number', 'required' => true, 'list' => true],
             ['name' => 'initial_increment', 'label' => 'Initial block', 'type' => 'int', 'min' => 1, 'max' => 86400, 'default' => '6', 'list' => true],
@@ -63,9 +61,12 @@ final class CustomRateController extends CrudController
 
     protected function prepare(Request $r, array $data, ?array $existing): array
     {
-        $prefix = (string) ($data['prefix'] ?? ($existing['prefix'] ?? ''));
-        if ((new PrefixRepository($this->db()))->destinationFor($prefix) === null) {
-            throw new \DomainException('Select a Destination from Prefixes.');
+        $prefix = preg_replace('/\D+/', '', (string) ($data['prefix'] ?? ($existing['prefix'] ?? ''))) ?? '';
+        if ($existing !== null) {
+            $prefix = preg_replace('/\D+/', '', (string) ($existing['prefix'] ?? '')) ?? $prefix;
+        }
+        if ($prefix === '') {
+            throw new \DomainException('Prefix must be digits (e.g. 121314).');
         }
         $data['prefix'] = $prefix;
         return $data;
