@@ -1032,6 +1032,27 @@
         });
     }
 
+    // CSP blocks inline onclick — set bulk-delete mode from data-bulk-mode on the submitter.
+    var bulkForm = document.getElementById('os-bulk-form');
+    if (bulkForm) {
+        bulkForm.addEventListener('submit', function (ev) {
+            var modeInput = document.getElementById('os-bulk-mode');
+            var btn = ev.submitter;
+            var mode = (btn && btn.getAttribute && btn.getAttribute('data-bulk-mode')) || 'selected';
+            if (modeInput) {
+                modeInput.value = mode;
+            }
+            if (mode === 'selected') {
+                var n = 0;
+                document.querySelectorAll('.os-bulk-id:checked').forEach(function () { n++; });
+                if (n === 0) {
+                    ev.preventDefault();
+                    window.alert('Select at least one row to delete, or use Delete matching filter.');
+                }
+            }
+        });
+    }
+
     var batchForm = document.getElementById('os-batch-rate-form');
     if (batchForm) {
         batchForm.addEventListener('submit', function (ev) {

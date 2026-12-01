@@ -81,9 +81,20 @@ final class PrefixRepository extends BaseRepository
             return 0;
         }
         [$where, $params] = $this->buildWhere($scope, $filters, $search);
-        $st = $this->pdo->prepare("DELETE FROM `{$this->table}` WHERE {$where}");
-        $st->execute($params);
-        return $st->rowCount();
+        // Chunk large wipes (rate-import pollution can be 100k+) so PHP/nginx do not time out.
+        $total = 0;
+        $limit = 5000;
+        $sql = "DELETE FROM `{$this->table}` WHERE {$where} LIMIT {$limit}";
+        $st = $this->pdo->prepare($sql);
+        do {
+            $st->execute($params);
+            $n = $st->rowCount();
+            $total += $n;
+            if ($n > 0 && function_exists('set_time_limit')) {
+                @set_time_limit(120);
+            }
+        } while ($n > 0);
+        return $total;
     }
 
     /**

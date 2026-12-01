@@ -107,6 +107,11 @@ final class PrefixController extends CrudController
         $q = is_string($qRaw) ? trim($qRaw) : '';
         $n = 0;
 
+        if (function_exists('set_time_limit')) {
+            @set_time_limit(600);
+        }
+        ignore_user_abort(true);
+
         if ($mode === 'selected') {
             $raw = $r->input('ids', []);
             $ids = is_array($raw) ? $raw : (is_string($raw) ? (preg_split('/[\s,]+/', $raw) ?: []) : []);

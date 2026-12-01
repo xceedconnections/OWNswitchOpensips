@@ -221,7 +221,7 @@ $ownerFilter = $ownerFilter ?? null;
         </div>
     <?php else: ?>
         <?php if ($showBulk): ?>
-            <form method="post" action="<?= e(url($base . '/bulk-delete')) ?>" id="os-bulk-form">
+            <form method="post" action="<?= e(url($base . '/bulk-delete')) ?>" id="os-bulk-form" data-submitter-confirm>
                 <?= csrf_field() ?>
                 <input type="hidden" name="mode" id="os-bulk-mode" value="selected">
                 <input type="hidden" name="q" value="<?= e($q) ?>">
@@ -230,10 +230,10 @@ $ownerFilter = $ownerFilter ?? null;
                 <?php endforeach; ?>
                 <div class="d-flex flex-wrap gap-2 align-items-center px-2 py-2 border-bottom bg-light">
                     <?php if ($bulkDelete): ?>
-                    <button type="submit" class="btn btn-outline-danger btn-sm" data-confirm="Delete selected <?= e(strtolower($plural)) ?>? This cannot be undone." onclick="document.getElementById('os-bulk-mode').value='selected'; this.form.action='<?= e(url($base . '/bulk-delete')) ?>'">
+                    <button type="submit" class="btn btn-outline-danger btn-sm" data-bulk-mode="selected" data-confirm="Delete selected <?= e(strtolower($plural)) ?>? This cannot be undone.">
                         <i class="bi bi-trash me-1"></i>Delete selected
                     </button>
-                    <button type="submit" class="btn btn-outline-danger btn-sm" data-confirm="Delete ALL <?= e((string) $result['total']) ?> <?= e(strtolower($plural)) ?> matching this search/filter (not only this page)? This cannot be undone." onclick="document.getElementById('os-bulk-mode').value='filtered'; this.form.action='<?= e(url($base . '/bulk-delete')) ?>'">
+                    <button type="submit" class="btn btn-outline-danger btn-sm" data-bulk-mode="filtered" data-confirm="Delete ALL <?= e((string) $result['total']) ?> <?= e(strtolower($plural)) ?> matching this search/filter (not only this page)? This cannot be undone.">
                         <i class="bi bi-funnel me-1"></i>Delete matching filter (<?= e((string) $result['total']) ?>)
                     </button>
                     <?php endif; ?>
