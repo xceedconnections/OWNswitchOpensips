@@ -133,22 +133,22 @@ final class TariffController extends CrudController
         return array_merge($fields, [
             [
                 'name' => 'rate',
-                'label' => $carrier ? 'Buy Intra' : 'Sell Intra',
+                'label' => $carrier ? 'Buy IntraR1' : 'Sell IntraR1',
                 'type' => 'number',
                 'required' => true,
                 'list' => true,
-                'help' => 'Per minute · first initial block (e.g. first 12s of 12/6)',
+                'help' => 'Rate 1 · per minute for the initial block (e.g. first 12s of 12/6)',
             ],
             [
                 'name' => 'rate_inter',
-                'label' => $carrier ? 'Buy Inter' : 'Sell Inter',
+                'label' => $carrier ? 'Buy InterR2' : 'Sell InterR2',
                 'type' => 'number',
                 'required' => true,
                 'list' => true,
-                'help' => 'Per minute · remaining billable seconds after the initial block',
+                'help' => 'Rate 2 · per minute for remaining billable seconds after the initial block',
             ],
-            ['name' => 'initial_increment', 'label' => 'Initial block', 'type' => 'int', 'min' => 1, 'max' => 86400, 'default' => '6', 'list' => true, 'help' => 'Seconds billed at Intra'],
-            ['name' => 'subsequent_increment', 'label' => 'Billing block', 'type' => 'int', 'min' => 1, 'max' => 86400, 'default' => '6', 'list' => true, 'help' => 'Seconds · subsequent blocks billed at Inter'],
+            ['name' => 'initial_increment', 'label' => 'Initial block', 'type' => 'int', 'min' => 1, 'max' => 86400, 'default' => '6', 'list' => true, 'help' => 'Seconds billed at IntraR1'],
+            ['name' => 'subsequent_increment', 'label' => 'Billing block', 'type' => 'int', 'min' => 1, 'max' => 86400, 'default' => '6', 'list' => true, 'help' => 'Seconds · subsequent blocks billed at InterR2'],
             [
                 'name' => 'additional_time',
                 'label' => 'Additional time',
@@ -288,8 +288,8 @@ final class TariffController extends CrudController
             'bulkRateUpdate' => true,
             'batchAllowDestination' => true,
             'ownerFilter' => ['name' => $ownerKey, 'label' => $ownerLabel, 'options' => $opts],
-            'batchPriceLabel' => $this->kind === 'carrier' ? 'Buy Intra' : 'Sell Intra',
-            'batchInterPriceLabel' => $this->kind === 'carrier' ? 'Buy Inter' : 'Sell Inter',
+            'batchPriceLabel' => $this->kind === 'carrier' ? 'Buy IntraR1' : 'Sell IntraR1',
+            'batchInterPriceLabel' => $this->kind === 'carrier' ? 'Buy InterR2' : 'Sell InterR2',
             'headerLinks' => $this->kind === 'carrier'
                 ? [
                     ['href' => '/tariffs/import?kind=carrier', 'label' => 'Import / Export', 'icon' => 'upload', 'class' => 'btn-outline-secondary'],

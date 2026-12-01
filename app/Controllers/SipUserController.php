@@ -395,7 +395,7 @@ final class SipUserController extends CrudController
                 'type' => 'number',
                 'min' => 0,
                 'placeholder' => '0.006',
-                'help' => 'Compared to this customer’s sell Intra or Inter (see CAP rate type) for the dialled prefix — independent of trunk CAP. Blank = no CAP.',
+                'help' => 'Compared to this customer’s sell IntraR1 or InterR2 (see CAP rate type) for the dialled prefix — independent of trunk CAP. Blank = no CAP.',
                 'section' => 'Routing & media',
             ],
             [
@@ -403,8 +403,8 @@ final class SipUserController extends CrudController
                 'label' => 'CAP rate type',
                 'type' => 'select',
                 'options' => [
-                    'intra' => 'Intra (initial block rate)',
-                    'inter' => 'Inter (subsequent block rate)',
+                    'intra' => 'IntraR1 (initial / rate 1)',
+                    'inter' => 'InterR2 (later / rate 2)',
                 ],
                 'default' => 'intra',
                 'help' => 'Which sell rate CAP compares before the call is connected. Only used when CAP is set.',

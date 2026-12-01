@@ -21,11 +21,26 @@ final class TariffCsvService
         'additional_time', 'connect_fee', 'status', 'effective_from', 'effective_to',
     ];
 
+    /** Human CSV header labels (same order as HEADERS). */
+    public const EXPORT_LABELS = [
+        'prefix' => 'Prefix',
+        'destination' => 'Destination',
+        'rate' => 'IntraR1',
+        'rate_inter' => 'InterR2',
+        'initial_increment' => 'Initial block',
+        'subsequent_increment' => 'Billing block',
+        'additional_time' => 'Additional time',
+        'connect_fee' => 'Connect fee',
+        'status' => 'Status',
+        'effective_from' => 'Effective from',
+        'effective_to' => 'Effective to',
+    ];
+
     /** Import mapping fields (includes optional combined billing_increment column). */
     public const IMPORT_FIELDS = [
         'prefix' => 'Prefix',
-        'rate' => 'Rate Intra',
-        'rate_inter' => 'Rate Inter',
+        'rate' => 'IntraR1 (initial rate)',
+        'rate_inter' => 'InterR2 (later rate)',
         'destination' => 'Destination',
         'billing_increment' => 'Increment column (e.g. 6/6)',
         'initial_increment' => 'Initial increment (sec)',
@@ -86,7 +101,11 @@ final class TariffCsvService
         if ($out === false) {
             throw new RuntimeException('Unable to open temp stream');
         }
-        fputcsv($out, self::HEADERS);
+        $labels = [];
+        foreach (self::HEADERS as $h) {
+            $labels[] = self::EXPORT_LABELS[$h] ?? $h;
+        }
+        fputcsv($out, $labels);
         foreach ($this->exportRows($kind, $ownerId, $planPrefixId) as $row) {
             $line = [];
             foreach (self::HEADERS as $h) {

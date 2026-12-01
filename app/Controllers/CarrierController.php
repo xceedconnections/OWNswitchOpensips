@@ -111,14 +111,14 @@ final class CarrierController extends CrudController
             ['name' => 'max_channels', 'label' => 'Channels', 'type' => 'int', 'min' => -1, 'max' => 1000000, 'required' => true, 'default' => '100', 'list' => true, 'help' => 'Max concurrent calls on this trunk (-1 = unlimited). When exceeded, OpenSIPS tries the next trunk in the group / plan.', 'section' => 'Limits'],
             ['name' => 'max_cps', 'label' => 'CPS (calls/sec)', 'type' => 'int', 'min' => -1, 'max' => 10000, 'required' => true, 'default' => '-1', 'list' => true, 'help' => 'Max new calls per second toward this trunk. -1 = unlimited. 0 is treated as 1. When exceeded, next route in the trunk group is tried.', 'section' => 'Limits'],
             ['name' => 'max_call_duration', 'label' => 'Max call duration (s)', 'type' => 'default_or_seconds', 'min' => 60, 'max' => 604800, 'default' => '0', 'list' => true, 'system_seconds' => (new \Ownswitch\Services\Settings\MaxCallDuration($this->db()))->systemDefault(), 'help' => 'Default uses system max call duration. Custom sets OpenSIPS max call duration on this gateway. SIP user / prepaid caps still apply.', 'section' => 'Limits'],
-            ['name' => 'rate_cap', 'label' => 'CAP (max buy $/min)', 'type' => 'number', 'min' => 0, 'placeholder' => '0.008', 'list' => true, 'help' => 'Compared to this provider’s buy Intra or Inter (see CAP rate type) for the dialled prefix — independent of SIP user CAP. Blank = no CAP; when exceeded, this trunk is skipped (try next).', 'section' => 'Limits'],
+            ['name' => 'rate_cap', 'label' => 'CAP (max buy $/min)', 'type' => 'number', 'min' => 0, 'placeholder' => '0.008', 'list' => true, 'help' => 'Compared to this provider’s buy IntraR1 or InterR2 (see CAP rate type) for the dialled prefix — independent of SIP user CAP. Blank = no CAP; when exceeded, this trunk is skipped (try next).', 'section' => 'Limits'],
             [
                 'name' => 'rate_cap_type',
                 'label' => 'CAP rate type',
                 'type' => 'select',
                 'options' => [
-                    'intra' => 'Intra (initial block rate)',
-                    'inter' => 'Inter (subsequent block rate)',
+                    'intra' => 'IntraR1 (initial / rate 1)',
+                    'inter' => 'InterR2 (later / rate 2)',
                 ],
                 'default' => 'intra',
                 'list' => true,

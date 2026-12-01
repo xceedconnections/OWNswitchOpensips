@@ -132,7 +132,7 @@ final class MyRatesController extends BaseController
             return $this->view('error', ['title' => 'Export', 'message' => 'Could not build the file.', 'code' => 500], 500);
         }
         fwrite($fh, "\xEF\xBB\xBF");
-        fputcsv($fh, ['Prefix', 'Name', 'Code', 'Destination', 'Rate Intra', 'Rate Inter', 'Initial block', 'Billing block', 'Connection charge']);
+        fputcsv($fh, ['Prefix', 'Name', 'Code', 'Destination', 'IntraR1', 'InterR2', 'Initial block', 'Billing block', 'Connection charge']);
         foreach ($rows as $row) {
             $intra = (string) ($row['rate'] ?? '');
             $inter = trim((string) ($row['rate_inter'] ?? ''));

@@ -62,14 +62,14 @@ final class BatchRateUpdateService
         $rateMode = (string) ($changes['rate_mode'] ?? 'percent');
         $changeRate = $rateValue !== '';
         if ($changeRate) {
-            $this->assertRateChange($rateMode, $rateValue, 'Intra');
+            $this->assertRateChange($rateMode, $rateValue, 'IntraR1');
         }
 
         $rateInterValue = trim((string) ($changes['rate_inter_value'] ?? ''));
         $rateInterMode = (string) ($changes['rate_inter_mode'] ?? 'percent');
         $changeInter = $rateInterValue !== '';
         if ($changeInter) {
-            $this->assertRateChange($rateInterMode, $rateInterValue, 'Inter');
+            $this->assertRateChange($rateInterMode, $rateInterValue, 'InterR2');
         }
 
         $initial = $this->block($changes['initial_increment'] ?? null, 'Initial block');
@@ -133,7 +133,7 @@ final class BatchRateUpdateService
             && !$setTrunk && !$setPrefix
             && $destination === null && $status === null && $connectFee === null
         ) {
-            throw new \InvalidArgumentException('Choose at least one field to update (Intra/Inter, additional time, blocks, destination, status, etc.).');
+            throw new \InvalidArgumentException('Choose at least one field to update (IntraR1/InterR2, additional time, blocks, destination, status, etc.).');
         }
 
         $prefixFilter = trim((string) ($changes['prefix_filter'] ?? ''));

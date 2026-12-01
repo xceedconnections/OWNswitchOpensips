@@ -300,8 +300,8 @@ $ownerFilter = $ownerFilter ?? null;
         </div>
         <?php if ($showBulk): ?></form>
             <?php if ($bulkRateUpdate):
-                $batchPriceLabel = (string) ($batchPriceLabel ?? 'Sell Intra');
-                $batchInterPriceLabel = (string) ($batchInterPriceLabel ?? 'Sell Inter');
+                $batchPriceLabel = (string) ($batchPriceLabel ?? 'Sell IntraR1');
+                $batchInterPriceLabel = (string) ($batchInterPriceLabel ?? 'Sell InterR2');
                 $batchTrunkGroups = $batchTrunkGroups ?? null;
                 $batchPlanPrefixes = $batchPlanPrefixes ?? null;
                 $batchAllowDestination = !empty($batchAllowDestination);

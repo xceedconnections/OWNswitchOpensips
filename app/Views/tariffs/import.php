@@ -59,7 +59,7 @@ $exportHref = $hasOwner
                     <option value="<?= e((string) $ppId) ?>"<?= $planPrefixId === (int) $ppId ? ' selected' : '' ?>><?= e((string) $ppLabel) ?></option>
                 <?php endforeach; ?>
             </select>
-            <div class="form-text">Rates land on this plan prefix (same Intra/Inter columns as provider import). Manage prefixes at <a href="<?= e(url('/plan-prefixes')) ?>">Plan prefixes</a>.</div>
+            <div class="form-text">Rates land on this plan prefix (same IntraR1/InterR2 columns as provider import). Manage prefixes at <a href="<?= e(url('/plan-prefixes')) ?>">Plan prefixes</a>.</div>
         </div>
         <?php endif; ?>
         <div class="col-auto">
@@ -277,10 +277,24 @@ $exportHref = $hasOwner
             · increment <?= e($incrementMode === 'custom' ? $customIncrement : ($incrementMode === 'csv' ? 'from CSV' : $incrementMode)) ?>.</p>
         <button class="btn btn-success btn-sm me-2" type="submit" data-once>Commit import</button>
         <button class="btn btn-outline-secondary btn-sm" type="submit" formaction="<?= e(url('/tariffs/import/preview')) ?>">Back to mapping</button>
-        <?php if (!empty($preview['rows'])): ?>
-            <div class="table-responsive mt-3"><table class="table table-sm table-striped"><thead><tr><?php foreach (['prefix','destination','rate','rate_inter','initial_increment','subsequent_increment','additional_time','connect_fee','status','effective_from','effective_to'] as $h): ?><th><?= e($h) ?></th><?php endforeach; ?></tr></thead>
+        <?php if (!empty($preview['rows'])):
+            $previewHeaders = [
+                'prefix' => 'Prefix',
+                'destination' => 'Destination',
+                'rate' => 'IntraR1',
+                'rate_inter' => 'InterR2',
+                'initial_increment' => 'Initial block',
+                'subsequent_increment' => 'Billing block',
+                'additional_time' => 'Additional time',
+                'connect_fee' => 'Connect fee',
+                'status' => 'Status',
+                'effective_from' => 'Effective from',
+                'effective_to' => 'Effective to',
+            ];
+            ?>
+            <div class="table-responsive mt-3"><table class="table table-sm table-striped"><thead><tr><?php foreach ($previewHeaders as $label): ?><th><?= e($label) ?></th><?php endforeach; ?></tr></thead>
                 <tbody><?php foreach (array_slice($preview['rows'], 0, 40) as $row): ?>
-                    <tr><?php foreach (['prefix','destination','rate','rate_inter','initial_increment','subsequent_increment','additional_time','connect_fee','status','effective_from','effective_to'] as $h): ?><td class="os-mono small"><?= e((string) ($row[$h] ?? '')) ?></td><?php endforeach; ?></tr>
+                    <tr><?php foreach (array_keys($previewHeaders) as $h): ?><td class="os-mono small"><?= e((string) ($row[$h] ?? '')) ?></td><?php endforeach; ?></tr>
                 <?php endforeach; ?></tbody></table></div>
         <?php endif; ?>
     <?php endif; ?>
