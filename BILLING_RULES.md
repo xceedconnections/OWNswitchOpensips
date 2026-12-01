@@ -4,16 +4,20 @@ Canonical formulas for customer charges and carrier costs. Implemented once in `
 
 ## 1. Billable duration
 
-Given answered connected duration `D` (integer seconds), initial duration `I` (> 0), subsequent increment `S` (> 0):
+Given answered connected duration `D` (integer seconds), optional `additional_time` `A` (>= 0), initial duration `I` (> 0), subsequent increment `S` (> 0):
 
 ```
-if D == 0:
+D_pad = 0 if D == 0 else D + A
+
+if D_pad == 0:
     billable = 0   # unless a separate zero-duration fee policy is enabled
-else if D <= I:
+else if D_pad <= I:
     billable = I
 else:
-    billable = I + ceil((D - I) / S) * S
+    billable = I + ceil((D_pad - I) / S) * S
 ```
+
+Example: `A=1`, talk time 5 → `D_pad=6`; talk time 11 → `D_pad=12`.
 
 Apply independently for:
 
@@ -48,12 +52,22 @@ Apply independently for:
 
 ## 2. Charge formula
 
-Rates are stored as **per-minute** DECIMAL values.
+Rates are stored as **per-minute** DECIMAL values. Each tariff has **Intra** (`rate`) and **Inter** (`rate_inter`).
+
+With increment `I/S` (e.g. `12/6`):
 
 ```
-usage_charge = rate_per_minute * billable_seconds / 60
+intra_seconds = min(I, billable_seconds)   # first block
+inter_seconds = billable_seconds - intra_seconds
+
+usage_charge = rate_intra * intra_seconds / 60
+             + rate_inter * inter_seconds / 60
 total = usage_charge + connection_fee   # connection_fee policy below
 ```
+
+If `rate_inter` is blank/null, Inter uses the Intra rate (legacy single-rate behaviour).
+
+Example: Intra `0.0100`, Inter `0.0060`, `12/6`, `D=16` → billable 18 → 12s Intra + 6s Inter → `0.002000 + 0.000600 = 0.002600`.
 
 Use `bcmath` (or integer minor units) — **never** IEEE floating point for settlement.
 

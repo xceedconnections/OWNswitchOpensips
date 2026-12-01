@@ -18,18 +18,20 @@ use RuntimeException;
 final class TariffCsvService
 {
     public const HEADERS = [
-        'prefix', 'destination', 'rate', 'initial_increment', 'subsequent_increment',
-        'connect_fee', 'status', 'effective_from', 'effective_to',
+        'prefix', 'destination', 'rate', 'rate_inter', 'initial_increment', 'subsequent_increment',
+        'additional_time', 'connect_fee', 'status', 'effective_from', 'effective_to',
     ];
 
     /** Import mapping fields (includes optional combined billing_increment column). */
     public const IMPORT_FIELDS = [
         'prefix' => 'Prefix',
-        'rate' => 'Rate',
+        'rate' => 'Rate Intra',
+        'rate_inter' => 'Rate Inter',
         'destination' => 'Destination',
         'billing_increment' => 'Increment column (e.g. 6/6)',
         'initial_increment' => 'Initial increment (sec)',
         'subsequent_increment' => 'Subsequent increment (sec)',
+        'additional_time' => 'Additional time (sec)',
         'connect_fee' => 'Connect fee',
         'status' => 'Status',
         'effective_from' => 'Effective from',
@@ -55,10 +57,10 @@ final class TariffCsvService
     public function exportRows(string $kind, int $ownerId): array
     {
         if ($kind === 'carrier') {
-            $st = $this->db->prepare('SELECT prefix, destination, rate, initial_increment, subsequent_increment, connect_fee, status, effective_from, effective_to FROM carrier_tariffs WHERE carrier_id = ? ORDER BY prefix');
+            $st = $this->db->prepare('SELECT prefix, destination, rate, rate_inter, initial_increment, subsequent_increment, additional_time, connect_fee, status, effective_from, effective_to FROM carrier_tariffs WHERE carrier_id = ? ORDER BY prefix');
             $st->execute([$ownerId]);
         } else {
-            $st = $this->db->prepare('SELECT prefix, destination, rate, initial_increment, subsequent_increment, connect_fee, status, effective_from, effective_to FROM rate_plan_tariffs WHERE rate_plan_id = ? ORDER BY prefix');
+            $st = $this->db->prepare('SELECT prefix, destination, rate, rate_inter, initial_increment, subsequent_increment, additional_time, connect_fee, status, effective_from, effective_to FROM rate_plan_tariffs WHERE rate_plan_id = ? ORDER BY prefix');
             $st->execute([$ownerId]);
         }
         return $st->fetchAll(PDO::FETCH_ASSOC) ?: [];
@@ -155,9 +157,14 @@ final class TariffCsvService
             } else {
                 $seen[$prefix] = $lineNo;
             }
+            $rateInter = trim((string) ($assoc['rate_inter'] ?? ''));
+            if ($rateInter === '') {
+                $rateInter = $rate;
+            }
             try {
                 RatingService::assertDecimal($rate, 'rate');
-                if (bccomp($rate, '0', 8) < 0) {
+                RatingService::assertDecimal($rateInter, 'rate_inter');
+                if (bccomp($rate, '0', 8) < 0 || bccomp($rateInter, '0', 8) < 0) {
                     $errors[] = "Row {$lineNo}: negative rate rejected";
                 }
             } catch (\Throwable $e) {
@@ -169,6 +176,13 @@ final class TariffCsvService
                 $errors[] = "Row {$lineNo}: {$incErr}";
             }
 
+            $addRaw = trim((string) ($assoc['additional_time'] ?? ''));
+            $additional = $addRaw !== '' ? (int) $addRaw : 0;
+            if ($additional < 0 || $additional > 3600) {
+                $errors[] = "Row {$lineNo}: additional_time must be 0–3600";
+                $additional = 0;
+            }
+
             $destination = trim((string) ($assoc['destination'] ?? ''));
             // NPA/NXX imports often omit destination — fill from area_codes when possible.
             if ($destination === '') {
@@ -178,8 +192,10 @@ final class TariffCsvService
                 'prefix' => $prefix,
                 'destination' => $destination,
                 'rate' => $rate,
+                'rate_inter' => $rateInter,
                 'initial_increment' => $initial !== null ? (string) $initial : '',
                 'subsequent_increment' => $subsequent !== null ? (string) $subsequent : '',
+                'additional_time' => (string) $additional,
                 'connect_fee' => (string) ($assoc['connect_fee'] ?? ''),
                 'status' => $status,
                 'effective_from' => (string) ($assoc['effective_from'] ?? ''),
@@ -314,12 +330,19 @@ final class TariffCsvService
     private function upsert(string $kind, int $ownerId, array $row): void
     {
         (new PrefixRepository($this->db))->upsert((string) $row['prefix'], (string) ($row['destination'] ?? ''));
+        $intra = (string) $row['rate'];
+        $inter = trim((string) ($row['rate_inter'] ?? ''));
+        if ($inter === '') {
+            $inter = $intra;
+        }
         $cols = [
             'prefix' => $row['prefix'],
             'destination' => $row['destination'] ?: null,
-            'rate' => $row['rate'],
+            'rate' => $intra,
+            'rate_inter' => $inter,
             'initial_increment' => $row['initial_increment'] !== '' && $row['initial_increment'] !== null ? (int) $row['initial_increment'] : null,
             'subsequent_increment' => $row['subsequent_increment'] !== '' && $row['subsequent_increment'] !== null ? (int) $row['subsequent_increment'] : null,
+            'additional_time' => isset($row['additional_time']) && $row['additional_time'] !== '' ? max(0, min(3600, (int) $row['additional_time'])) : 0,
             'connect_fee' => $row['connect_fee'] !== '' && $row['connect_fee'] !== null ? $row['connect_fee'] : null,
             'status' => $row['status'] ?: 'active',
             'effective_from' => $row['effective_from'] ?: null,

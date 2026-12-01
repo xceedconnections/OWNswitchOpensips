@@ -124,14 +124,32 @@ final class TariffController extends CrudController
         return array_merge($fields, [
             [
                 'name' => 'rate',
-                'label' => $carrier ? 'Buy price' : 'Sell price',
+                'label' => $carrier ? 'Buy Intra' : 'Sell Intra',
                 'type' => 'number',
                 'required' => true,
                 'list' => true,
-                'help' => 'Per minute',
+                'help' => 'Per minute · first initial block (e.g. first 12s of 12/6)',
             ],
-            ['name' => 'initial_increment', 'label' => 'Initial block', 'type' => 'int', 'min' => 1, 'max' => 86400, 'default' => '6', 'list' => true, 'help' => 'Seconds'],
-            ['name' => 'subsequent_increment', 'label' => 'Billing block', 'type' => 'int', 'min' => 1, 'max' => 86400, 'default' => '6', 'list' => true, 'help' => 'Seconds'],
+            [
+                'name' => 'rate_inter',
+                'label' => $carrier ? 'Buy Inter' : 'Sell Inter',
+                'type' => 'number',
+                'required' => true,
+                'list' => true,
+                'help' => 'Per minute · remaining billable seconds after the initial block',
+            ],
+            ['name' => 'initial_increment', 'label' => 'Initial block', 'type' => 'int', 'min' => 1, 'max' => 86400, 'default' => '6', 'list' => true, 'help' => 'Seconds billed at Intra'],
+            ['name' => 'subsequent_increment', 'label' => 'Billing block', 'type' => 'int', 'min' => 1, 'max' => 86400, 'default' => '6', 'list' => true, 'help' => 'Seconds · subsequent blocks billed at Inter'],
+            [
+                'name' => 'additional_time',
+                'label' => 'Additional time',
+                'type' => 'int',
+                'min' => 0,
+                'max' => 3600,
+                'default' => '0',
+                'list' => true,
+                'help' => 'Seconds added to talk time before rounding (e.g. 1 → 5s becomes 6s, 11s becomes 12s)',
+            ],
             ['name' => 'connect_fee', 'label' => 'Connection charge', 'type' => 'number', 'default' => '0'],
             ['name' => 'effective_from', 'label' => 'Effective from', 'type' => 'datetime', 'help' => 'Optional. Format YYYY-MM-DD or YYYY-MM-DD HH:MM:SS (UTC). Blank = immediate.'],
             ['name' => 'effective_to', 'label' => 'Effective to', 'type' => 'datetime', 'help' => 'Optional end of window. Blank = no end. Use for scheduled rate changes.'],
@@ -181,6 +199,13 @@ final class TariffController extends CrudController
         }
         if (($data['subsequent_increment'] ?? null) === null || $data['subsequent_increment'] === '') {
             $data['subsequent_increment'] = 6;
+        }
+        if (($data['additional_time'] ?? null) === null || $data['additional_time'] === '') {
+            $data['additional_time'] = 0;
+        }
+        $data['additional_time'] = max(0, min(3600, (int) $data['additional_time']));
+        if (($data['rate_inter'] ?? null) === null || $data['rate_inter'] === '') {
+            $data['rate_inter'] = (string) ($data['rate'] ?? ($existing['rate'] ?? '0'));
         }
         if (($data['connect_fee'] ?? null) === null || $data['connect_fee'] === '') {
             $data['connect_fee'] = '0';

@@ -96,7 +96,7 @@ $exportHref = $hasOwner
     $incrementMode = (string) ($increment_mode ?? '1/1');
     $customIncrement = (string) ($custom_increment ?? '30/1');
     $incrementPresets = $incrementPresets ?? ['1/1', '6/6', '12/6', '30/6', '60/60'];
-    $coreFields = ['prefix', 'rate', 'destination'];
+    $coreFields = ['prefix', 'rate', 'rate_inter', 'destination', 'additional_time'];
     $incMapFields = ['billing_increment', 'initial_increment', 'subsequent_increment'];
     $extraFields = ['connect_fee', 'status', 'effective_from', 'effective_to'];
     $previewOk = $step === 'preview' && is_array($preview) && !empty($preview['ok']);
@@ -179,9 +179,9 @@ $exportHref = $hasOwner
         <button class="btn btn-success btn-sm me-2" type="submit" data-once>Commit import</button>
         <button class="btn btn-outline-secondary btn-sm" type="submit" formaction="<?= e(url('/tariffs/import/preview')) ?>">Back to mapping</button>
         <?php if (!empty($preview['rows'])): ?>
-            <div class="table-responsive mt-3"><table class="table table-sm table-striped"><thead><tr><?php foreach (['prefix','destination','rate','initial_increment','subsequent_increment','connect_fee','status'] as $h): ?><th><?= e($h) ?></th><?php endforeach; ?></tr></thead>
+            <div class="table-responsive mt-3"><table class="table table-sm table-striped"><thead><tr><?php foreach (['prefix','destination','rate','rate_inter','initial_increment','subsequent_increment','additional_time','connect_fee','status'] as $h): ?><th><?= e($h) ?></th><?php endforeach; ?></tr></thead>
                 <tbody><?php foreach (array_slice($preview['rows'], 0, 40) as $row): ?>
-                    <tr><?php foreach (['prefix','destination','rate','initial_increment','subsequent_increment','connect_fee','status'] as $h): ?><td class="os-mono small"><?= e((string) ($row[$h] ?? '')) ?></td><?php endforeach; ?></tr>
+                    <tr><?php foreach (['prefix','destination','rate','rate_inter','initial_increment','subsequent_increment','additional_time','connect_fee','status'] as $h): ?><td class="os-mono small"><?= e((string) ($row[$h] ?? '')) ?></td><?php endforeach; ?></tr>
                 <?php endforeach; ?></tbody></table></div>
         <?php endif; ?>
     <?php endif; ?>

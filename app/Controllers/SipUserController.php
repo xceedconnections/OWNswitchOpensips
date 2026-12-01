@@ -480,18 +480,21 @@ final class SipUserController extends CrudController
             }
 
             $info = $presence->forAccount($row, $regs);
+            $peers = is_array($info['peers'] ?? null) ? $info['peers'] : [];
             $row['presence'] = [
                 'online' => $info['online'],
                 'ms' => $info['ms'],
                 'state' => $info['state'],
                 'contact' => $info['contact'],
                 'received' => $info['received'],
+                'peers' => $peers,
             ];
             $row['reg_status'] = $info['online'] ? 'registered' : 'offline';
             $row['latency_ms'] = [
                 'online' => $info['online'],
                 'ms' => $info['ms'],
                 'state' => $info['state'],
+                'peers' => $peers,
             ];
         }
         unset($row);

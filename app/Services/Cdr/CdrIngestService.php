@@ -101,10 +101,24 @@ final class CdrIngestService
                         $row['plan_prefix'] = mb_substr($fromRate, 0, 32);
                     }
                 }
-                $c = $this->rating->rate($crate['rate'], $crate['initial'], $crate['subsequent'], $duration, $crate['connect_fee'], $crate['charge_connect_on_zero'], $crate['min_billable']);
+                $c = $this->rating->rate(
+                    $crate['rate'],
+                    $crate['initial'],
+                    $crate['subsequent'],
+                    $duration,
+                    $crate['connect_fee'],
+                    $crate['charge_connect_on_zero'],
+                    $crate['min_billable'],
+                    (string) ($crate['rate_inter'] ?? $crate['rate']),
+                    (int) ($crate['additional_time'] ?? 0)
+                );
                 $row = array_merge($row, [
                     'dst_prefix' => $crate['prefix'] !== '' ? $crate['prefix'] : null,
-                    'customer_rate' => $crate['rate'], 'customer_initial' => $crate['initial'], 'customer_subsequent' => $crate['subsequent'],
+                    'customer_rate' => $crate['rate'],
+                    'customer_rate_inter' => $c['rate_inter'],
+                    'customer_initial' => $crate['initial'],
+                    'customer_subsequent' => $crate['subsequent'],
+                    'customer_additional_time' => $c['additional_time'],
                     'duration_billable_customer' => $c['billable_seconds'], 'customer_charge' => $c['total'], 'customer_connect_fee' => $c['connect_fee'],
                     'customer_rate_plan_version_id' => $crate['version_id'], 'rating_source' => 'portal:' . $crate['source'],
                     'rated_at' => gmdate('Y-m-d H:i:s.v'), 'settlement_status' => 'settled', 'currency' => $crate['currency'],
@@ -121,10 +135,25 @@ final class CdrIngestService
                         $duration,
                         isset($d['duration_carrier']) ? (int) $d['duration_carrier'] : null
                     );
-                    $kr = $this->rating->rate($k['rate'], $k['initial'], $k['subsequent'], $carrierDuration, $k['connect_fee']);
+                    $kr = $this->rating->rate(
+                        $k['rate'],
+                        $k['initial'],
+                        $k['subsequent'],
+                        $carrierDuration,
+                        $k['connect_fee'],
+                        false,
+                        0,
+                        (string) ($k['rate_inter'] ?? $k['rate']),
+                        (int) ($k['additional_time'] ?? 0)
+                    );
                     $carrierTotal = $kr['total'];
                     $row = array_merge($row, [
-                        'carrier_id' => $k['carrier_id'], 'carrier_rate' => $k['rate'], 'carrier_initial' => $k['initial'], 'carrier_subsequent' => $k['subsequent'],
+                        'carrier_id' => $k['carrier_id'],
+                        'carrier_rate' => $k['rate'],
+                        'carrier_rate_inter' => $kr['rate_inter'],
+                        'carrier_initial' => $k['initial'],
+                        'carrier_subsequent' => $k['subsequent'],
+                        'carrier_additional_time' => $kr['additional_time'],
                         'duration_billable_carrier' => $kr['billable_seconds'], 'carrier_cost' => $kr['total'], 'carrier_connect_fee' => $kr['connect_fee'],
                     ]);
                 } elseif ($d['carrier_trunk_id'] !== null) {

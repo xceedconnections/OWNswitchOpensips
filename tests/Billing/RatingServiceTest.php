@@ -173,4 +173,35 @@ final class RatingServiceTest extends TestCase
         // strict_types=1 in this file: a float rate is a TypeError, never silently accepted.
         $this->assertThrows(\TypeError::class, fn () => $this->r->usageCharge(0.01, 6));
     }
+
+    public function testAdditionalTimePadsDurationBeforeRounding(): void
+    {
+        // D=5 +1 → 6; 6/6 → billable 6
+        $a = $this->r->rate('0.0600', 6, 6, 5, '0', false, 0, null, 1);
+        $this->assertSame(6, $a['duration_padded']);
+        $this->assertSame(6, $a['billable_seconds']);
+        // D=11 +1 → 12; 12/6 → billable 12
+        $b = $this->r->rate('0.0600', 12, 6, 11, '0', false, 0, null, 1);
+        $this->assertSame(12, $b['duration_padded']);
+        $this->assertSame(12, $b['billable_seconds']);
+    }
+
+    public function testIntraInterSplitOnTwelveSix(): void
+    {
+        // D=16, 12/6 → billable 18 = 12 Intra + 6 Inter
+        // Intra 0.0100 * 12/60 = 0.002000; Inter 0.0060 * 6/60 = 0.000600; total 0.002600
+        $x = $this->r->rate('0.0100', 12, 6, 16, '0', false, 0, '0.0060');
+        $this->assertSame(18, $x['billable_seconds']);
+        $this->assertSame(12, $x['intra_seconds']);
+        $this->assertSame(6, $x['inter_seconds']);
+        $this->assertSame('0.002600', $x['usage_charge']);
+        $this->assertSame('0.002600', $x['total']);
+    }
+
+    public function testInterFallsBackToIntraWhenOmitted(): void
+    {
+        $same = $this->r->rate('0.0100', 12, 6, 16);
+        $this->assertSame('0.003000', $same['usage_charge']);
+        $this->assertSame('0.0100', $same['rate_inter']);
+    }
 }

@@ -54,10 +54,12 @@ $cell = static function (array $f, mixed $v): string {
         $online = false;
         $ms = null;
         $state = '';
+        $peers = [];
         if (is_array($v)) {
             $online = !empty($v['online']);
             $ms = isset($v['ms']) && is_numeric($v['ms']) ? (int) $v['ms'] : null;
             $state = trim((string) ($v['state'] ?? ''));
+            $peers = is_array($v['peers'] ?? null) ? $v['peers'] : [];
         } elseif (is_string($v)) {
             $online = in_array($v, ['registered', 'online', 'Active', 'reachable', 'REGED'], true);
             $state = $online ? 'REGED' : '';
@@ -65,15 +67,37 @@ $cell = static function (array $f, mixed $v): string {
         $dot = $online
             ? '<span class="os-presence-dot os-presence-dot--on" data-os-sip-live-dot title="' . e($state !== '' ? $state : 'Online') . '" aria-label="Online"></span>'
             : '<span class="os-presence-dot os-presence-dot--off" data-os-sip-live-dot title="' . e($state !== '' ? $state : 'Offline') . '" aria-label="Offline"></span>';
+        $hint = '';
+        if (count($peers) > 1) {
+            $lines = [];
+            foreach ($peers as $p) {
+                if (!is_array($p)) {
+                    continue;
+                }
+                $ip = trim((string) ($p['ip'] ?? ''));
+                if ($ip === '') {
+                    continue;
+                }
+                $port = (int) ($p['port'] ?? 5060);
+                $pOnline = !empty($p['online']);
+                $pMs = isset($p['ms']) && is_numeric($p['ms']) ? (int) $p['ms'] : null;
+                $pState = trim((string) ($p['state'] ?? ($pOnline ? 'IP AUTH' : 'offline')));
+                $msLbl = ($pOnline && $pMs !== null && $pMs > 0) ? ($pMs . ' ms') : ($pOnline ? $pState : 'offline');
+                $lines[] = '<div class="os-live-hint-row"><span class="os-mono">' . e($ip . ($port > 0 ? ':' . $port : '')) . '</span><span class="os-mono">' . e($msLbl) . '</span></div>';
+            }
+            if ($lines !== []) {
+                $hint = '<span class="os-live-hint" data-os-sip-live-hint tabindex="0" title="All peer IPs"><span class="os-live-hint-badge">+' . e((string) count($lines)) . '</span><span class="os-live-hint-box" data-os-sip-live-hint-box>' . implode('', $lines) . '</span></span>';
+            }
+        }
         if ($online && $ms !== null && $ms > 0) {
             $cls = $ms < 80 ? 'success' : ($ms < 200 ? 'warning' : 'danger');
-            return '<span class="os-presence" data-os-sip-live-cell>' . $dot . ' <span class="os-mono text-' . $cls . '" data-os-sip-live-ms>' . e((string) $ms) . ' ms</span></span>';
+            return '<span class="os-presence" data-os-sip-live-cell>' . $dot . ' <span class="os-mono text-' . $cls . '" data-os-sip-live-ms>' . e((string) $ms) . ' ms</span>' . $hint . '</span>';
         }
         if ($online) {
             $lbl = $state !== '' ? $state : 'REGED';
-            return '<span class="os-presence" data-os-sip-live-cell>' . $dot . ' <span class="small text-muted" data-os-sip-live-ms>' . e($lbl) . '</span></span>';
+            return '<span class="os-presence" data-os-sip-live-cell>' . $dot . ' <span class="small text-muted" data-os-sip-live-ms>' . e($lbl) . '</span>' . $hint . '</span>';
         }
-        return '<span class="os-presence" data-os-sip-live-cell>' . $dot . ' <span class="small text-muted" data-os-sip-live-ms>offline</span></span>';
+        return '<span class="os-presence" data-os-sip-live-cell>' . $dot . ' <span class="small text-muted" data-os-sip-live-ms>offline</span>' . $hint . '</span>';
     }
     if (($f['name'] ?? '') === 'latency_ms') {
         if (is_array($v)) {

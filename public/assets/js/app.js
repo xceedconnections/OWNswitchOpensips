@@ -635,6 +635,7 @@
             var online = !!item.online;
             var ms = (item.ms != null && Number(item.ms) > 0) ? Number(item.ms) : null;
             var state = String(item.state || (online ? 'IP AUTH' : 'offline'));
+            var peers = Array.isArray(item.peers) ? item.peers : [];
             var dot = cell.querySelector('[data-os-sip-live-dot]');
             var label = cell.querySelector('[data-os-sip-live-ms]') || cell;
             if (dot) {
@@ -655,6 +656,36 @@
                 label.className = 'small text-muted';
                 label.setAttribute('data-os-sip-live-ms', '');
                 label.textContent = 'offline';
+            }
+            var hint = cell.querySelector('[data-os-sip-live-hint]');
+            if (peers.length > 1) {
+                var rowsHtml = '';
+                peers.forEach(function (p) {
+                    var ip = String(p.ip || '');
+                    if (!ip) { return; }
+                    var port = Number(p.port || 5060);
+                    var pOnline = !!p.online;
+                    var pMs = (p.ms != null && Number(p.ms) > 0) ? Number(p.ms) : null;
+                    var pState = String(p.state || (pOnline ? 'IP AUTH' : 'offline'));
+                    var msLbl = (pOnline && pMs != null) ? (pMs + ' ms') : (pOnline ? pState : 'offline');
+                    rowsHtml += '<div class="os-live-hint-row"><span class="os-mono">' + ip + (port > 0 ? ':' + port : '') + '</span><span class="os-mono">' + msLbl + '</span></div>';
+                });
+                if (!hint) {
+                    hint = document.createElement('span');
+                    hint.className = 'os-live-hint';
+                    hint.setAttribute('data-os-sip-live-hint', '');
+                    hint.setAttribute('tabindex', '0');
+                    hint.setAttribute('title', 'All peer IPs');
+                    hint.innerHTML = '<span class="os-live-hint-badge"></span><span class="os-live-hint-box" data-os-sip-live-hint-box></span>';
+                    cell.appendChild(hint);
+                }
+                var badge = hint.querySelector('.os-live-hint-badge');
+                var box = hint.querySelector('[data-os-sip-live-hint-box]');
+                if (badge) { badge.textContent = '+' + peers.length; }
+                if (box) { box.innerHTML = rowsHtml; }
+                hint.hidden = false;
+            } else if (hint) {
+                hint.hidden = true;
             }
         }
         function paintPeerCard(card, peer) {

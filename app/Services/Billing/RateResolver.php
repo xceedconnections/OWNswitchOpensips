@@ -111,7 +111,7 @@ final class RateResolver
                 return null;
             }
             return $this->annotate(
-                $this->shape((string) $plan['default_rate'], $defI, $defS, (string) $plan['connect_fee'], $plan, '', null, 'plan_default', $versionId),
+                $this->shape((string) $plan['default_rate'], $defI, $defS, (string) $plan['connect_fee'], $plan, '', null, 'plan_default', $versionId, (string) $plan['default_rate'], 0),
                 null,
                 $lookup
             );
@@ -121,7 +121,9 @@ final class RateResolver
             $this->positive($row['initial_increment'], $defI),
             $this->positive($row['subsequent_increment'], $defS),
             $row['connect_fee'] !== null ? (string) $row['connect_fee'] : (string) $plan['connect_fee'],
-            $plan, (string) $row['prefix'], $row['destination'] ?? null, $source, $versionId
+            $plan, (string) $row['prefix'], $row['destination'] ?? null, $source, $versionId,
+            $this->rateInter($row),
+            $this->additionalTime($row)
         );
         if ($source === 'tariff' && !empty($row['routing_plan_id'])) {
             $shaped['routing_plan_id'] = (int) $row['routing_plan_id'];
@@ -219,8 +221,11 @@ final class RateResolver
             [(int) $trunk['carrier_id'], ...$cands, $now, $now]
         );
         if ($row !== null) {
+            $intra = (string) $row['rate'];
             return [
-                'rate' => (string) $row['rate'],
+                'rate' => $intra,
+                'rate_inter' => $this->rateInter($row),
+                'additional_time' => $this->additionalTime($row),
                 'initial' => $this->positive($row['initial_increment'], $defI),
                 'subsequent' => $this->positive($row['subsequent_increment'], $defS),
                 'connect_fee' => $row['connect_fee'] !== null ? (string) $row['connect_fee'] : (string) $trunk['connect_fee'],
@@ -228,8 +233,10 @@ final class RateResolver
             ];
         }
         if ($trunk['default_rate'] !== null) {
+            $intra = (string) $trunk['default_rate'];
             return [
-                'rate' => (string) $trunk['default_rate'], 'initial' => $defI, 'subsequent' => $defS,
+                'rate' => $intra, 'rate_inter' => $intra, 'additional_time' => 0,
+                'initial' => $defI, 'subsequent' => $defS,
                 'connect_fee' => (string) $trunk['connect_fee'], 'prefix' => '', 'source' => 'trunk_default', 'carrier_id' => (int) $trunk['carrier_id'],
             ];
         }
@@ -341,15 +348,47 @@ final class RateResolver
     }
 
     /** @param array<string,mixed> $plan */
-    private function shape(string $rate, int $i, int $s, string $fee, array $plan, string $prefix, ?string $dest, string $source, ?int $versionId): array
-    {
+    private function shape(
+        string $rate,
+        int $i,
+        int $s,
+        string $fee,
+        array $plan,
+        string $prefix,
+        ?string $dest,
+        string $source,
+        ?int $versionId,
+        ?string $rateInter = null,
+        int $additionalTime = 0
+    ): array {
+        $inter = ($rateInter !== null && $rateInter !== '') ? $rateInter : $rate;
         return [
-            'rate' => $rate, 'initial' => $i, 'subsequent' => $s, 'connect_fee' => $fee,
+            'rate' => $rate,
+            'rate_inter' => $inter,
+            'additional_time' => max(0, $additionalTime),
+            'initial' => $i, 'subsequent' => $s, 'connect_fee' => $fee,
             'min_billable' => (int) $plan['min_billable_seconds'],
             'charge_connect_on_zero' => (bool) $plan['charge_connect_on_zero'] || $this->settings->bool('charge_connect_on_zero'),
             'prefix' => $prefix, 'destination' => $dest, 'source' => $source,
             'rate_plan_id' => (int) $plan['id'], 'version_id' => $versionId, 'currency' => (string) $plan['currency'],
             'routing_plan_id' => null,
         ];
+    }
+
+    /** @param array<string,mixed> $row */
+    private function rateInter(array $row): string
+    {
+        $inter = trim((string) ($row['rate_inter'] ?? ''));
+        if ($inter !== '') {
+            return $inter;
+        }
+        return (string) ($row['rate'] ?? '0');
+    }
+
+    /** @param array<string,mixed> $row */
+    private function additionalTime(array $row): int
+    {
+        $n = (int) ($row['additional_time'] ?? 0);
+        return max(0, min(3600, $n));
     }
 }

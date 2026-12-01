@@ -15,7 +15,9 @@ final class CdrRepository extends BaseRepository
         'uuid', 'source_system', 'external_cdr_key', 'sip_call_id', 'reseller_id', 'customer_id', 'sip_account_id', 'ip_endpoint_id',
         'src', 'dst_raw', 'dst_normalized', 'dst_prefix', 'plan_prefix', 'carrier_id', 'carrier_trunk_id', 'routing_rule_id',
         'setup_at', 'answer_at', 'end_at', 'duration_actual', 'duration_billable_customer', 'duration_billable_carrier',
-        'customer_rate', 'carrier_rate', 'customer_initial', 'customer_subsequent', 'carrier_initial', 'carrier_subsequent',
+        'customer_rate', 'customer_rate_inter', 'carrier_rate', 'carrier_rate_inter',
+        'customer_initial', 'customer_subsequent', 'customer_additional_time',
+        'carrier_initial', 'carrier_subsequent', 'carrier_additional_time',
         'customer_charge', 'carrier_cost', 'customer_connect_fee', 'carrier_connect_fee', 'gross_margin',
         'customer_rate_plan_version_id', 'carrier_tariff_version_id', 'sip_response', 'disposition',
         'direction', 'hangup_initiator', 'hangup_cause', 'failure_reason', 'sip_trace',
@@ -29,6 +31,7 @@ final class CdrRepository extends BaseRepository
         parent::__construct($pdo, 'cdrs', self::COLUMNS, 'owned', ['src', 'dst_raw', 'dst_normalized', 'sip_call_id'],
             ['id', 'setup_at', 'duration_actual', 'customer_charge', 'carrier_cost', 'disposition']);
         $this->ensurePlanPrefixColumn();
+        $this->ensureIntraInterColumns();
     }
 
     private function ensurePlanPrefixColumn(): void
@@ -44,6 +47,30 @@ final class CdrRepository extends BaseRepository
             try {
                 $this->pdo->exec('ALTER TABLE cdrs ADD COLUMN plan_prefix VARCHAR(32) NULL AFTER dst_prefix');
             } catch (\Throwable) {
+            }
+        }
+    }
+
+    private function ensureIntraInterColumns(): void
+    {
+        static $done = false;
+        if ($done) {
+            return;
+        }
+        $done = true;
+        try {
+            $this->pdo->query('SELECT customer_rate_inter, carrier_rate_inter, customer_additional_time, carrier_additional_time FROM cdrs LIMIT 0');
+        } catch (\Throwable) {
+            foreach ([
+                'ALTER TABLE cdrs ADD COLUMN customer_rate_inter DECIMAL(18,8) NULL AFTER customer_rate',
+                'ALTER TABLE cdrs ADD COLUMN carrier_rate_inter DECIMAL(18,8) NULL AFTER carrier_rate',
+                'ALTER TABLE cdrs ADD COLUMN customer_additional_time SMALLINT UNSIGNED NULL AFTER customer_subsequent',
+                'ALTER TABLE cdrs ADD COLUMN carrier_additional_time SMALLINT UNSIGNED NULL AFTER carrier_subsequent',
+            ] as $sql) {
+                try {
+                    $this->pdo->exec($sql);
+                } catch (\Throwable) {
+                }
             }
         }
     }

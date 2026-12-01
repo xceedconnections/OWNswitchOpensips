@@ -422,6 +422,52 @@ html:not(.os-sidebar-hidden) .os-nav-burger { display: none; }
 .os-table-scroll > .os-table tbody td { background: var(--os-card); }
 .os-table-scroll > .os-table tbody tr:hover td { background: #f8fafc; }
 .os-table-scroll > .os-table .os-col-id { width: 4rem; max-width: 4rem; }
+.os-live-hint {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  margin-left: .35rem;
+  vertical-align: middle;
+  cursor: default;
+}
+.os-live-hint-badge {
+  display: inline-block;
+  font-size: .68rem;
+  line-height: 1;
+  padding: .18rem .35rem;
+  border-radius: .35rem;
+  background: #e8eef4;
+  color: #3a4a5a;
+  border: 1px solid #d5dee7;
+  font-weight: 600;
+}
+.os-live-hint-box {
+  display: none;
+  position: absolute;
+  z-index: 40;
+  left: 0;
+  top: calc(100% + 4px);
+  min-width: 11.5rem;
+  padding: .45rem .55rem;
+  border-radius: .45rem;
+  border: 1px solid #d5dee7;
+  background: #fff;
+  box-shadow: 0 8px 24px rgba(20, 40, 60, .12);
+  white-space: nowrap;
+}
+.os-live-hint:hover .os-live-hint-box,
+.os-live-hint:focus .os-live-hint-box,
+.os-live-hint:focus-within .os-live-hint-box {
+  display: block;
+}
+.os-live-hint-row {
+  display: flex;
+  justify-content: space-between;
+  gap: .85rem;
+  font-size: .72rem;
+  line-height: 1.45;
+  color: #334155;
+}
 .os-presence {
   display: inline-flex;
   align-items: center;
