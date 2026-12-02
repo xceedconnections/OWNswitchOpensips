@@ -1103,7 +1103,10 @@
         var modeInput = document.getElementById('os-batch-selection-mode');
         var checkedLabel = document.getElementById('os-batch-checked-count');
         var scopeSelected = document.getElementById('batch_scope_selected');
+        var scopePrefix = document.getElementById('batch_scope_prefix');
         var scopeFiltered = document.getElementById('batch_scope_filtered');
+        var prefixFilter = document.getElementById('prefix_filter');
+        var prefixMode = document.getElementById('prefix_mode');
         var paintCheckedCount = function () {
             var n = 0;
             document.querySelectorAll('.os-bulk-id:checked').forEach(function () { n++; });
@@ -1112,8 +1115,13 @@
             }
             return n;
         };
+        var currentScope = function () {
+            if (scopePrefix && scopePrefix.checked) { return 'prefix'; }
+            if (scopeFiltered && scopeFiltered.checked) { return 'filtered'; }
+            return 'selected';
+        };
         var syncScopeMode = function () {
-            var mode = (scopeFiltered && scopeFiltered.checked) ? 'filtered' : 'selected';
+            var mode = currentScope();
             if (modeInput) {
                 modeInput.value = mode;
             }
@@ -1127,11 +1135,16 @@
                 window.setTimeout(paintCheckedCount, 0);
             }
         });
-        if (scopeSelected) {
-            scopeSelected.addEventListener('change', syncScopeMode);
-        }
-        if (scopeFiltered) {
-            scopeFiltered.addEventListener('change', syncScopeMode);
+        [scopeSelected, scopePrefix, scopeFiltered].forEach(function (el) {
+            if (el) { el.addEventListener('change', syncScopeMode); }
+        });
+        if (prefixFilter) {
+            prefixFilter.addEventListener('focus', function () {
+                if (scopePrefix) {
+                    scopePrefix.checked = true;
+                    syncScopeMode();
+                }
+            });
         }
         paintCheckedCount();
         syncScopeMode();
@@ -1153,10 +1166,18 @@
             var box = document.getElementById('os-batch-rate-ids');
             if (!box) { return; }
             while (box.firstChild) { box.removeChild(box.firstChild); }
+            if (selectionMode === 'prefix') {
+                if (!prefixFilter || String(prefixFilter.value || '').trim() === '') {
+                    ev.preventDefault();
+                    window.alert('Enter a prefix (e.g. 1 or 1213), or choose checked rows / current search.');
+                    if (prefixFilter) { prefixFilter.focus(); }
+                }
+                return;
+            }
             if (selectionMode === 'filtered') {
                 if (scopeFiltered && scopeFiltered.disabled) {
                     ev.preventDefault();
-                    window.alert('Search or filter the list first, then choose “All rows matching…”.');
+                    window.alert('Search or filter the list first, or use Prefix match / checked rows.');
                 }
                 return;
             }
@@ -1171,11 +1192,9 @@
             });
             if (n === 0) {
                 ev.preventDefault();
-                window.alert('Tick at least one row first, or search the list and choose “All rows matching…”.');
+                window.alert('Tick at least one row, or choose “All rows with this prefix”.');
             }
         });
-        var prefixFilter = document.getElementById('prefix_filter');
-        var prefixMode = document.getElementById('prefix_mode');
         if (prefixFilter && prefixMode) {
             var paintPrefixMode = function () {
                 var sample = String(prefixFilter.value || '').trim();
@@ -1184,12 +1203,12 @@
                 if (starts) {
                     starts.textContent = sample === ''
                         ? 'Starts with'
-                        : 'Starts with (' + sample + ' matches ' + sample + ', ' + sample + '1, ' + sample + '5)';
+                        : 'Starts with (' + sample + '…)';
                 }
                 if (exact) {
                     exact.textContent = sample === ''
-                        ? 'Exact code only'
-                        : 'Exact code only (' + sample + ')';
+                        ? 'Exact only'
+                        : 'Exact only (' + sample + ')';
                 }
             };
             prefixFilter.addEventListener('input', paintPrefixMode);

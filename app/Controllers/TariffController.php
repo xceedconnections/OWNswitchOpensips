@@ -370,66 +370,62 @@ final class TariffController extends CrudController
         }
         $q = is_string($qRaw) ? trim($qRaw) : '';
 
-        $idList = [];
-        if ($selectionMode === 'filtered') {
-            $hasFilter = false;
-            foreach ($filters as $v) {
-                if ($v !== null && $v !== '') {
-                    $hasFilter = true;
-                    break;
-                }
-            }
-            if (!$hasFilter && $q === '') {
-                return $this->redirect($r, $this->base, 'Apply a search or filter before updating all matching rows.', 'warning');
-            }
-            $rows = $repo->findIdsFiltered($scope, $filters, $q !== '' ? $q : null);
-            $idList = array_values(array_unique(array_filter(
-                array_map(static fn ($row) => (int) ($row['id'] ?? 0), $rows),
-                static fn ($i) => $i > 0
-            )));
-        } else {
-            $raw = $r->input('ids', []);
-            $ids = [];
-            if (is_array($raw)) {
-                $ids = $raw;
-            } elseif (is_string($raw)) {
-                $ids = preg_split('/[\s,]+/', $raw) ?: [];
-            }
-            $idList = array_values(array_unique(array_filter(array_map('intval', $ids), static fn ($i) => $i > 0)));
+        // Prefix box only applies in "prefix" mode (avoids accidentally narrowing checked rows).
+        if ($selectionMode !== 'prefix') {
+            $prefix = '';
         }
+        $changes = [
+            'rate_mode' => $mode,
+            'rate_value' => $value,
+            'rate_inter_mode' => $interMode,
+            'rate_inter_value' => $interValue,
+            'prefix_filter' => $prefix !== '' ? $prefix : null,
+            'prefix_mode' => $prefixMode === 'exact' ? 'exact' : 'starts',
+            'routing_plan_id' => $trunk,
+            'plan_prefix_id' => $planPrefix,
+            'initial_increment' => $initial !== '' ? $initial : null,
+            'subsequent_increment' => $subsequent !== '' ? $subsequent : null,
+            'additional_time' => $additional !== '' ? $additional : null,
+            'destination' => $destination !== '' ? $destination : null,
+            'status' => $status !== '' ? $status : null,
+            'connect_fee' => $connectFee !== '' ? $connectFee : null,
+        ];
 
-        if ($idList === []) {
-            return $this->redirect(
-                $r,
-                $this->base,
-                $selectionMode === 'filtered'
-                    ? 'No rows match the current filter.'
-                    : 'Select at least one row to update.',
-                'warning'
-            );
-        }
+        $svc = new \Ownswitch\Services\Billing\BatchRateUpdateService($this->db());
+        $idList = [];
         try {
-            $res = (new \Ownswitch\Services\Billing\BatchRateUpdateService($this->db()))->apply(
-                $this->kind,
-                $scope,
-                $idList,
-                [
-                    'rate_mode' => $mode,
-                    'rate_value' => $value,
-                    'rate_inter_mode' => $interMode,
-                    'rate_inter_value' => $interValue,
-                    'prefix_filter' => $prefix !== '' ? $prefix : null,
-                    'prefix_mode' => $prefixMode === 'exact' ? 'exact' : 'starts',
-                    'routing_plan_id' => $trunk,
-                    'plan_prefix_id' => $planPrefix,
-                    'initial_increment' => $initial !== '' ? $initial : null,
-                    'subsequent_increment' => $subsequent !== '' ? $subsequent : null,
-                    'additional_time' => $additional !== '' ? $additional : null,
-                    'destination' => $destination !== '' ? $destination : null,
-                    'status' => $status !== '' ? $status : null,
-                    'connect_fee' => $connectFee !== '' ? $connectFee : null,
-                ],
-            );
+            if ($selectionMode === 'prefix') {
+                if ($prefix === '') {
+                    return $this->redirect($r, $this->base, 'Enter a prefix to match (e.g. 1 or 1213), or tick rows instead.', 'warning');
+                }
+                // Full set-based update — no 50k ID cap.
+                $res = $svc->applyMatching($this->kind, $scope, $filters, null, $changes);
+            } elseif ($selectionMode === 'filtered') {
+                $hasFilter = false;
+                foreach ($filters as $v) {
+                    if ($v !== null && $v !== '') {
+                        $hasFilter = true;
+                        break;
+                    }
+                }
+                if (!$hasFilter && $q === '') {
+                    return $this->redirect($r, $this->base, 'Search or filter the list first, or use “Prefix match” / checked rows.', 'warning');
+                }
+                $res = $svc->applyMatching($this->kind, $scope, $filters, $q !== '' ? $q : null, $changes);
+            } else {
+                $raw = $r->input('ids', []);
+                $ids = [];
+                if (is_array($raw)) {
+                    $ids = $raw;
+                } elseif (is_string($raw)) {
+                    $ids = preg_split('/[\s,]+/', $raw) ?: [];
+                }
+                $idList = array_values(array_unique(array_filter(array_map('intval', $ids), static fn ($i) => $i > 0)));
+                if ($idList === []) {
+                    return $this->redirect($r, $this->base, 'Tick at least one row, or choose Prefix match / current search.', 'warning');
+                }
+                $res = $svc->apply($this->kind, $scope, $idList, $changes);
+            }
         } catch (\InvalidArgumentException $e) {
             return $this->redirect($r, $this->base, $e->getMessage(), 'danger');
         } catch (\PDOException $e) {
@@ -440,7 +436,7 @@ final class TariffController extends CrudController
             return $this->redirect($r, $this->base, $hint, 'danger');
         }
 
-        if ($this->kind === 'customer' && $res['updated'] > 0) {
+        if ($this->kind === 'customer' && ($res['updated'] ?? 0) > 0 && $idList !== []) {
             $planIds = $this->planIdsForTariffIds($idList);
             $ver = new RatePlanRepository($this->db());
             $uid = (int) ($this->user($r)['id'] ?? 0) ?: null;
@@ -450,6 +446,9 @@ final class TariffController extends CrudController
                 }
             }
         }
+        $updated = (int) ($res['updated'] ?? 0);
+        $skipped = (int) ($res['skipped'] ?? 0);
+        $matched = (int) ($res['matched'] ?? 0);
         $this->audit($r, 'tariff_bulk_rate_update', $this->kind === 'carrier' ? 'carrier_tariffs' : 'rate_plan_tariffs', null, null, [
             'selection_mode' => $selectionMode,
             'mode' => $mode, 'value' => $value,
@@ -460,17 +459,23 @@ final class TariffController extends CrudController
             'additional_time' => $additional,
             'destination' => $destination !== '' ? $destination : null,
             'status' => $status !== '' ? $status : null,
-            'ids_count' => count($idList), 'updated' => $res['updated'],
+            'ids_count' => count($idList), 'updated' => $updated, 'skipped' => $skipped, 'matched' => $matched,
         ]);
         $qs = http_build_query(array_filter($filters + ($q !== '' ? ['q' => $q] : []), static fn ($v) => $v !== null && $v !== ''));
-        $msg = $res['updated'] > 0
-            ? "Updated {$res['updated']} " . strtolower($this->plural) . '.'
-            : 'No rows changed. Values may already match, or the optional prefix narrow excluded them.';
+        if ($updated > 0 && $skipped > 0) {
+            $msg = "Updated {$updated} " . strtolower($this->plural) . " ({$skipped} already had these values).";
+        } elseif ($updated > 0) {
+            $msg = "Updated {$updated} " . strtolower($this->plural) . '.';
+        } elseif ($matched > 0) {
+            $msg = "No changes needed — all {$matched} matching " . strtolower($this->plural) . ' already have these values.';
+        } else {
+            $msg = 'No matching rows found. Check your prefix / search, or tick rows on this page.';
+        }
         return $this->redirect(
             $r,
             $this->base . ($qs !== '' ? '?' . $qs : ''),
             $msg,
-            $res['updated'] > 0 ? 'success' : 'warning'
+            $updated > 0 ? 'success' : 'warning'
         );
     }
 

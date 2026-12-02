@@ -252,7 +252,7 @@ $ownerFilter = $ownerFilter ?? null;
                         <i class="bi bi-geo-alt me-1"></i>Rename destination
                     </button>
                     <?php endif; ?>
-                    <span class="small text-muted"><?php if ($bulkRateUpdate): ?>Tick rows, then Batch edit.<?php elseif ($bulkPrefixUpdate): ?>Tick rows or enter dial codes, then Rename destination.<?php endif; ?><?= $bulkDelete ? ' Delete uses the red buttons.' : '' ?></span>
+                    <span class="small text-muted"><?php if ($bulkRateUpdate): ?>Batch edit: tick rows, or match a prefix (e.g. set destination USA on all 1…).<?php elseif ($bulkPrefixUpdate): ?>Tick rows or enter dial codes, then Rename destination.<?php endif; ?><?= $bulkDelete ? ' Delete uses the red buttons.' : '' ?></span>
                 </div>
         <?php endif; ?>
         <?php
@@ -327,33 +327,15 @@ $ownerFilter = $ownerFilter ?? null;
                             <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                         </div>
                         <div class="modal-body">
-                            <div class="os-batch-scope mb-3">
-                                <div class="form-label mb-2">Apply to</div>
-                                <div class="form-check">
-                                    <input class="form-check-input" type="radio" name="batch_scope_ui" id="batch_scope_selected" value="selected" checked>
-                                    <label class="form-check-label" for="batch_scope_selected">
-                                        Checked rows on this page
-                                        <span class="text-muted" id="os-batch-checked-count">(0 checked)</span>
-                                    </label>
-                                </div>
-                                <div class="form-check">
-                                    <input class="form-check-input" type="radio" name="batch_scope_ui" id="batch_scope_filtered" value="filtered"<?= ($q === '' && $filters === []) ? ' disabled' : '' ?>>
-                                    <label class="form-check-label" for="batch_scope_filtered">
-                                        All <?= e((string) $filterTotal) ?> rows matching the current search/filter
-                                        <?php if ($q === '' && $filters === []): ?>
-                                            <span class="d-block small text-muted">Search or filter the list first to enable this.</span>
-                                        <?php endif; ?>
-                                    </label>
-                                </div>
-                            </div>
+                            <p class="small mb-3">Fill only the fields you want to change. Then choose which rows to update.</p>
 
                             <?php if ($batchAllowDestination): ?>
                             <div class="mb-3">
                                 <label class="form-label" for="batch_destination">Destination name</label>
-                                <input type="text" class="form-control form-control-sm" name="destination" id="batch_destination" placeholder="Blank = unchanged" maxlength="120" autocomplete="off">
+                                <input type="text" class="form-control form-control-sm" name="destination" id="batch_destination" placeholder="e.g. USA" maxlength="120" autocomplete="off">
                             </div>
                             <div class="row g-2 mb-3">
-                                <div class="col-md-3">
+                                <div class="col-md-6">
                                     <label class="form-label" for="batch_status">Status</label>
                                     <select name="status" id="batch_status" class="form-select form-select-sm">
                                         <option value="">Leave unchanged</option>
@@ -361,9 +343,9 @@ $ownerFilter = $ownerFilter ?? null;
                                         <option value="disabled">Disabled</option>
                                     </select>
                                 </div>
-                                <div class="col-md-3">
+                                <div class="col-md-6">
                                     <label class="form-label" for="batch_connect_fee">Connect fee</label>
-                                    <input type="text" class="form-control form-control-sm os-mono" name="connect_fee" id="batch_connect_fee" placeholder="Blank = unchanged" inputmode="decimal">
+                                    <input type="text" class="form-control form-control-sm os-mono" name="connect_fee" id="batch_connect_fee" placeholder="Leave blank = unchanged" inputmode="decimal">
                                 </div>
                             </div>
                             <?php endif; ?>
@@ -396,7 +378,7 @@ $ownerFilter = $ownerFilter ?? null;
                                         <option value="percent">Percent change (10 = +10%, -5 = −5%)</option>
                                         <option value="absolute">Replace with this price</option>
                                     </select>
-                                    <input type="text" class="form-control form-control-sm os-mono mt-1" name="rate_value" id="rate_value" placeholder="Blank = unchanged" inputmode="decimal">
+                                    <input type="text" class="form-control form-control-sm os-mono mt-1" name="rate_value" id="rate_value" placeholder="Leave blank = unchanged" inputmode="decimal">
                                 </div>
                                 <div class="col-md-6">
                                     <label class="form-label" for="rate_inter_mode"><?= e($batchInterPriceLabel) ?></label>
@@ -404,7 +386,7 @@ $ownerFilter = $ownerFilter ?? null;
                                         <option value="percent">Percent change (10 = +10%, -5 = −5%)</option>
                                         <option value="absolute">Replace with this price</option>
                                     </select>
-                                    <input type="text" class="form-control form-control-sm os-mono mt-1" name="rate_inter_value" id="rate_inter_value" placeholder="Blank = unchanged" inputmode="decimal">
+                                    <input type="text" class="form-control form-control-sm os-mono mt-1" name="rate_inter_value" id="rate_inter_value" placeholder="Leave blank = unchanged" inputmode="decimal">
                                 </div>
                             </div>
                             <div class="row g-2 mb-3">
@@ -418,21 +400,45 @@ $ownerFilter = $ownerFilter ?? null;
                                 </div>
                                 <div class="col-md-4">
                                     <label class="form-label" for="batch_additional_time">Additional time (sec)</label>
-                                    <input type="text" class="form-control form-control-sm os-mono" name="additional_time" id="batch_additional_time" placeholder="Blank = unchanged" inputmode="numeric" maxlength="4">
+                                    <input type="text" class="form-control form-control-sm os-mono" name="additional_time" id="batch_additional_time" placeholder="Leave blank = unchanged" inputmode="numeric" maxlength="4">
                                 </div>
                             </div>
-                            <div class="mb-3">
-                                <label class="form-label" for="prefix_filter">Prefix filter (optional)</label>
-                                <input type="text" class="form-control form-control-sm os-mono" name="prefix_filter" id="prefix_filter" placeholder="203" maxlength="32">
+
+                            <div class="os-batch-scope mb-0">
+                                <div class="form-label mb-2">Which rows?</div>
+                                <div class="form-check mb-2">
+                                    <input class="form-check-input" type="radio" name="batch_scope_ui" id="batch_scope_selected" value="selected" checked>
+                                    <label class="form-check-label" for="batch_scope_selected">
+                                        Checked rows on this page <span class="text-muted" id="os-batch-checked-count">(0 checked)</span>
+                                    </label>
+                                </div>
+                                <div class="form-check mb-2">
+                                    <input class="form-check-input" type="radio" name="batch_scope_ui" id="batch_scope_prefix" value="prefix">
+                                    <label class="form-check-label" for="batch_scope_prefix" style="width:100%">
+                                        All rows with this prefix
+                                        <div class="row g-2 mt-1">
+                                            <div class="col-md-7">
+                                                <input type="text" class="form-control form-control-sm os-mono" name="prefix_filter" id="prefix_filter" placeholder="e.g. 1 or 1213" maxlength="32" autocomplete="off">
+                                            </div>
+                                            <div class="col-md-5">
+                                                <select name="prefix_mode" id="prefix_mode" class="form-select form-select-sm">
+                                                    <option value="starts">Starts with</option>
+                                                    <option value="exact">Exact only</option>
+                                                </select>
+                                            </div>
+                                        </div>
+                                    </label>
+                                </div>
+                                <div class="form-check">
+                                    <input class="form-check-input" type="radio" name="batch_scope_ui" id="batch_scope_filtered" value="filtered"<?= ($q === '' && $filters === []) ? ' disabled' : '' ?>>
+                                    <label class="form-check-label" for="batch_scope_filtered">
+                                        All <?= e((string) $filterTotal) ?> rows in the current list search/filter
+                                        <?php if ($q === '' && $filters === []): ?>
+                                            <span class="d-block small text-muted">Use the page search/filter first to enable this.</span>
+                                        <?php endif; ?>
+                                    </label>
+                                </div>
                             </div>
-                            <div class="mb-0">
-                                <label class="form-label" for="prefix_mode">Prefix match</label>
-                                <select name="prefix_mode" id="prefix_mode" class="form-select form-select-sm">
-                                    <option value="starts">Starts with</option>
-                                    <option value="exact">Exact code only</option>
-                                </select>
-                            </div>
-                            <p class="small text-muted mb-0 mt-3">Leave any field blank to keep its current value. Fill only what you want to change.</p>
                         </div>
                         <div class="modal-footer flex-wrap gap-2">
                             <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>

@@ -66,7 +66,9 @@ final class TariffRepository extends BaseRepository
     public function findIdsFiltered(TenantScope $scope, array $filters, ?string $search, int $limit = 50000): array
     {
         [$where, $params] = $this->buildWhere($scope, $filters, $search);
-        $st = $this->pdo->prepare("SELECT id FROM `{$this->table}` WHERE {$where} LIMIT " . max(1, min(100000, $limit)));
+        $st = $this->pdo->prepare(
+            "SELECT id FROM `{$this->table}` WHERE {$where} ORDER BY id ASC LIMIT " . max(1, min(100000, $limit))
+        );
         $st->execute($params);
         return $st->fetchAll(PDO::FETCH_ASSOC) ?: [];
     }
