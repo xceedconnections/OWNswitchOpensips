@@ -1,0 +1,31 @@
+#!/usr/bin/env python3
+"""End an OpenSIPS dialog by Call-ID without dumping dlg_list (CPU-safe).
+
+Portal hangup / rare admin tools may still call this. The SIP BYE hot path
+must NOT invoke it — that forked dozens of helpers per second under dialer load.
+"""
+import subprocess
+import sys
+
+
+def main() -> int:
+    if len(sys.argv) < 2 or not sys.argv[1].strip():
+        return 1
+    ci = sys.argv[1].strip()
+    # OpenSIPS 3.x dlg_end_dlg accepts SIP Call-ID directly — no dlg_list needed.
+    r = subprocess.run(
+        ["opensips-cli", "-x", "mi", "dlg_end_dlg", ci],
+        capture_output=True,
+        text=True,
+        timeout=5,
+    )
+    print("end_direct ci rc=%s %s" % (r.returncode, (r.stdout or r.stderr or "")[:160]))
+    return 0 if r.returncode == 0 else 1
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except subprocess.TimeoutExpired:
+        sys.stderr.write("dlg_end_dlg timed out\n")
+        raise SystemExit(1)

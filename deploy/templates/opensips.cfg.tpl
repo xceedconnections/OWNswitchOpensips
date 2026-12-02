@@ -219,12 +219,10 @@ route {
 			exit;
 		}
 		# Vicidial BYE often fails "tight matching" (tag mismatch) → dialog stays Connected.
-		# Force dialog association, then expire immediately; also MI-end by Call-ID as belt-and-suspenders.
+		# Native fix only: rematch + 1s timeout. Do NOT fork opensips-cli / dlg_list here —
+		# that melted 2vCPU hosts under dialer CPS (dozens of Python MI helpers per second).
+		# Zombies still clear via options_ping / reinvite_ping below.
 		if (is_method("BYE")) {
-			match_dialog();
-			if ($DLG_timeout != NULL) {
-				$DLG_timeout = 1;
-			}
 			route(force_dlg_end_bye);
 		}
 		if (loose_route()) {
@@ -464,16 +462,12 @@ route[store_delayed_bye] {
 	}
 }
 
-# End dialog even when Vicidial BYE fails tight tag match (otherwise Calls Online stays Connected).
+# Kept for compatibility if an older include still calls route(force_dlg_end_bye).
+# Hot path no longer forks MI helpers — match_dialog + $DLG_timeout=1 is enough.
 route[force_dlg_end_bye] {
-	# Always try DID first; always also end by Call-ID (helper) so MI clears the dialog.
-	if ($DLG_did != NULL && $(DLG_did{s.len}) > 0) {
-		xlog("L_WARN", "BYE force dlg_end did=$DLG_did ci=$ci\n");
-		exec("opensips-cli -x mi dlg_end_dlg $DLG_did", "a");
-	}
-	if ($ci != NULL && $(ci{s.len}) > 8) {
-		xlog("L_WARN", "BYE force dlg_end by callid ci=$ci from=$si\n");
-		exec("/usr/local/sbin/os-dlg-end-by-ci '$ci'", "a");
+	match_dialog();
+	if ($DLG_timeout != NULL) {
+		$DLG_timeout = 1;
 	}
 }
 
