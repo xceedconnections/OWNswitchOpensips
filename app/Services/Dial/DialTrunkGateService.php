@@ -120,6 +120,14 @@ final class DialTrunkGateService
     /** @return array<string,mixed>|null */
     private function loadTrunk(int $trunkId): ?array
     {
+        $cacheKey = 'trunk:' . $trunkId;
+        $cached = DialHotCache::get($cacheKey);
+        if (is_array($cached)) {
+            return $cached;
+        }
+        if ($cached === false) {
+            return null;
+        }
         try {
             $st = $this->pdo->prepare(
                 "SELECT id, rate_cap, rate_cap_type, max_channels, max_cps, status
@@ -127,7 +135,10 @@ final class DialTrunkGateService
             );
             $st->execute([$trunkId]);
             $row = $st->fetch(PDO::FETCH_ASSOC);
-            return is_array($row) ? $row : null;
+            if (is_array($row)) {
+                DialHotCache::set($cacheKey, $row, 20);
+                return $row;
+            }
         } catch (\Throwable) {
             try {
                 $st = $this->pdo->prepare(
@@ -137,13 +148,18 @@ final class DialTrunkGateService
                 $st->execute([$trunkId]);
                 $row = $st->fetch(PDO::FETCH_ASSOC);
                 if (!is_array($row)) {
+                    DialHotCache::set($cacheKey, false, 10);
                     return null;
                 }
                 $row['rate_cap_type'] = RateCapService::TYPE_INTRA;
+                DialHotCache::set($cacheKey, $row, 20);
                 return $row;
             } catch (\Throwable) {
+                DialHotCache::set($cacheKey, false, 10);
                 return null;
             }
         }
+        DialHotCache::set($cacheKey, false, 10);
+        return null;
     }
 }

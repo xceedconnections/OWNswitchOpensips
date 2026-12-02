@@ -39,7 +39,8 @@ fi
 units_changed=0
 for u in ownswitch-worker.service ownswitch-scheduler.service ownswitch-scheduler.timer \
          ownswitch-backup.service ownswitch-backup.timer \
-         ownswitch-autotune.service ownswitch-autotune-live.service ownswitch-autotune.timer; do
+         ownswitch-autotune.service ownswitch-autotune-live.service ownswitch-autotune.timer \
+         ownswitch-diald.service; do
   render_template "${TEMPLATE_DIR}/systemd/${u}" "/etc/systemd/system/${u}" 0644 root root
   [[ "${RENDER_CHANGED}" == "1" ]] && units_changed=1
 done
@@ -54,6 +55,12 @@ if [[ -f "${OWN_OPT}/current/bin/worker.php" ]]; then
   svc_apply ownswitch-worker "${units_changed}"
 else
   log_info "bin/worker.php not deployed yet: ownswitch-worker enabled but dormant (ConditionPathExists)"
+fi
+systemctl enable ownswitch-diald.service >/dev/null 2>&1 || true
+if [[ -f "${OWN_OPT}/current/bin/diald.php" ]]; then
+  svc_apply ownswitch-diald "${units_changed}"
+else
+  log_info "bin/diald.php not deployed yet: ownswitch-diald enabled but dormant (ConditionPathExists)"
 fi
 for t in ownswitch-scheduler.timer ownswitch-backup.timer ownswitch-autotune.timer; do
   systemctl enable --now "$t" >/dev/null 2>&1 || die "could not enable ${t}"

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ownswitch\Services\Billing;
 
+use Ownswitch\Services\Dial\DialHotCache;
 use Ownswitch\Services\Settings\SettingsService;
 use Ownswitch\Support\Destination;
 use PDO;
@@ -31,22 +32,38 @@ final class RateResolver
     public function customer(int $customerId, string $dst, ?string $dialPrefixHint = null, bool $recoverStripped = false): ?array
     {
         $hint = preg_replace('/\D+/', '', (string) ($dialPrefixHint ?? '')) ?? '';
+        $dstKey = preg_replace('/\D+/', '', $dst) ?? '';
+        $cacheKey = 'rate:c:' . $customerId . ':' . $dstKey . ':' . $hint . ':' . ($recoverStripped ? '1' : '0');
+        $cached = DialHotCache::get($cacheKey);
+        if ($cached === false) {
+            return null;
+        }
+        if (is_array($cached)) {
+            return $cached;
+        }
+
+        $hint = preg_replace('/\D+/', '', (string) ($dialPrefixHint ?? '')) ?? '';
         // ACC/CDR often store post-strip digits (tariff code). Re-attach PP so the same tariff row matches.
         if ($hint !== '' && $dst !== '' && !str_starts_with($dst, $hint)) {
             $withHint = $this->customerMatch($customerId, $hint . $dst);
             if ($withHint !== null) {
+                DialHotCache::set($cacheKey, $withHint, 12);
                 return $withHint;
             }
         }
         $direct = $this->customerMatch($customerId, $dst);
         if ($direct !== null) {
+            DialHotCache::set($cacheKey, $direct, 12);
             return $direct;
         }
         if (!$recoverStripped || $dst === '') {
+            DialHotCache::set($cacheKey, false, 8);
             return null;
         }
         // Older ACC rows with no pp column: try each non-blank plan prefix once.
-        return $this->customerMatchViaPlanPrefixes($customerId, $dst);
+        $via = $this->customerMatchViaPlanPrefixes($customerId, $dst);
+        DialHotCache::set($cacheKey, $via ?? false, $via !== null ? 12 : 8);
+        return $via;
     }
 
     /**
@@ -230,6 +247,16 @@ final class RateResolver
      */
     public function carrier(int $trunkId, string $dst): ?array
     {
+        $dstKey = preg_replace('/\D+/', '', $dst) ?? '';
+        $cacheKey = 'rate:v:' . $trunkId . ':' . $dstKey;
+        $cached = DialHotCache::get($cacheKey);
+        if ($cached === false) {
+            return null;
+        }
+        if (is_array($cached)) {
+            return $cached;
+        }
+
         $t = $this->pdo->prepare(
             'SELECT id, carrier_id, initial_increment, subsequent_increment, default_rate, connect_fee
              FROM carrier_trunks WHERE id = ? LIMIT 1'
@@ -237,6 +264,7 @@ final class RateResolver
         $t->execute([$trunkId]);
         $trunk = $t->fetch(PDO::FETCH_ASSOC);
         if (!$trunk) {
+            DialHotCache::set($cacheKey, false, 8);
             return null;
         }
         $defI = $this->positive($trunk['initial_increment'], $this->settings->int('default_carrier_initial', 6));
@@ -252,7 +280,7 @@ final class RateResolver
         );
         if ($row !== null) {
             $intra = (string) $row['rate'];
-            return [
+            $out = [
                 'rate' => $intra,
                 'rate_inter' => $this->rateInter($row),
                 'additional_time' => $this->additionalTime($row),
@@ -261,15 +289,20 @@ final class RateResolver
                 'connect_fee' => $row['connect_fee'] !== null ? (string) $row['connect_fee'] : (string) $trunk['connect_fee'],
                 'prefix' => (string) $row['prefix'], 'source' => 'carrier_tariff', 'carrier_id' => (int) $trunk['carrier_id'],
             ];
+            DialHotCache::set($cacheKey, $out, 12);
+            return $out;
         }
         if ($trunk['default_rate'] !== null) {
             $intra = (string) $trunk['default_rate'];
-            return [
+            $out = [
                 'rate' => $intra, 'rate_inter' => $intra, 'additional_time' => 0,
                 'initial' => $defI, 'subsequent' => $defS,
                 'connect_fee' => (string) $trunk['connect_fee'], 'prefix' => '', 'source' => 'trunk_default', 'carrier_id' => (int) $trunk['carrier_id'],
             ];
+            DialHotCache::set($cacheKey, $out, 12);
+            return $out;
         }
+        DialHotCache::set($cacheKey, false, 8);
         return null;
     }
 

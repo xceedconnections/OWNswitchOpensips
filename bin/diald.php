@@ -1,0 +1,312 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * Persistent dial helper daemon (warm opcache + per-worker PDO).
+ *
+ * Prefork workers accept on one unix socket. Avoids PHP CLI bootstrap per INVITE.
+ *
+ * Protocol: one request line, one response line.
+ *   INVITE <user> <dst>
+ *   GATE <user> <dst> <trunk_id> [cidg]
+ *   PROFILE <user>
+ *   SIPLIM <user>
+ *   CIDPICK <user> <dst>
+ *   PING
+ *
+ * Response:
+ *   OK <payload...>
+ *   ERR <payload...>
+ */
+
+$root = dirname(__DIR__);
+require $root . '/app/bootstrap.php';
+
+use Ownswitch\App;
+use Ownswitch\Services\Billing\RateCapService;
+use Ownswitch\Services\Billing\RateResolver;
+use Ownswitch\Services\Dial\CallLimitService;
+use Ownswitch\Services\Dial\CallerIdPickerService;
+use Ownswitch\Services\Dial\DialHotCache;
+use Ownswitch\Services\Dial\DialInviteService;
+use Ownswitch\Services\Dial\DialTrunkGateService;
+use Ownswitch\Services\Settings\SettingsService;
+use Ownswitch\Support\DstFormat;
+use Ownswitch\Support\MediaPolicy;
+
+$sock = getenv('OWNSWITCH_DIALD_SOCK') ?: '/run/ownswitch/diald.sock';
+$workers = max(1, min(8, (int) (getenv('OWNSWITCH_DIALD_WORKERS') ?: 4)));
+@mkdir(dirname($sock), 0775, true);
+if (file_exists($sock)) {
+    @unlink($sock);
+}
+
+$server = stream_socket_server('unix://' . $sock, $errno, $errstr);
+if ($server === false) {
+    fwrite(STDERR, "diald listen failed: {$errno} {$errstr}\n");
+    exit(1);
+}
+@chmod($sock, 0666);
+fwrite(STDERR, "diald listening on {$sock} workers={$workers}\n");
+
+/**
+ * @return callable(string): array{0:string,1:int}
+ */
+function diald_build_handler(): callable
+{
+    // Fresh PDO per worker (never share across fork).
+    App::setDb(null);
+    $pdo = App::db();
+    $settings = new SettingsService($pdo);
+    $rates = new RateResolver($pdo, $settings);
+    $limits = new CallLimitService($pdo);
+    $cids = new CallerIdPickerService($pdo);
+    $invite = new DialInviteService($pdo, $rates, $limits, $cids);
+    $gate = new DialTrunkGateService($pdo, new RateCapService($pdo, $rates), $limits, $cids);
+
+    return static function (string $line) use ($invite, $gate, $limits, $pdo): array {
+        $line = trim($line);
+        if ($line === '' || str_starts_with($line, 'PING')) {
+            return ['PONG', 1];
+        }
+        $parts = preg_split('/\s+/', $line) ?: [];
+        $cmd = strtoupper((string) ($parts[0] ?? ''));
+
+        if ($cmd === 'INVITE') {
+            $user = (string) ($parts[1] ?? '');
+            $dst = (string) ($parts[2] ?? '');
+            $res = $invite->prepare($user, $dst);
+            $f = $res['fields'];
+            $partsOut = [];
+            foreach ($f as $k => $v) {
+                $v = (string) $v;
+                if ($v === '' || str_contains($v, ';') || str_contains($v, ' ')) {
+                    continue;
+                }
+                $partsOut[] = $k . '=' . $v;
+            }
+            $payload = implode(';', $partsOut);
+            if (!$res['ok']) {
+                $deny = (string) ($res['deny'] ?? 'deny');
+                return ['DENY ' . $deny . ($payload !== '' ? ' ' . $payload : ''), 0];
+            }
+            return [$payload, 1];
+        }
+
+        if ($cmd === 'GATE') {
+            $user = (string) ($parts[1] ?? '');
+            $dst = (string) ($parts[2] ?? '');
+            $tid = (int) preg_replace('/\D+/', '', (string) ($parts[3] ?? '0'));
+            $cidg = (int) preg_replace('/\D+/', '', (string) ($parts[4] ?? '0'));
+            $res = $gate->authorize($user !== '' ? $user : null, $dst, $tid, $cidg);
+            if (!$res['ok']) {
+                $cls = (string) ($res['deny_class'] ?? 'DENY_TRUNK');
+                $reason = (string) ($res['deny'] ?? $res['reason'] ?? 'deny');
+                return [$cls . ' ' . $reason, 1];
+            }
+            $cid = preg_replace('/[^0-9+]/', '', (string) ($res['trunk_cid'] ?? '')) ?? '';
+            $reason = preg_replace('/[^A-Za-z0-9_.\-]/', '_', (string) $res['reason']) ?? 'ok';
+            return [sprintf(
+                'reason=%s;has_trunkcap=%d;has_trklim=%d;has_trunkcidg=%d;trunk_cid=%s',
+                $reason,
+                (int) $res['has_trunkcap'],
+                (int) $res['has_trklim'],
+                (int) $res['has_trunkcidg'],
+                $cid
+            ), 1];
+        }
+
+        if ($cmd === 'PROFILE') {
+            $user = preg_replace('/[^A-Za-z0-9_.\-]/', '', (string) ($parts[1] ?? '')) ?? '';
+            $empty = 'dncid=0;cid_mode=passthrough;cid=;media=relay;dtmf=1;allow=1;cidmin=0;cidmax=0;dstfmt=as_is';
+            if ($user === '') {
+                return [$empty, 1];
+            }
+            $cacheKey = 'prof:' . strtolower($user);
+            $cached = DialHotCache::get($cacheKey);
+            if (is_string($cached) && $cached !== '') {
+                return [$cached, 1];
+            }
+            try {
+                $st = $pdo->prepare(
+                    "SELECT s.dnc_group_id, s.caller_id_mode, s.caller_id, s.media_policy, s.dtmf_pass,
+                            s.cid_min_len, s.cid_max_len, s.dst_format, s.status, s.customer_id,
+                            c.status AS customer_status
+                     FROM sip_accounts s
+                     LEFT JOIN customers c ON c.id = s.customer_id
+                     WHERE s.username = ? LIMIT 1"
+                );
+                $st->execute([$user]);
+                $row = $st->fetch(\PDO::FETCH_ASSOC);
+            } catch (\Throwable) {
+                return [$empty, 1];
+            }
+            if (!is_array($row) || ($row['status'] ?? '') !== 'active') {
+                $out = 'dncid=0;cid_mode=passthrough;cid=;media=relay;dtmf=1;allow=0;cidmin=0;cidmax=0;dstfmt=as_is';
+                DialHotCache::set($cacheKey, $out, 15);
+                return [$out, 1];
+            }
+            $allow = 1;
+            if (($row['customer_status'] ?? '') !== '' && ($row['customer_status'] ?? '') !== 'active') {
+                $allow = 0;
+            }
+            $dncid = max(0, (int) ($row['dnc_group_id'] ?? 0));
+            $mode = strtolower(trim((string) ($row['caller_id_mode'] ?? '')));
+            $cid = trim((string) ($row['caller_id'] ?? ''));
+            if ($mode === '' || $mode === 'auto') {
+                $mode = $cid !== '' ? 'fixed' : 'passthrough';
+            }
+            if (!in_array($mode, ['passthrough', 'fixed', 'display_name'], true)) {
+                $mode = 'passthrough';
+            }
+            try {
+                $media = MediaPolicy::resolve(
+                    isset($row['media_policy']) ? (string) $row['media_policy'] : null,
+                    $pdo
+                );
+            } catch (\Throwable) {
+                $media = 'relay';
+            }
+            if (!in_array($media, ['direct', 'relay', 'record'], true)) {
+                $media = 'relay';
+            }
+            $dtmf = strtolower(trim((string) ($row['dtmf_pass'] ?? 'yes')));
+            $dtmfBit = in_array($dtmf, ['0', 'no', 'false', 'off'], true) ? 0 : 1;
+            $cidmin = max(0, (int) ($row['cid_min_len'] ?? 0));
+            $cidmax = max(0, (int) ($row['cid_max_len'] ?? 0));
+            $dstfmt = DstFormat::wireCode((string) ($row['dst_format'] ?? 'as_is'));
+            $cidDigits = preg_replace('/[^0-9+]/', '', $cid) ?? '';
+            $out = sprintf(
+                'dncid=%d;cid_mode=%s;cid=%s;media=%s;dtmf=%d;allow=%d;cidmin=%d;cidmax=%d;dstfmt=%s',
+                $dncid,
+                $mode,
+                $cidDigits,
+                $media,
+                $dtmfBit,
+                $allow,
+                $cidmin,
+                $cidmax,
+                $dstfmt
+            );
+            DialHotCache::set($cacheKey, $out, 20);
+            return [$out, 1];
+        }
+
+        if ($cmd === 'SIPLIM') {
+            $user = (string) ($parts[1] ?? '');
+            $res = $limits->authorizeSipUser($user);
+            return [$res['allow'] ? 'ALLOW' : ('DENY ' . $res['reason']), $res['allow'] ? 1 : 0];
+        }
+
+        if ($cmd === 'CIDPICK') {
+            $user = (string) ($parts[1] ?? '');
+            $dst = (string) ($parts[2] ?? '');
+            $prep = $invite->prepare($user, $dst !== '' ? $dst : '000');
+            $sipCid = (string) ($prep['fields']['sip_cid'] ?? '');
+            return [$sipCid !== '' ? $sipCid : '', 1];
+        }
+
+        return ['ERR unknown_cmd', 0];
+    };
+}
+
+$running = true;
+if (function_exists('pcntl_async_signals')) {
+    pcntl_async_signals(true);
+}
+
+$workerMain = static function ($server) use (&$running): void {
+    $handle = diald_build_handler();
+    while ($running) {
+        $read = [$server];
+        $write = null;
+        $except = null;
+        $n = @stream_select($read, $write, $except, 1);
+        if ($n === false || $n === 0) {
+            continue;
+        }
+        $conn = @stream_socket_accept($server, 0);
+        if ($conn === false) {
+            continue;
+        }
+        stream_set_timeout($conn, 2);
+        $req = fgets($conn, 4096);
+        if ($req === false) {
+            fclose($conn);
+            continue;
+        }
+        try {
+            [$payload, $ok] = $handle($req);
+        } catch (\Throwable $e) {
+            $payload = 'ERR ' . substr($e->getMessage(), 0, 120);
+            $ok = 0;
+        }
+        $prefix = $ok ? 'OK ' : 'ERR ';
+        fwrite($conn, $prefix . str_replace(["\r", "\n"], ['', ''], $payload) . "\n");
+        fclose($conn);
+    }
+};
+
+if (!function_exists('pcntl_fork') || $workers <= 1) {
+    $workerMain($server);
+} else {
+    $pids = [];
+    for ($i = 0; $i < $workers; $i++) {
+        $pid = pcntl_fork();
+        if ($pid === -1) {
+            fwrite(STDERR, "diald fork failed\n");
+            continue;
+        }
+        if ($pid === 0) {
+            if (function_exists('pcntl_signal')) {
+                pcntl_signal(SIGTERM, static function () use (&$running): void {
+                    $running = false;
+                });
+                pcntl_signal(SIGINT, static function () use (&$running): void {
+                    $running = false;
+                });
+            }
+            $workerMain($server);
+            exit(0);
+        }
+        $pids[] = $pid;
+    }
+    if (function_exists('pcntl_signal')) {
+        pcntl_signal(SIGTERM, static function () use (&$running, $pids): void {
+            $running = false;
+            foreach ($pids as $p) {
+                @posix_kill($p, SIGTERM);
+            }
+        });
+        pcntl_signal(SIGINT, static function () use (&$running, $pids): void {
+            $running = false;
+            foreach ($pids as $p) {
+                @posix_kill($p, SIGTERM);
+            }
+        });
+    }
+    while ($running) {
+        $exited = pcntl_wait($status);
+        if ($exited > 0 && $running) {
+            // restart one worker
+            $pid = pcntl_fork();
+            if ($pid === 0) {
+                $workerMain($server);
+                exit(0);
+            }
+            if ($pid > 0) {
+                $pids[] = $pid;
+            }
+        }
+        usleep(100000);
+    }
+    foreach ($pids as $p) {
+        @posix_kill($p, SIGTERM);
+    }
+}
+
+@fclose($server);
+@unlink($sock);
+fwrite(STDERR, "diald stopped\n");
+exit(0);

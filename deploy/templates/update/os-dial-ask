@@ -1,0 +1,62 @@
+#!/bin/bash
+# Thin OpenSIPS dial helper client -> ownswitch diald (warm PHP), with PHP CLI fallback.
+set -u
+SOCK="${OWNSWITCH_DIALD_SOCK:-/run/ownswitch/diald.sock}"
+ENV_FILE="${OWNSWITCH_ENV_FILE:-/etc/ownswitch/ownswitch.env}"
+ROOT="${OWNSWITCH_ROOT:-/opt/ownswitch/current}"
+PHP_BIN="${OWNSWITCH_PHP_BIN:-/usr/bin/php}"
+PHP_OPTS="-d opcache.enable_cli=1 -d opcache.validate_timestamps=1 -d memory_limit=128M"
+
+if [[ $# -lt 1 ]]; then
+  echo "usage: os-dial-ask INVITE|GATE|PROFILE|SIPLIM|CIDPICK ..." >&2
+  exit 1
+fi
+CMD="$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]')"
+shift || true
+REQ="$CMD"
+for a in "$@"; do
+  REQ="$REQ $a"
+done
+
+if [[ -S "$SOCK" ]]; then
+  OUT=""
+  if command -v nc >/dev/null 2>&1; then
+    OUT="$(printf '%s\n' "$REQ" | nc -U -w 2 "$SOCK" 2>/dev/null)" || OUT=""
+  elif command -v socat >/dev/null 2>&1; then
+    OUT="$(printf '%s\n' "$REQ" | socat -T2 - "UNIX-CONNECT:$SOCK" 2>/dev/null)" || OUT=""
+  fi
+  OUT="$(printf '%s' "$OUT" | tr -d '\r' | head -n 1)"
+  if [[ -n "$OUT" ]]; then
+    if [[ "$OUT" == OK\ * ]]; then
+      printf '%s\n' "${OUT#OK }"
+      exit 0
+    fi
+    if [[ "$OUT" == ERR\ * ]]; then
+      printf '%s\n' "${OUT#ERR }"
+      case "$CMD" in
+        GATE|PROFILE|CIDPICK|PING) exit 0 ;;
+        *) exit 1 ;;
+      esac
+    fi
+  fi
+fi
+
+script=""
+case "$CMD" in
+  INVITE) script="bin/dial-invite.php" ;;
+  GATE) script="bin/dial-trunk-gate.php" ;;
+  PROFILE) script="bin/dial-sip-profile.php" ;;
+  SIPLIM) script="bin/dial-sip-limit-check.php" ;;
+  CIDPICK) script="bin/dial-callerid-pick.php" ;;
+  *) echo "ERR unknown"; exit 1 ;;
+esac
+path="$ROOT/$script"
+[[ -f "$path" ]] || path="/opt/ownswitch-src/$script"
+RC=0
+OUT="$(OWNSWITCH_ENV_FILE="$ENV_FILE" $PHP_BIN $PHP_OPTS "$path" "$@" 2>/dev/null)" || RC=$?
+LINE="$(printf '%s\n' "$OUT" | awk 'NF{p=$0} END{print p}')"
+[[ -n "$LINE" ]] && printf '%s\n' "$LINE"
+case "$CMD" in
+  GATE|PROFILE|CIDPICK) exit 0 ;;
+  *) exit "$RC" ;;
+esac

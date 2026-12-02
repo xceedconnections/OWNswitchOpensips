@@ -596,7 +596,7 @@ if [[ -z "${OPENSIPS_SIP_PROFILE_ROUTE:-}" ]]; then
 		return;
 	}
 	$var(prof_out) = NULL;
-	if (!exec("env OWNSWITCH_ENV_FILE=/etc/ownswitch/ownswitch.env @@PHP_DIAL@@ '"${_prof_script}"' $var(prof_user)", , $var(prof_out))) {
+	if (!exec("/usr/local/sbin/os-dial-ask PROFILE $var(prof_user)", , $var(prof_out))) {
 		return;
 	}
 	if ($var(prof_out) == NULL || $(var(prof_out){s.len}) < 5) {

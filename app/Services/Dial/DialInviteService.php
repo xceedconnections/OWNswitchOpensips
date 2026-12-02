@@ -143,6 +143,14 @@ final class DialInviteService
     /** @return array<string,mixed>|null */
     private function loadAccount(string $user): ?array
     {
+        $cacheKey = 'acct:' . strtolower($user);
+        $cached = DialHotCache::get($cacheKey);
+        if (is_array($cached)) {
+            return $cached;
+        }
+        if ($cached === false) {
+            return null;
+        }
         try {
             $st = $this->pdo->prepare(
                 "SELECT s.id, s.customer_id, s.routing_plan_id, s.dnc_group_id, s.caller_id_mode, s.caller_id,
@@ -159,8 +167,10 @@ final class DialInviteService
             return null;
         }
         if (!is_array($row) || ($row['status'] ?? '') !== 'active') {
+            DialHotCache::set($cacheKey, false, 10);
             return null;
         }
+        DialHotCache::set($cacheKey, $row, 20);
         return $row;
     }
 
@@ -215,6 +225,11 @@ final class DialInviteService
         if ($sipId <= 0) {
             return false;
         }
+        $cacheKey = 'cli:' . $sipId;
+        $cached = DialHotCache::get($cacheKey);
+        if ($cached === 0 || $cached === 1) {
+            return $cached === 1;
+        }
         try {
             $st = $this->pdo->prepare(
                 'SELECT 1 FROM sip_account_cli_restrictions a
@@ -222,9 +237,11 @@ final class DialInviteService
                  WHERE a.sip_account_id = ? LIMIT 1'
             );
             $st->execute([$sipId]);
-            return (bool) $st->fetchColumn();
+            $hit = (bool) $st->fetchColumn();
         } catch (\Throwable) {
             return false;
         }
+        DialHotCache::set($cacheKey, $hit ? 1 : 0, 30);
+        return $hit;
     }
 }

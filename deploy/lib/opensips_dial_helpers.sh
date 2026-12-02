@@ -9,6 +9,18 @@ _trunk_gate_script="/opt/ownswitch/current/bin/dial-trunk-gate.php"
 [[ -f "${_trunk_gate_script}" ]] || _trunk_gate_script="/opt/ownswitch-src/bin/dial-trunk-gate.php"
 _cli_script="/opt/ownswitch/current/bin/cli-restrict-check.php"
 [[ -f "${_cli_script}" ]] || _cli_script="/opt/ownswitch-src/bin/cli-restrict-check.php"
+_sip_lim_script="/opt/ownswitch/current/bin/dial-sip-limit-check.php"
+[[ -f "${_sip_lim_script}" ]] || _sip_lim_script="/opt/ownswitch-src/bin/dial-sip-limit-check.php"
+_cid_script="/opt/ownswitch/current/bin/dial-callerid-pick.php"
+[[ -f "${_cid_script}" ]] || _cid_script="/opt/ownswitch-src/bin/dial-callerid-pick.php"
+# Prefer warm diald client (falls back to php CLI if daemon down)
+_dial_ask="/usr/local/sbin/os-dial-ask"
+[[ -x "${_dial_ask}" ]] || _dial_ask="/opt/ownswitch/current/bin/os-dial-ask"
+[[ -x "${_dial_ask}" ]] || _dial_ask="/opt/ownswitch-src/deploy/templates/update/os-dial-ask"
+_use_dial_ask=0
+if [[ -x "${_dial_ask}" ]]; then
+  _use_dial_ask=1
+fi
 
 # --- prepare_customer_dial: one fork (rewrite + rate/PP + SIP limits + SIP CID + flags) ---
 if [[ -z "${OPENSIPS_PREPARE_DIAL_ROUTE:-}" ]]; then
@@ -37,7 +49,7 @@ if [[ -z "${OPENSIPS_PREPARE_DIAL_ROUTE:-}" ]]; then
 	$acc_extra(ip) = $si;
 	$var(prep_out) = NULL;
 	$avp(os_rplan) = 0;
-	if (!exec("env OWNSWITCH_ENV_FILE=/etc/ownswitch/ownswitch.env @@PHP_DIAL@@ @@INVITE@@ $var(prep_user) $rU", , $var(prep_out))) {
+	if (!exec("@@DIAL_INVITE_EXEC@@ $var(prep_user) $rU", , $var(prep_out))) {
 		if ($var(prep_out) =~ "payment_required") {
 			xlog("L_WARN", "Payment Required user=$var(prep_user)\n");
 			send_reply(402, "Payment Required");
@@ -184,7 +196,7 @@ if [[ -z "${OPENSIPS_SIP_LIMIT_ROUTE:-}" ]]; then
 	if ($var(lim_user) == NULL || $(var(lim_user){s.len}) == 0) {
 		return;
 	}
-	if (!exec("env OWNSWITCH_ENV_FILE=/etc/ownswitch/ownswitch.env @@PHP_DIAL@@ @@SIP_LIM@@ $var(lim_user)")) {
+	if (!exec("@@DIAL_SIPLIM_EXEC@@ $var(lim_user)")) {
 		xlog("L_WARN", "SIP Congestion user=$var(lim_user) from=$si (channels/CPS)\n");
 		acc_db_request("503 Congestion", "acc");
 		send_reply(503, "Congestion");
@@ -223,7 +235,7 @@ if [[ -z "${OPENSIPS_CALLERID_ROUTE:-}" ]]; then
 			$var(cid_dst) = $rU;
 		}
 		$var(cid_out) = NULL;
-		if (!exec("env OWNSWITCH_ENV_FILE=/etc/ownswitch/ownswitch.env @@PHP_DIAL@@ @@CID@@ $var(cid_user) $var(cid_dst)", , $var(cid_out))) {
+		if (!exec("@@DIAL_CID_EXEC@@ $var(cid_user) $var(cid_dst)", , $var(cid_out))) {
 			return;
 		}
 		$var(cid_cli) = $(var(cid_out){re.subst,/[^0-9+]//g});
@@ -286,7 +298,7 @@ if [[ -z "${OPENSIPS_TRUNK_GATE_ROUTE:-}" ]]; then
 		$var(gate_dst) = $dlg_val(os_pp) + $var(gate_dst);
 	}
 	$var(gate_out) = NULL;
-	if (!exec("env OWNSWITCH_ENV_FILE=/etc/ownswitch/ownswitch.env @@PHP_DIAL@@ @@TRUNK_GATE@@ $var(gate_user) $var(gate_dst) $var(tid) $var(tcidg)", , $var(gate_out))) {
+	if (!exec("@@DIAL_GATE_EXEC@@ $var(gate_user) $var(gate_dst) $var(tid) $var(tcidg)", , $var(gate_out))) {
 		$var(gate_out) = "DENY_TRUNK exec_failed";
 	}
 	if ($var(gate_out) =~ "DENY_USER") {
@@ -415,7 +427,7 @@ if [[ -z "${OPENSIPS_CLI_RESTRICT_ROUTE:-}" ]]; then
 	if ($var(cli_digits) == NULL || $(var(cli_digits){s.len}) < 3) {
 		return;
 	}
-	if (!exec("env OWNSWITCH_ENV_FILE=/etc/ownswitch/ownswitch.env @@PHP_DIAL@@ @@CLI@@ $var(cli_user) $var(cli_digits)")) {
+	if (!exec("@@DIAL_CLI_EXEC@@ $var(cli_user) $var(cli_digits)")) {
 		xlog("L_WARN", "CLI restricted user=$var(cli_user) cli=$var(cli_digits)\n");
 		acc_db_request("403 CLI restricted", "acc");
 		send_reply(403, "CLI restricted");
@@ -431,6 +443,21 @@ if [[ -z "${OPENSIPS_CLI_RESTRICT_ROUTE:-}" ]]; then
 fi
 
 
+if (( _use_dial_ask )); then
+  _dial_invite_exec="${_dial_ask} INVITE"
+  _dial_gate_exec="${_dial_ask} GATE"
+  _dial_siplim_exec="${_dial_ask} SIPLIM"
+  _dial_cid_exec="${_dial_ask} CIDPICK"
+  _dial_cli_exec="env OWNSWITCH_ENV_FILE=/etc/ownswitch/ownswitch.env ${_php_dial} ${_cli_script}"
+  log_info "Dial helpers: os-dial-ask → ${_dial_ask} (diald with php fallback)"
+else
+  _dial_invite_exec="env OWNSWITCH_ENV_FILE=/etc/ownswitch/ownswitch.env ${_php_dial} ${_invite_script}"
+  _dial_gate_exec="env OWNSWITCH_ENV_FILE=/etc/ownswitch/ownswitch.env ${_php_dial} ${_trunk_gate_script}"
+  _dial_siplim_exec="env OWNSWITCH_ENV_FILE=/etc/ownswitch/ownswitch.env ${_php_dial} ${_sip_lim_script}"
+  _dial_cid_exec="env OWNSWITCH_ENV_FILE=/etc/ownswitch/ownswitch.env ${_php_dial} ${_cid_script}"
+  _dial_cli_exec="env OWNSWITCH_ENV_FILE=/etc/ownswitch/ownswitch.env ${_php_dial} ${_cli_script}"
+fi
+
 _os_dial_expand() {
   local s="$1"
   s="${s//@@PHP_DIAL@@/${_php_dial}}"
@@ -439,6 +466,11 @@ _os_dial_expand() {
   s="${s//@@CLI@@/${_cli_script}}"
   s="${s//@@CID@@/${_cid_script}}"
   s="${s//@@SIP_LIM@@/${_sip_lim_script}}"
+  s="${s//@@DIAL_INVITE_EXEC@@/${_dial_invite_exec}}"
+  s="${s//@@DIAL_GATE_EXEC@@/${_dial_gate_exec}}"
+  s="${s//@@DIAL_SIPLIM_EXEC@@/${_dial_siplim_exec}}"
+  s="${s//@@DIAL_CID_EXEC@@/${_dial_cid_exec}}"
+  s="${s//@@DIAL_CLI_EXEC@@/${_dial_cli_exec}}"
   printf '%s' "$s"
 }
 OPENSIPS_PREPARE_DIAL_ROUTE="$(_os_dial_expand "${OPENSIPS_PREPARE_DIAL_ROUTE}")"

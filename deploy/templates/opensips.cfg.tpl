@@ -363,8 +363,7 @@ route {
 	create_dialog("BPp");
 	# Prefer digest auth user — $fU may be presented CallerID (ViciDial)
 	route(resolve_os_src);
-	# IP-auth peers skip digest → fill dncid / cid_mode / media from portal
-	route(load_sip_profile);
+	# load_sip_profile already ran above (before local-AOR check) — do not fork again
 	# Keep customer-dialled digits (pre-rewrite) for logs; rating/DNC use rewritten
 	$dlg_val(os_dst_raw) = $rU;
 	# Presented CLI starts as From user; apply_sip_cid replaces with display_name / fixed
@@ -384,10 +383,13 @@ route {
 	route(apply_sip_cid);
 
 	# ACC before prepare/DNC rejects → failed CDRs for unrated / blocked / congestion
-	if (!cgrates_auth()) {
-		xlog("L_WARN", "cgrates_auth failed user=$au to=$rU from=$si (continuing; portal allow_calls enforced)\n");
-	} else {
-		cgrates_acc("cdr|missed");
+	# IP-auth dialers often have empty $au — skip CGRateS auth spam/work (portal allow_calls still enforced)
+	if ($au != NULL && $(au{s.len}) > 0) {
+		if (!cgrates_auth()) {
+			xlog("L_WARN", "cgrates_auth failed user=$au to=$rU from=$si (continuing; portal allow_calls enforced)\n");
+		} else {
+			cgrates_acc("cdr|missed");
+		}
 	}
 	do_accounting("db", "cdr|missed|failed");
 

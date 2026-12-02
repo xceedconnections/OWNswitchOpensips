@@ -39,8 +39,14 @@ final class MediaPolicy
             }
         }
         if ($pdo !== null) {
+            $cacheKey = 'set:default_media_policy';
+            $cached = \Ownswitch\Services\Dial\DialHotCache::get($cacheKey);
+            if (is_string($cached) && in_array($cached, self::CHOICES, true)) {
+                return $cached;
+            }
             $fromSettings = (new SettingsService($pdo))->get('default_media_policy', 'relay');
             if (in_array((string) $fromSettings, self::CHOICES, true)) {
+                \Ownswitch\Services\Dial\DialHotCache::set($cacheKey, (string) $fromSettings, 60);
                 return (string) $fromSettings;
             }
         }

@@ -1,0 +1,34 @@
+# Managed by Ownswitch installer - warm dial helper daemon for OpenSIPS exec hot path.
+[Unit]
+Description=Ownswitch dial helper daemon (diald)
+After=network-online.target mysql.service redis-server.service
+Wants=network-online.target
+ConditionPathExists=@@OWN_OPT@@/current/bin/diald.php
+
+[Service]
+Type=simple
+User=ownswitch
+Group=ownswitch
+WorkingDirectory=@@OWN_OPT@@/current
+EnvironmentFile=@@OWN_ETC@@/ownswitch.env
+Environment=OWNSWITCH_ENV_FILE=@@OWN_ETC@@/ownswitch.env
+Environment=OWNSWITCH_DIALD_SOCK=/run/ownswitch/diald.sock
+Environment=OWNSWITCH_DIALD_WORKERS=4
+RuntimeDirectory=ownswitch
+RuntimeDirectoryMode=0775
+ExecStart=/usr/bin/php -d opcache.enable_cli=1 -d memory_limit=256M @@OWN_OPT@@/current/bin/diald.php
+Restart=always
+RestartSec=2
+TimeoutStopSec=15
+KillSignal=SIGTERM
+StandardOutput=append:@@OWN_LOG@@/diald.log
+StandardError=append:@@OWN_LOG@@/diald.log
+
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=@@OWN_VAR@@ @@OWN_LOG@@ /run/ownswitch
+
+[Install]
+WantedBy=multi-user.target
