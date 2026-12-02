@@ -33,6 +33,8 @@ final class SettingsController extends BaseController
             'smtp_port' => '587',
             'smtp_encryption' => 'tls',
             'email_on_refill_enabled' => '0',
+            'ui_font_size' => 'small',
+            'ui_theme' => 'light',
         ];
         $values = [];
         foreach (SettingsService::SCHEMA as $k => $_) {
@@ -126,8 +128,8 @@ final class SettingsController extends BaseController
             }
             foreach (array_keys($errors) as $ek) {
                 $g = SettingsService::SCHEMA[$ek][3] ?? 'general';
-                if ($g === 'email') {
-                    $activeTab = 'email';
+                if (in_array($g, ['email', 'font'], true)) {
+                    $activeTab = $g;
                     break;
                 }
             }
@@ -183,10 +185,7 @@ final class SettingsController extends BaseController
             }
         }
         $tab = is_string($r->post['active_tab'] ?? null) ? (string) $r->post['active_tab'] : 'general';
-        if ($tab === 'font') {
-            $tab = 'general';
-        }
-        $q = in_array($tab, ['general', 'email'], true) && $tab !== 'general' ? '?tab=' . $tab : '';
+        $q = in_array($tab, ['general', 'email', 'font'], true) && $tab !== 'general' ? '?tab=' . $tab : '';
         return $this->redirect($r, '/settings' . $q, $msg);
     }
 
