@@ -152,18 +152,21 @@ final class TariffCsvService
     }
 
     /**
-     * @param list<array<string,string>> $mapped
+     * @param iterable<array<string,string>> $mapped
      * @param array{initial:?int,subsequent:?int,force?:bool}|null $defaultInc forced or fallback increments
      * @param array<string,string> $fieldDefaults forced values (additional_time, connect_fee, status, effective_from, effective_to)
-     * @return array{ok:bool,errors:list<string>,warnings:list<string>,rows:list<array<string,mixed>>,duplicates:list<string>}
+     * @param callable(array<string,mixed>):void|null $onRow called for each accepted row instead of retaining them all
+     * @return array{ok:bool,errors:list<string>,warnings:list<string>,rows:list<array<string,mixed>>,duplicates:list<string>,row_count:int,source_rows:int}
      */
-    public function previewRows(array $mapped, ?array $defaultInc = null, array $fieldDefaults = []): array
+    public function previewRows(iterable $mapped, ?array $defaultInc = null, array $fieldDefaults = [], int $sampleLimit = 0, ?callable $onRow = null): array
     {
         $errors = [];
         $warnings = [];
         $rows = [];
         $seen = [];
         $duplicates = [];
+        $builtCount = 0;
+        $sourceRows = 0;
         $forceInc = $defaultInc !== null
             && ($defaultInc['initial'] ?? null) !== null
             && ($defaultInc['subsequent'] ?? null) !== null
@@ -172,7 +175,8 @@ final class TariffCsvService
         $this->loadAreaCodes();
         $errorBudget = self::MAX_PREVIEW_ERRORS;
         foreach ($mapped as $i => $assoc) {
-            $lineNo = $i + 2;
+            $sourceRows++;
+            $lineNo = (int) $i + 2;
             // Apply custom "apply to all rows" overrides before validation.
             foreach (['additional_time', 'connect_fee', 'status', 'effective_from', 'effective_to'] as $fk) {
                 if (array_key_exists($fk, $fieldDefaults)) {
@@ -278,7 +282,7 @@ final class TariffCsvService
             if ($destination === '') {
                 $destination = $this->areaNameForPrefix($prefix);
             }
-            $rows[] = [
+            $built = [
                 'prefix' => $prefix,
                 'destination' => $destination,
                 'rate' => $rate,
@@ -291,6 +295,12 @@ final class TariffCsvService
                 'effective_from' => $effFrom ?? '',
                 'effective_to' => $effTo ?? '',
             ];
+            $builtCount++;
+            if ($onRow !== null) {
+                $onRow($built);
+            } elseif ($sampleLimit <= 0 || count($rows) < $sampleLimit) {
+                $rows[] = $built;
+            }
         }
         if ($duplicates !== []) {
             $errors = array_merge($errors, $duplicates);
@@ -306,8 +316,99 @@ final class TariffCsvService
             'errors' => $errors,
             'warnings' => $warnings,
             'rows' => $rows,
+            'row_count' => $builtCount,
+            'source_rows' => $sourceRows,
             'duplicates' => $duplicates,
         ];
+    }
+
+    /**
+     * Validate a large upload one row at a time (keeps a short sample only).
+     *
+     * @param iterable<list<string>> $dataRows
+     * @param list<string> $headers
+     * @param array<string,string> $map
+     * @param array{initial:?int,subsequent:?int,force?:bool}|null $defaultInc
+     * @param array<string,string> $fieldDefaults
+     * @return array{ok:bool,errors:list<string>,warnings:list<string>,rows:list<array<string,mixed>>,duplicates:list<string>,row_count:int,source_rows:int}
+     */
+    public function previewMappedStream(
+        iterable $dataRows,
+        array $headers,
+        array $map,
+        ?array $defaultInc = null,
+        array $fieldDefaults = [],
+        int $sampleLimit = 40
+    ): array {
+        return $this->previewRows(
+            SpreadsheetReader::mapIterable($headers, $dataRows, $map),
+            $defaultInc,
+            $fieldDefaults,
+            $sampleLimit
+        );
+    }
+
+    /**
+     * Stream a mapped upload straight into batched upserts. Rolls back if validation fails.
+     *
+     * @param iterable<list<string>> $dataRows
+     * @param list<string> $headers
+     * @param array<string,string> $map
+     * @param array{initial:?int,subsequent:?int,force?:bool}|null $defaultInc
+     * @param array<string,string> $fieldDefaults
+     */
+    public function importMappedStream(
+        string $kind,
+        int $ownerId,
+        iterable $dataRows,
+        array $headers,
+        array $map,
+        int $actorUserId,
+        ?array $defaultInc = null,
+        array $fieldDefaults = [],
+        ?int $planPrefixId = null
+    ): int {
+        @set_time_limit(0);
+        $batch = [];
+        $count = 0;
+        $this->db->beginTransaction();
+        try {
+            $preview = $this->previewRows(
+                SpreadsheetReader::mapIterable($headers, $dataRows, $map),
+                $defaultInc,
+                $fieldDefaults,
+                1,
+                function (array $row) use (&$batch, &$count, $kind, $ownerId, $planPrefixId): void {
+                    $batch[] = $row;
+                    if (count($batch) >= 400) {
+                        $count += $kind === 'carrier'
+                            ? $this->bulkUpsertCarrier($ownerId, $batch)
+                            : $this->bulkUpsertCustomer($ownerId, $batch, $planPrefixId);
+                        $batch = [];
+                    }
+                }
+            );
+            if (!$preview['ok']) {
+                throw new RuntimeException('CSV validation failed: ' . implode('; ', array_slice($preview['errors'], 0, 8)));
+            }
+            if ($batch !== []) {
+                $count += $kind === 'carrier'
+                    ? $this->bulkUpsertCarrier($ownerId, $batch)
+                    : $this->bulkUpsertCustomer($ownerId, $batch, $planPrefixId);
+            }
+            if ($count === 0) {
+                throw new RuntimeException('No valid rows to import.');
+            }
+            if ($kind === 'customer') {
+                (new RatePlanRepository($this->db))->createVersion($ownerId, $actorUserId ?: null);
+            }
+            $this->logBatch($kind, $ownerId, $actorUserId, $count);
+            $this->db->commit();
+            return $count;
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
     }
 
     /**

@@ -109,14 +109,175 @@ final class SpreadsheetReader
         }
         $headers = array_map(static fn ($h) => trim((string) $h), $header);
         $rows = [];
+        foreach (self::yieldCsvRows($fh, $delimiter) as $data) {
+            $rows[] = $data;
+        }
+        fclose($fh);
+        return self::finish($headers, $rows);
+    }
+
+    /**
+     * Count + sample a CSV without holding every row (large provider rate lists).
+     *
+     * @return array{headers:list<string>,row_count:int,sample:list<list<string>>,error:?string,header_is_data:bool}
+     */
+    public static function inspectCsv(string $path): array
+    {
+        $opened = self::openCsv($path);
+        if ($opened['error'] !== null) {
+            return ['headers' => [], 'row_count' => 0, 'sample' => [], 'error' => $opened['error'], 'header_is_data' => false];
+        }
+        $fh = $opened['handle'];
+        $header = fgetcsv($fh, 0, $opened['delimiter']);
+        if ($header === false) {
+            fclose($fh);
+            return ['headers' => [], 'row_count' => 0, 'sample' => [], 'error' => 'Empty CSV.', 'header_is_data' => false];
+        }
+        $headers = array_map(static fn ($h) => trim((string) $h), $header);
+        $headerIsData = self::headerLooksLikeData($headers);
+        $sample = [];
+        $count = 0;
+        if ($headerIsData) {
+            $count = 1;
+            $sample[] = $headers;
+            $headers = self::syntheticHeaders(count($headers));
+        }
+        foreach (self::yieldCsvRows($fh, $opened['delimiter']) as $data) {
+            $count++;
+            if (count($sample) < 5) {
+                $sample[] = $data;
+            }
+        }
+        fclose($fh);
+        if ($headerIsData && $sample !== []) {
+            // First sample slot is the original first row; keep only 5 data rows.
+            $sample = array_slice($sample, 0, 5);
+        }
+        return [
+            'headers' => $headers,
+            'row_count' => $count,
+            'sample' => $sample,
+            'error' => null,
+            'header_is_data' => $headerIsData,
+        ];
+    }
+
+    /**
+     * Stream data rows (header already consumed / synthesized by the caller via inspect).
+     *
+     * @return \Generator<int,list<string>>
+     */
+    public static function iterateCsv(string $path, bool $headerIsData = false): \Generator
+    {
+        $opened = self::openCsv($path);
+        if ($opened['error'] !== null) {
+            throw new \RuntimeException($opened['error']);
+        }
+        $fh = $opened['handle'];
+        $header = fgetcsv($fh, 0, $opened['delimiter']);
+        if ($header === false) {
+            fclose($fh);
+            return;
+        }
+        if ($headerIsData) {
+            yield array_map(static fn ($c) => trim((string) $c), $header);
+        }
+        try {
+            yield from self::yieldCsvRows($fh, $opened['delimiter']);
+        } finally {
+            fclose($fh);
+        }
+    }
+
+    /**
+     * @param list<string> $headers
+     * @param iterable<list<string>> $rows
+     * @param array<string,string> $map
+     * @return \Generator<int,array<string,string>>
+     */
+    public static function mapIterable(array $headers, iterable $rows, array $map): \Generator
+    {
+        $idx = [];
+        foreach ($headers as $i => $h) {
+            $idx[strtolower(trim((string) $h))] = $i;
+        }
+        foreach ($rows as $row) {
+            $assoc = [];
+            foreach ($map as $field => $src) {
+                $src = trim((string) $src);
+                if ($src === '') {
+                    $assoc[$field] = '';
+                    continue;
+                }
+                $i = $idx[strtolower($src)] ?? null;
+                $assoc[$field] = $i === null ? '' : trim((string) ($row[$i] ?? ''));
+            }
+            yield $assoc;
+        }
+    }
+
+    /**
+     * @return array{handle?:resource,delimiter:string,error:?string}
+     */
+    private static function openCsv(string $path): array
+    {
+        $fh = fopen($path, 'rb');
+        if ($fh === false) {
+            return ['delimiter' => ',', 'error' => 'Unable to open CSV.'];
+        }
+        $probe = fread($fh, 8192);
+        if ($probe === false || $probe === '') {
+            fclose($fh);
+            return ['delimiter' => ',', 'error' => 'Empty CSV.'];
+        }
+        if (str_starts_with($probe, "\xEF\xBB\xBF")) {
+            $probe = substr($probe, 3);
+        }
+        $delimiter = self::delimiter($probe);
+        rewind($fh);
+        $bom = fread($fh, 3);
+        if ($bom !== "\xEF\xBB\xBF") {
+            rewind($fh);
+        }
+        return ['handle' => $fh, 'delimiter' => $delimiter, 'error' => null];
+    }
+
+    /**
+     * @param resource $fh
+     * @return \Generator<int,list<string>>
+     */
+    private static function yieldCsvRows($fh, string $delimiter): \Generator
+    {
         while (($data = fgetcsv($fh, 0, $delimiter)) !== false) {
             if ($data === [null] || (count($data) === 1 && trim((string) $data[0]) === '')) {
                 continue;
             }
-            $rows[] = array_map(static fn ($c) => trim((string) $c), $data);
+            yield array_map(static fn ($c) => trim((string) $c), $data);
         }
-        fclose($fh);
-        return self::finish($headers, $rows);
+    }
+
+    /** @param list<string> $headers */
+    private static function headerLooksLikeData(array $headers): bool
+    {
+        foreach ($headers as $h) {
+            if (preg_match('/[A-Za-z]/', $h)) {
+                return false;
+            }
+        }
+        $first = trim($headers[0] ?? '');
+        $digits = preg_replace('/\D+/', '', $first) ?? '';
+        return $digits !== '' && strlen($digits) >= 2;
+    }
+
+    /** @return list<string> */
+    private static function syntheticHeaders(int $width): array
+    {
+        $labels = ['code', 'name', 'notes'];
+        $synth = [];
+        for ($i = 0; $i < max(1, $width); $i++) {
+            $synth[] = $labels[$i] ?? ('column_' . ($i + 1));
+        }
+        return $synth;
     }
 
     /**
@@ -373,7 +534,7 @@ final class SpreadsheetReader
     public static function guessMap(array $fields, array $headers): array
     {
         $aliases = [
-            'prefix' => ['prefix', 'prefixes', 'dialcode', 'dial_code', 'code', 'destinationcode', 'dst', 'npa', 'npaxx'],
+            'prefix' => ['prefix', 'prefixes', 'dialcode', 'dial_code', 'code', 'destinationcode', 'dst', 'npa', 'npaxx', 'npanxx', 'npa_nxx'],
             'code' => ['code', 'area_code', 'areacode', 'area', 'npa', 'prefix', 'dial_code', 'dialcode'],
             'name' => ['name', 'description', 'city', 'destination', 'region', 'location', 'desc'],
             'notes' => ['notes', 'note', 'comment', 'comments', 'remarks'],

@@ -176,7 +176,9 @@ final class TariffImportController extends BaseController
             ], 422);
         }
         try {
-            $data = ImportUploadStore::load($token);
+            $headers = ImportUploadStore::headers($token);
+            $sample = ImportUploadStore::sample($token, 5);
+            $storedCount = ImportUploadStore::rowCount($token);
         } catch (\Throwable $e) {
             return $this->view('tariffs/import', $vars + [
                 'step' => 'upload',
@@ -195,10 +197,10 @@ final class TariffImportController extends BaseController
                     'step' => 'map',
                     'flash' => 'Map the required field: ' . (TariffCsvService::IMPORT_FIELDS[$req] ?? $req),
                     'token' => $token,
-                    'headers' => $data['headers'],
+                    'headers' => $headers,
                     'map' => $map,
-                    'sample' => array_slice($data['rows'], 0, 5),
-                    'row_count' => count($data['rows']),
+                    'sample' => $sample,
+                    'row_count' => $storedCount,
                     'preview' => null,
                 ], 422);
             }
@@ -208,46 +210,52 @@ final class TariffImportController extends BaseController
             foreach (array_keys($fieldDefaults) as $fk) {
                 $map[$fk] = '';
             }
-            $preview = (new TariffCsvService($this->db()))->previewMapped(
-                $kind,
-                $ownerId,
-                $data['headers'],
-                $data['rows'],
+            $svc = new TariffCsvService($this->db());
+            // Stream rows — a 200k+ rate file must not be json_decoded into one array.
+            $preview = $svc->previewMappedStream(
+                ImportUploadStore::iterate($token),
+                $headers,
                 $map,
                 $defaultInc,
-                $fieldDefaults
+                $fieldDefaults,
+                40
             );
         } catch (\Throwable $e) {
             return $this->view('tariffs/import', $vars + [
                 'step' => 'map',
                 'flash' => 'Preview failed: ' . $e->getMessage(),
                 'token' => $token,
-                'headers' => $data['headers'],
+                'headers' => $headers,
                 'map' => $map,
-                'sample' => array_slice($data['rows'], 0, 5),
-                'row_count' => count($data['rows']),
+                'sample' => $sample,
+                'row_count' => $storedCount,
                 'preview' => null,
             ], 500);
         }
+        $rowCount = (int) ($preview['source_rows'] ?? $storedCount);
         if ($commit) {
             if (!$preview['ok']) {
                 return $this->view('tariffs/import', $vars + [
                     'step' => 'preview',
                     'flash' => 'Validation failed.',
                     'token' => $token,
-                    'headers' => $data['headers'],
+                    'headers' => $headers,
                     'map' => $map,
-                    'sample' => array_slice($data['rows'], 0, 5),
-                    'row_count' => count($data['rows']),
+                    'sample' => $sample,
+                    'row_count' => $rowCount,
                     'preview' => $preview,
                 ], 422);
             }
             try {
-                $n = (new TariffCsvService($this->db()))->importRows(
+                $n = (new TariffCsvService($this->db()))->importMappedStream(
                     $kind,
                     $ownerId,
-                    $preview['rows'],
+                    ImportUploadStore::iterate($token),
+                    $headers,
+                    $map,
                     (int) ($this->user($r)['id'] ?? 0),
+                    $defaultInc,
+                    $fieldDefaults,
                     $kind === 'customer' ? ($planPrefixId > 0 ? $planPrefixId : null) : null
                 );
                 ImportUploadStore::forget($token);
@@ -272,10 +280,10 @@ final class TariffImportController extends BaseController
                     'step' => 'map',
                     'flash' => 'Import failed: ' . $e->getMessage(),
                     'token' => $token,
-                    'headers' => $data['headers'],
+                    'headers' => $headers,
                     'map' => $map,
-                    'sample' => array_slice($data['rows'], 0, 5),
-                    'row_count' => count($data['rows']),
+                    'sample' => $sample,
+                    'row_count' => $rowCount,
                     'preview' => null,
                 ], 422);
             }
@@ -286,20 +294,21 @@ final class TariffImportController extends BaseController
                 ? ' · plan prefix #' . $planPrefixId
                 : ' · base plan (no plan prefix)';
         }
+        $ready = (int) ($preview['row_count'] ?? count($preview['rows']));
         $flash = $preview['ok']
             ? 'Validation OK — review then commit into ' . $targetLabel . '.'
             : 'Validation failed.';
-        if ($preview['ok'] && count($preview['rows']) > 50000) {
-            $flash .= ' Large file (' . number_format(count($preview['rows'])) . ' rows) — commit may take a few minutes.';
+        if ($preview['ok'] && $ready > 50000) {
+            $flash .= ' Large file (' . number_format($ready) . ' rows) — commit may take a few minutes.';
         }
         return $this->view('tariffs/import', $vars + [
             'step' => 'preview',
             'flash' => $flash,
             'token' => $token,
-            'headers' => $data['headers'],
+            'headers' => $headers,
             'map' => $map,
-            'sample' => array_slice($data['rows'], 0, 5),
-            'row_count' => count($data['rows']),
+            'sample' => $sample,
+            'row_count' => $rowCount,
             'preview' => $preview,
         ]);
     }

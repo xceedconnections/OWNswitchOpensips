@@ -273,7 +273,7 @@ $exportHref = $hasOwner
             <input type="hidden" name="mode_<?= e($fkey) ?>" value="<?= e($modeOf($fkey)) ?>">
             <input type="hidden" name="custom_<?= e($fkey) ?>" value="<?= e($customOf($fkey)) ?>">
         <?php endforeach; ?>
-        <p class="text-success">Ready to import <?= e((string) count($preview['rows'])) ?> row(s) into <?= e($ownerName !== '' ? $ownerName : $ownerLabel) ?>
+        <p class="text-success">Ready to import <?= e((string) (int) ($preview['row_count'] ?? count($preview['rows']))) ?> row(s) into <?= e($ownerName !== '' ? $ownerName : $ownerLabel) ?>
             · increment <?= e($incrementMode === 'custom' ? $customIncrement : ($incrementMode === 'csv' ? 'from CSV' : $incrementMode)) ?>.</p>
         <button class="btn btn-success btn-sm me-2" type="submit" data-once>Commit import</button>
         <button class="btn btn-outline-secondary btn-sm" type="submit" formaction="<?= e(url('/tariffs/import/preview')) ?>">Back to mapping</button>
