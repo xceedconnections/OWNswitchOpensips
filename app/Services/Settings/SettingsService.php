@@ -12,7 +12,8 @@ final class SettingsService
 {
     /**
      * key => [label, type, help, group].
-     * Groups: general | email. Only these keys are editable.
+     * Groups: general | email | font. Only SCHEMA keys are editable server-side.
+     * The font group is a client-side appearance pane (theme + font size).
      */
     public const SCHEMA = [
         'default_currency'            => ['Default currency', 'text', '3-letter ISO code', 'general'],
@@ -68,6 +69,7 @@ final class SettingsService
         return [
             'general' => 'General',
             'email' => 'Email',
+            'font' => 'Font setting',
         ];
     }
 

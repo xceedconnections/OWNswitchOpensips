@@ -2,7 +2,7 @@
 /** @var array $schema @var array $values @var array<string,string> $errors @var ?string $logoUrl @var array<string,string> $codecOptions @var bool $smtpPasswordSet @var string $activeTab */
 $codecOptions = $codecOptions ?? [];
 $smtpPasswordSet = !empty($smtpPasswordSet);
-$activeTab = in_array(($activeTab ?? 'general'), ['general', 'email'], true) ? $activeTab : 'general';
+$activeTab = in_array(($activeTab ?? 'general'), ['general', 'email', 'font'], true) ? $activeTab : 'general';
 $groups = \Ownswitch\Services\Settings\SettingsService::groups();
 
 $renderField = static function (string $key, array $meta, array $values, array $errors, array $codecOptions, bool $smtpPasswordSet): void {
@@ -148,9 +148,32 @@ $renderField = static function (string $key, array $meta, array $values, array $
                     $renderField($key, $meta, $values, $errors, $codecOptions, $smtpPasswordSet);
                 endforeach; ?>
             </div>
+
+            <div class="tab-pane fade<?= $activeTab === 'font' ? ' show active' : '' ?>" id="pane-font" role="tabpanel" aria-labelledby="tab-font">
+                <p class="text-muted small mb-3">Appearance preferences apply to the whole portal in this browser. Changes take effect immediately (no Save needed).</p>
+                <div class="os-font-setting-grid" data-os-appearance>
+                    <div class="os-pref-card">
+                        <h2>Font size</h2>
+                        <p>Small is the compact default. Large restores the previous, bigger portal scale.</p>
+                        <div class="os-pref-choices" role="group" aria-label="Font size">
+                            <button type="button" class="os-pref-choice" data-os-font-size="small">Small</button>
+                            <button type="button" class="os-pref-choice" data-os-font-size="large">Large</button>
+                        </div>
+                    </div>
+                    <div class="os-pref-card">
+                        <h2>Theme</h2>
+                        <p>Bluish light or dark palette across navigation, pages, cards, forms, and tables.</p>
+                        <div class="os-pref-choices" role="group" aria-label="Theme">
+                            <button type="button" class="os-pref-choice" data-os-theme="light">Light</button>
+                            <button type="button" class="os-pref-choice" data-os-theme="dark">Dark</button>
+                        </div>
+                    </div>
+                </div>
+                <p class="os-pref-note mb-0">Stored in this browser only. Other devices keep their own choice.</p>
+            </div>
         </div>
     </div>
-    <div class="border-top px-3 px-md-4 py-3 bg-light rounded-bottom">
+    <div class="border-top px-3 px-md-4 py-3 bg-light rounded-bottom" id="settings-save-bar"<?= $activeTab === 'font' ? ' hidden' : '' ?>>
         <button class="btn btn-primary" type="submit" data-once><i class="bi bi-check2 me-1"></i>Save settings</button>
     </div>
 </form>
@@ -159,9 +182,23 @@ $renderField = static function (string $key, array $meta, array $values, array $
     var form = document.getElementById('settings-form');
     if (!form) return;
     var tabInput = document.getElementById('active_tab');
+    var saveBar = document.getElementById('settings-save-bar');
+    form.addEventListener('submit', function (ev) {
+        if (tabInput && tabInput.value === 'font') {
+            ev.preventDefault();
+        }
+    });
     form.querySelectorAll('[data-tab]').forEach(function (btn) {
         btn.addEventListener('shown.bs.tab', function () {
-            if (tabInput) tabInput.value = btn.getAttribute('data-tab') || 'general';
+            var tab = btn.getAttribute('data-tab') || 'general';
+            if (tabInput) tabInput.value = tab;
+            if (saveBar) saveBar.hidden = tab === 'font';
+            try {
+                var url = new URL(window.location.href);
+                if (tab === 'general') { url.searchParams.delete('tab'); }
+                else { url.searchParams.set('tab', tab); }
+                window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+            } catch (e) {}
         });
     });
     var provider = document.getElementById('smtp_provider');
