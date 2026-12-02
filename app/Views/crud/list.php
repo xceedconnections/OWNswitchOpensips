@@ -2,8 +2,11 @@
 /**
  * @var string $title @var string $base @var string $singular @var string $plural
  * @var list<array<string,mixed>> $fields @var array $result @var string $q @var array $filters @var bool $canWrite @var string $emptyHint @var array $query
+ * @var string $sort @var string $dir
  */
 $cols = array_values(array_filter($fields, static fn ($f) => !empty($f['list'])));
+$sort = is_string($sort ?? null) ? (string) $sort : (is_string($query['sort'] ?? null) ? (string) $query['sort'] : 'id');
+$dir = strtolower((string) ($dir ?? ($query['dir'] ?? 'desc'))) === 'asc' ? 'asc' : 'desc';
 $cell = static function (array $f, mixed $v): string {
     if ($v === null || $v === '') {
         return '<span class="text-muted">—</span>';
@@ -179,6 +182,8 @@ $showBulk = ($bulkDelete || $bulkRateUpdate || $bulkPrefixUpdate) && $canWrite;
 $ownerFilter = $ownerFilter ?? null;
 ?>
 <form method="get" class="os-toolbar row g-2 align-items-end" action="<?= e(url($base)) ?>">
+    <input type="hidden" name="sort" value="<?= e($sort) ?>">
+    <input type="hidden" name="dir" value="<?= e($dir) ?>">
     <div class="col-12 col-md-4">
         <label class="form-label small mb-1" for="q">Search</label>
         <div class="input-group input-group-sm">
@@ -267,8 +272,8 @@ $ownerFilter = $ownerFilter ?? null;
                         <?php if ($showBulk): ?>
                             <th scope="col"><input type="checkbox" class="form-check-input" id="os-bulk-all" aria-label="Select all"></th>
                         <?php endif; ?>
-                        <?php if (!$hideIdColumn): ?><th scope="col" class="os-col-id">ID</th><?php endif; ?>
-                        <?php foreach ($cols as $c): ?><th scope="col"><?= e($c['label']) ?></th><?php endforeach; ?>
+                        <?php if (!$hideIdColumn): ?><th scope="col" class="os-col-id"><?= sort_link($base, $query, 'id', 'ID', $sort, $dir) ?></th><?php endif; ?>
+                        <?php foreach ($cols as $c): ?><th scope="col"><?= sort_link($base, $query, (string) $c['name'], (string) $c['label'], $sort, $dir) ?></th><?php endforeach; ?>
                         <th scope="col" class="os-col-actions">Actions</th>
                     </tr>
                 </thead>

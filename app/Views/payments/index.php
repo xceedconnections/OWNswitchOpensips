@@ -1,6 +1,10 @@
 <?php
 /** @var array $result @var array $customers @var string $customer_id @var bool $canWrite @var bool $isCustomer @var array $query */
 $isCustomer = !empty($isCustomer);
+$query = is_array($query ?? null) ? $query : [];
+$sort = is_string($query['sort'] ?? null) ? (string) $query['sort'] : 'created_at';
+$dir = strtolower((string) ($query['dir'] ?? 'desc')) === 'asc' ? 'asc' : 'desc';
+$basePath = '/payments';
 ?>
 <div class="os-page-head">
     <div>
@@ -14,6 +18,8 @@ $isCustomer = !empty($isCustomer);
 
 <?php if (!$isCustomer): ?>
 <form method="get" class="os-toolbar row g-2 align-items-end mb-3" action="<?= e(url('/payments')) ?>">
+    <input type="hidden" name="sort" value="<?= e($sort) ?>">
+    <input type="hidden" name="dir" value="<?= e($dir) ?>">
     <div class="col-12 col-md-4">
         <label class="form-label small mb-1" for="customer_id">User</label>
         <select class="form-select form-select-sm" id="customer_id" name="customer_id" data-autosubmit>
@@ -37,9 +43,12 @@ $isCustomer = !empty($isCustomer);
 <?php else: ?>
     <div class="table-responsive"><table class="table table-sm table-hover mb-0 os-table">
         <thead><tr>
-            <th>Time (UTC)</th>
-            <?php if (!$isCustomer): ?><th>User</th><?php endif; ?>
-            <th>Method</th><th>Reference</th><th>Description</th><th class="os-num">Amount</th>
+            <th><?= sort_link($basePath, $query, 'created_at', 'Time (UTC)', $sort, $dir) ?></th>
+            <?php if (!$isCustomer): ?><th><?= sort_link($basePath, $query, 'customer_name', 'User', $sort, $dir) ?></th><?php endif; ?>
+            <th><?= sort_link($basePath, $query, 'payment_method', 'Method', $sort, $dir) ?></th>
+            <th><?= sort_link($basePath, $query, 'payment_reference', 'Reference', $sort, $dir) ?></th>
+            <th><?= sort_link($basePath, $query, 'description', 'Description', $sort, $dir) ?></th>
+            <th class="os-num"><?= sort_link($basePath, $query, 'amount', 'Amount', $sort, $dir) ?></th>
         </tr></thead>
         <tbody>
         <?php foreach ($result['rows'] as $row): ?>

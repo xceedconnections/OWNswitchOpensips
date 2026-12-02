@@ -22,8 +22,9 @@ final class LedgerController extends BaseController
                 $filters[$k] = $v;
             }
         }
-        $res = (new LedgerRepository($this->db()))->paginate($scope, $filters, (int) $r->query('page', 1), 50,
-            is_string($r->query('sort')) ? (string) $r->query('sort') : 'id', is_string($r->query('dir')) ? (string) $r->query('dir') : 'desc');
+        $sort = is_string($r->query('sort')) ? (string) $r->query('sort') : 'id';
+        $dir = is_string($r->query('dir')) ? (string) $r->query('dir') : 'desc';
+        $res = (new LedgerRepository($this->db()))->paginate($scope, $filters, (int) $r->query('page', 1), 50, $sort, $dir);
         $customers = [];
         if (!$scope->isCustomerRole()) {
             foreach ((new CustomerRepository($this->db()))->all($scope, [], 500, 'name') as $c) {
@@ -35,9 +36,12 @@ final class LedgerController extends BaseController
         if ($cid !== null && (new CustomerRepository($this->db()))->find($cid, $scope) !== null) {
             $balance = (new LedgerService($this->db()))->balance($cid);
         }
+        $query = $r->query;
+        $query['sort'] = $sort;
+        $query['dir'] = strtolower($dir) === 'asc' ? 'asc' : 'desc';
         return $this->view('ledger/index', [
             'title' => 'Ledger', 'result' => $res, 'customers' => $customers, 'filters' => $filters, 'balance' => $balance,
-            'types' => LedgerService::TYPES, 'canReverse' => $scope->isStaff(), 'query' => $r->query,
+            'types' => LedgerService::TYPES, 'canReverse' => $scope->isStaff(), 'query' => $query,
         ]);
     }
 

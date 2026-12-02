@@ -48,7 +48,7 @@ $fmtLim = static function ($v): string {
             <div class="small text-muted">No SIP users on this account.</div>
         <?php else: ?>
             <div class="table-responsive">
-                <table class="table table-sm mb-0 os-table">
+                <table class="table table-sm mb-0 os-table" data-os-client-sort>
                     <thead><tr><th>SIP user</th><th>Status</th><th class="os-num">CC</th><th class="os-num">CPS</th><th class="os-num">CAP (sell $/min)</th></tr></thead>
                     <tbody>
                     <?php foreach ($sipCaps as $s): ?>
@@ -71,7 +71,7 @@ $fmtLim = static function ($v): string {
     <div class="os-table-wrap os-report-card mb-3">
         <div class="px-3 pt-3"><h2 class="os-widget-title mb-2">Custom rates</h2></div>
         <div class="table-responsive">
-            <table class="table table-sm mb-0 os-table">
+            <table class="table table-sm mb-0 os-table" data-os-client-sort>
                 <thead><tr><th>Prefix</th><th class="os-num">Rate</th><th class="os-num">I/S</th><th class="os-num">Connect</th></tr></thead>
                 <tbody>
                 <?php foreach ($overrides as $row): ?>
@@ -94,7 +94,7 @@ $fmtLim = static function ($v): string {
             <div class="os-empty"><div class="os-empty-title">No rates listed</div><div>Ask your provider to assign a rate plan with tariffs.</div></div>
         <?php else: ?>
             <div class="table-responsive">
-                <table class="table table-sm table-hover mb-0 os-table">
+                <table class="table table-sm table-hover mb-0 os-table" data-os-client-sort>
                     <thead><tr><th>Prefix</th><th>Name</th><th>Code</th><th>Destination</th><th class="os-num">Intra-R1</th><th class="os-num">Inter-R2</th><th class="os-num">I/S</th><th class="os-num">Connect</th></tr></thead>
                     <tbody>
                     <?php foreach ($tariffs as $row):

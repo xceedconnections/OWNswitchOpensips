@@ -74,7 +74,8 @@ class BaseRepository
         $page = max(1, $page);
         $perPage = min(1000, max(1, $perPage));
         [$where, $params] = $this->buildWhere($scope, $filters, $search);
-        $sort = \Ownswitch\Support\Sql::ident($sort, $this->sortable, 'id');
+        $allowedSort = array_values(array_unique(array_merge(['id'], $this->columns, $this->sortable)));
+        $sort = \Ownswitch\Support\Sql::ident($sort, $allowedSort, 'id');
         $dir = \Ownswitch\Support\Sql::dir($dir);
 
         $c = $this->pdo->prepare("SELECT COUNT(*) FROM `{$this->table}` WHERE {$where}");

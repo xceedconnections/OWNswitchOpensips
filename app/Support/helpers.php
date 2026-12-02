@@ -228,16 +228,16 @@ if (!function_exists('sort_link')) {
         $q['sort'] = $column;
         $q['dir'] = $nextDir;
         $href = url($basePath) . '?' . http_build_query($q);
-        if ($currentSort === $column) {
-            $icon = $currentDir === 'asc'
-                ? '<i class="bi bi-sort-up-alt ms-1" aria-hidden="true"></i>'
-                : '<i class="bi bi-sort-down-alt ms-1" aria-hidden="true"></i>';
-            $active = ' is-active';
-        } else {
-            $icon = '<i class="bi bi-arrow-down-up ms-1 os-sort-muted" aria-hidden="true"></i>';
-            $active = '';
-        }
-        return '<a class="os-sort-link' . $active . '" href="' . e($href) . '">' . e($label) . $icon . '</a>';
+        $upOn = $currentSort === $column && $currentDir === 'asc';
+        $downOn = $currentSort === $column && $currentDir === 'desc';
+        $active = ($upOn || $downOn) ? ' is-active' : '';
+        $icon = '<span class="os-sort-arrows" aria-hidden="true">'
+            . '<i class="bi bi-arrow-up' . ($upOn ? ' is-on' : '') . '"></i>'
+            . '<i class="bi bi-arrow-down' . ($downOn ? ' is-on' : '') . '"></i>'
+            . '</span>';
+        $aria = $upOn ? ' (ascending)' : ($downOn ? ' (descending)' : '');
+        return '<a class="os-sort-link' . $active . '" href="' . e($href) . '" title="Sort by ' . e($label) . $aria . '">'
+            . e($label) . $icon . '</a>';
     }
 }
 

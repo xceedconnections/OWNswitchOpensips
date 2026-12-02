@@ -16,8 +16,8 @@
     </div>
 <?php else: ?>
     <div class="table-responsive">
-        <table class="table table-sm table-hover mb-0 os-table">
-            <thead><tr><th>Name</th><th>Status</th><th class="os-num">Caller IDs</th><th>Notes</th><th></th></tr></thead>
+        <table class="table table-sm table-hover mb-0 os-table" data-os-client-sort>
+            <thead><tr><th>Name</th><th>Status</th><th class="os-num">Caller IDs</th><th>Notes</th><th data-os-no-sort></th></tr></thead>
             <tbody>
             <?php foreach ($groups as $g): ?>
                 <tr>

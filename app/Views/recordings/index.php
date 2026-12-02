@@ -3,6 +3,9 @@
 $canDelete = !empty($canDelete);
 $query = $query ?? [];
 $page = (int) ($result['page'] ?? 1);
+$sort = is_string($query['sort'] ?? null) ? (string) $query['sort'] : 'id';
+$dir = strtolower((string) ($query['dir'] ?? 'desc')) === 'asc' ? 'asc' : 'desc';
+$basePath = '/recordings';
 ?>
 <div class="os-page-head">
     <div>
@@ -28,8 +31,16 @@ $page = (int) ($result['page'] ?? 1);
     <div class="table-responsive"><table class="table table-sm table-hover mb-0 os-table">
         <thead><tr>
             <?php if ($canDelete): ?><th style="width:2rem"><input type="checkbox" id="rec-check-all" aria-label="Select all"></th><?php endif; ?>
-            <th>ID</th><th>Created (UTC)</th><th>SIP user</th><th>CallerID</th><th>Called number</th><th>CDR</th>
-            <th class="os-num">Duration</th><th class="os-num">Size</th><th>Status</th><th></th>
+            <th><?= sort_link($basePath, $query, 'id', 'ID', $sort, $dir) ?></th>
+            <th><?= sort_link($basePath, $query, 'created_at', 'Created (UTC)', $sort, $dir) ?></th>
+            <th><?= sort_link($basePath, $query, 'sip_username', 'SIP user', $sort, $dir) ?></th>
+            <th><?= sort_link($basePath, $query, 'src', 'CallerID', $sort, $dir) ?></th>
+            <th><?= sort_link($basePath, $query, 'dst_normalized', 'Called number', $sort, $dir) ?></th>
+            <th><?= sort_link($basePath, $query, 'cdr_id', 'CDR', $sort, $dir) ?></th>
+            <th class="os-num"><?= sort_link($basePath, $query, 'duration_sec', 'Duration', $sort, $dir) ?></th>
+            <th class="os-num"><?= sort_link($basePath, $query, 'size_bytes', 'Size', $sort, $dir) ?></th>
+            <th><?= sort_link($basePath, $query, 'status', 'Status', $sort, $dir) ?></th>
+            <th></th>
         </tr></thead>
         <tbody><?php foreach ($result['rows'] as $r):
             $playUrl = url('/recordings/' . (int) $r['id'] . '/play');

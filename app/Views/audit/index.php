@@ -1,5 +1,9 @@
 <?php
 /** @var array $result @var string $q @var string $action @var string $entity_type @var array $query */
+$query = is_array($query ?? null) ? $query : [];
+$sort = is_string($query['sort'] ?? null) ? (string) $query['sort'] : 'created_at';
+$dir = strtolower((string) ($query['dir'] ?? 'desc')) === 'asc' ? 'asc' : 'desc';
+$basePath = '/audit-logs';
 ?>
 <div class="os-page-head">
     <div>
@@ -9,6 +13,8 @@
 </div>
 
 <form method="get" class="os-toolbar row g-2 align-items-end mb-3" action="<?= e(url('/audit-logs')) ?>">
+    <input type="hidden" name="sort" value="<?= e($sort) ?>">
+    <input type="hidden" name="dir" value="<?= e($dir) ?>">
     <div class="col-12 col-md-4">
         <label class="form-label small mb-1" for="q">Search</label>
         <input type="search" class="form-control form-control-sm" id="q" name="q" value="<?= e($q) ?>" placeholder="Action, entity, IP…">
@@ -29,7 +35,14 @@
     <div class="os-empty"><div class="os-empty-title">No audit entries</div><div>Changes appear here after operators save rates, balances, routes or settings.</div></div>
 <?php else: ?>
     <div class="table-responsive"><table class="table table-sm table-hover mb-0 os-table">
-        <thead><tr><th>Time (UTC)</th><th>Actor</th><th>Action</th><th>Entity</th><th>ID</th><th>IP</th></tr></thead>
+        <thead><tr>
+            <th><?= sort_link($basePath, $query, 'created_at', 'Time (UTC)', $sort, $dir) ?></th>
+            <th><?= sort_link($basePath, $query, 'actor_email', 'Actor', $sort, $dir) ?></th>
+            <th><?= sort_link($basePath, $query, 'action', 'Action', $sort, $dir) ?></th>
+            <th><?= sort_link($basePath, $query, 'entity_type', 'Entity', $sort, $dir) ?></th>
+            <th><?= sort_link($basePath, $query, 'entity_id', 'ID', $sort, $dir) ?></th>
+            <th><?= sort_link($basePath, $query, 'ip', 'IP', $sort, $dir) ?></th>
+        </tr></thead>
         <tbody>
         <?php foreach ($result['rows'] as $row): ?>
             <tr>

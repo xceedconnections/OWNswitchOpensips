@@ -78,13 +78,13 @@ abstract class CrudController extends BaseController
             }
         }
         $q = is_string($r->query('q')) ? trim((string) $r->query('q')) : '';
+        $sort = is_string($r->query('sort')) ? (string) $r->query('sort') : $this->defaultSort;
+        $dir = is_string($r->query('dir')) ? (string) $r->query('dir') : 'desc';
         try {
             $fields = $this->fields($r);
             $res = $this->repo()->paginate(
                 $this->scope($r), $filters, (int) $r->query('page', 1), 25,
-                is_string($r->query('sort')) ? (string) $r->query('sort') : $this->defaultSort,
-                is_string($r->query('dir')) ? (string) $r->query('dir') : 'desc',
-                $q
+                $sort, $dir, $q
             );
             $res['rows'] = $this->enrichRows($r, $res['rows']);
         } catch (\PDOException $e) {
@@ -98,10 +98,13 @@ abstract class CrudController extends BaseController
         if (!array_key_exists('hideIdColumn', $extra)) {
             $extra['hideIdColumn'] = true;
         }
+        $query = $r->query;
+        $query['sort'] = $sort;
+        $query['dir'] = strtolower($dir) === 'asc' ? 'asc' : 'desc';
         return $this->view('crud/list', [
             'title' => $this->plural, 'base' => $this->base, 'singular' => $this->singular, 'plural' => $this->plural,
             'fields' => $fields, 'result' => $res, 'q' => $q, 'filters' => $filters, 'canWrite' => $this->canWrite($r),
-            'emptyHint' => $this->emptyHint, 'query' => $r->query,
+            'emptyHint' => $this->emptyHint, 'query' => $query, 'sort' => $query['sort'], 'dir' => $query['dir'],
         ] + $extra);
     }
 

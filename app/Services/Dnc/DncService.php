@@ -177,7 +177,7 @@ final class DncService
     /**
      * @return array{rows:list<array<string,mixed>>,total:int,page:int,perPage:int,pages:int}
      */
-    public function listNumbers(int $groupId, string $q = '', int $page = 1, int $perPage = 25): array
+    public function listNumbers(int $groupId, string $q = '', int $page = 1, int $perPage = 25, string $sort = 'id', string $dir = 'desc'): array
     {
         $page = max(1, $page);
         $perPage = min(100, max(1, $perPage));
@@ -194,6 +194,8 @@ final class DncService
                 $params[] = '%' . $q . '%';
             }
         }
+        $sort = \Ownswitch\Support\Sql::ident($sort, ['id', 'number_digits', 'note', 'created_at'], 'id');
+        $dirSql = \Ownswitch\Support\Sql::dir($dir);
         $cst = $this->pdo->prepare("SELECT COUNT(*) FROM dnc_numbers WHERE {$where}");
         $cst->execute($params);
         $total = (int) $cst->fetchColumn();
@@ -201,7 +203,7 @@ final class DncService
         $page = min($page, $pages);
         $st = $this->pdo->prepare(
             "SELECT id, number_digits, note, created_at FROM dnc_numbers WHERE {$where}
-             ORDER BY id DESC LIMIT {$perPage} OFFSET " . (($page - 1) * $perPage)
+             ORDER BY `{$sort}` {$dirSql}, id DESC LIMIT {$perPage} OFFSET " . (($page - 1) * $perPage)
         );
         $st->execute($params);
         return [

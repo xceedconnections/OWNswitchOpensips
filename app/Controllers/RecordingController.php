@@ -18,12 +18,17 @@ final class RecordingController extends BaseController
         } catch (\Throwable $e) {
             error_log('[ownswitch] recordings sync: ' . $e->getMessage());
         }
-        $res = $svc->listFor($this->scope($r), (int) $r->query('page', 1), 25);
+        $sort = is_string($r->query('sort')) ? (string) $r->query('sort') : 'id';
+        $dir = is_string($r->query('dir')) ? (string) $r->query('dir') : 'desc';
+        $res = $svc->listFor($this->scope($r), (int) $r->query('page', 1), 25, $sort, $dir);
+        $query = $r->query;
+        $query['sort'] = (string) ($res['sort'] ?? $sort);
+        $query['dir'] = (string) ($res['dir'] ?? (strtolower($dir) === 'asc' ? 'asc' : 'desc'));
         return $this->view('recordings/index', [
             'title' => 'Recordings',
             'result' => $res,
             'canDelete' => $this->scope($r)->isStaff(),
-            'query' => $r->query,
+            'query' => $query,
         ]);
     }
 

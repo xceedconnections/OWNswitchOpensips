@@ -149,13 +149,20 @@ final class DncController extends BaseController
             return $this->notFound();
         }
         $q = is_string($r->query('q')) ? trim((string) $r->query('q')) : '';
-        $result = $this->svc()->listNumbers((int) $g['id'], $q, (int) $r->query('page', 1), 10);
+        $sort = is_string($r->query('sort')) ? (string) $r->query('sort') : 'id';
+        $dir = is_string($r->query('dir')) ? (string) $r->query('dir') : 'desc';
+        $result = $this->svc()->listNumbers((int) $g['id'], $q, (int) $r->query('page', 1), 10, $sort, $dir);
+        $query = array_filter([
+            'q' => $q,
+            'sort' => $sort,
+            'dir' => strtolower($dir) === 'asc' ? 'asc' : 'desc',
+        ], static fn ($v) => $v !== '');
         return $this->view('dnc/numbers', [
             'title' => 'DNC · ' . $g['name'],
             'group' => $g,
             'result' => $result,
             'q' => $q,
-            'query' => array_filter(['q' => $q], static fn ($v) => $v !== ''),
+            'query' => $query,
             'canWrite' => $this->canWrite($r),
         ]);
     }

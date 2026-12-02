@@ -36,7 +36,15 @@ $gid = (int) $group['id'];
 </form>
 <?php endif; ?>
 
+<?php
+$query = is_array($query ?? null) ? $query : [];
+$sort = is_string($query['sort'] ?? null) ? (string) $query['sort'] : 'id';
+$dir = strtolower((string) ($query['dir'] ?? 'desc')) === 'asc' ? 'asc' : 'desc';
+$basePath = '/dnc/' . $gid;
+?>
 <form method="get" action="<?= e(url('/dnc/' . $gid)) ?>" class="os-toolbar row g-2 align-items-end mb-3">
+    <input type="hidden" name="sort" value="<?= e($sort) ?>">
+    <input type="hidden" name="dir" value="<?= e($dir) ?>">
     <div class="col-12 col-md-4">
         <label class="form-label small mb-0" for="q">Search</label>
         <input type="search" class="form-control form-control-sm" id="q" name="q" value="<?= e($q) ?>" placeholder="Digits…">
@@ -58,9 +66,9 @@ $gid = (int) $group['id'];
                 <thead>
                 <tr>
                     <?php if ($canWrite): ?><th style="width:2rem"></th><?php endif; ?>
-                    <th>Number</th>
-                    <th>Note</th>
-                    <th>Added</th>
+                    <th><?= sort_link($basePath, $query, 'number_digits', 'Number', $sort, $dir) ?></th>
+                    <th><?= sort_link($basePath, $query, 'note', 'Note', $sort, $dir) ?></th>
+                    <th><?= sort_link($basePath, $query, 'created_at', 'Added', $sort, $dir) ?></th>
                 </tr>
                 </thead>
                 <tbody>

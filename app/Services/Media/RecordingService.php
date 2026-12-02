@@ -57,10 +57,24 @@ final class RecordingService
     /**
      * @return array{rows:list<array<string,mixed>>,total:int,page:int,perPage:int,pages:int}
      */
-    public function listFor(TenantScope $scope, int $page = 1, int $perPage = 25): array
+    public function listFor(TenantScope $scope, int $page = 1, int $perPage = 25, string $sort = 'id', string $dir = 'desc'): array
     {
         $page = max(1, $page);
         $perPage = min(100, max(1, $perPage));
+        $sortMap = [
+            'id' => 'r.id',
+            'created_at' => 'r.created_at',
+            'sip_username' => 'sa.username',
+            'src' => 'c.src',
+            'dst_normalized' => 'c.dst_normalized',
+            'cdr_id' => 'r.cdr_id',
+            'duration_sec' => 'r.duration_sec',
+            'size_bytes' => 'r.size_bytes',
+            'status' => 'r.status',
+        ];
+        $sortKey = array_key_exists($sort, $sortMap) ? $sort : 'id';
+        $orderBy = $sortMap[$sortKey];
+        $dirSql = \Ownswitch\Support\Sql::dir($dir);
         [$tw, $tp] = $scope->where('owned', 'r');
         $where = "({$tw})";
         $cnt = $this->pdo->prepare("SELECT COUNT(*) FROM recordings r WHERE {$where}");
@@ -71,7 +85,7 @@ final class RecordingService
                 LEFT JOIN cdrs c ON c.id = r.cdr_id
                 LEFT JOIN sip_accounts sa ON sa.id = c.sip_account_id
                 WHERE {$where}
-                ORDER BY r.id DESC
+                ORDER BY {$orderBy} {$dirSql}, r.id DESC
                 LIMIT {$perPage} OFFSET " . (($page - 1) * $perPage);
         $st = $this->pdo->prepare($sql);
         $st->execute($tp);
@@ -82,6 +96,8 @@ final class RecordingService
             'page' => $page,
             'perPage' => $perPage,
             'pages' => $pages,
+            'sort' => $sortKey,
+            'dir' => strtolower($dirSql) === 'asc' ? 'asc' : 'desc',
         ];
     }
 

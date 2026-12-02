@@ -17,6 +17,19 @@ final class AuditLogController extends BaseController
         $entity = is_string($r->query('entity_type')) ? trim((string) $r->query('entity_type')) : '';
         $page = max(1, (int) $r->query('page', 1));
         $per = 50;
+        $sortKey = is_string($r->query('sort')) ? (string) $r->query('sort') : 'created_at';
+        $dir = \Ownswitch\Support\Sql::dir(is_string($r->query('dir')) ? (string) $r->query('dir') : 'desc');
+        $sortMap = [
+            'id' => 'a.id',
+            'created_at' => 'a.created_at',
+            'actor_email' => 'u.email',
+            'action' => 'a.action',
+            'entity_type' => 'a.entity_type',
+            'entity_id' => 'a.entity_id',
+            'ip' => 'a.ip',
+        ];
+        $orderBy = $sortMap[$sortKey] ?? $sortMap['created_at'];
+        $sortKey = array_key_exists($sortKey, $sortMap) ? $sortKey : 'created_at';
         $where = ['1=1'];
         $params = [];
         if ($q !== '') {
@@ -42,7 +55,7 @@ final class AuditLogController extends BaseController
                  FROM audit_logs a
                  LEFT JOIN users u ON u.id = a.actor_user_id
                  WHERE {$sqlWhere}
-                 ORDER BY a.id DESC
+                 ORDER BY {$orderBy} {$dir}, a.id DESC
                  LIMIT {$per} OFFSET " . (($page - 1) * $per)
             );
             $st->execute($params);
@@ -52,13 +65,16 @@ final class AuditLogController extends BaseController
             $total = 0;
             $rows = [];
         }
+        $query = $r->query;
+        $query['sort'] = $sortKey;
+        $query['dir'] = strtolower($dir) === 'asc' ? 'asc' : 'desc';
         return $this->view('audit/index', [
             'title' => 'Audit Log',
             'result' => ['rows' => $rows, 'total' => $total, 'page' => $page, 'per_page' => $per, 'pages' => max(1, (int) ceil($total / $per))],
             'q' => $q,
             'action' => $action,
             'entity_type' => $entity,
-            'query' => $r->query,
+            'query' => $query,
         ]);
     }
 }

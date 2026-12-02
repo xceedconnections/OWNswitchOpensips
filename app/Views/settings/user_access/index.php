@@ -24,7 +24,7 @@ $elevated = !empty($elevated) || $asVendor;
     </div>
 <?php else: ?>
     <div class="table-responsive">
-        <table class="table table-sm table-hover mb-0 os-table">
+        <table class="table table-sm table-hover mb-0 os-table" data-os-client-sort>
             <thead>
                 <tr>
                     <th>Name</th>
@@ -33,7 +33,7 @@ $elevated = !empty($elevated) || $asVendor;
                     <th>Status</th>
                     <th class="os-num">Menus</th>
                     <th>Last login</th>
-                    <th></th>
+                    <th data-os-no-sort></th>
                 </tr>
             </thead>
             <tbody>

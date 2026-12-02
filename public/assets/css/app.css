@@ -1849,10 +1849,39 @@ body.os-app > .os-shell > .os-main-top { flex: 1 0 auto; }
   text-decoration: none;
   white-space: nowrap;
   font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: .28rem;
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  cursor: pointer;
 }
 .os-sort-link:hover { color: var(--os-teal-dark); }
 .os-sort-link.is-active { color: var(--os-teal-dark); }
 .os-sort-muted { opacity: .35; font-size: .85em; }
+.os-sort-arrows {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  gap: 0;
+  font-size: .55rem;
+  vertical-align: middle;
+}
+.os-sort-arrows .bi {
+  opacity: .28;
+  height: .55em;
+  margin: 0;
+  transition: opacity .12s ease, color .12s ease;
+}
+.os-sort-link:hover .os-sort-arrows .bi { opacity: .55; }
+.os-sort-arrows .bi.is-on {
+  opacity: 1;
+  color: var(--os-teal-dark);
+}
 
 .os-metric-pill {
   display: inline-flex;

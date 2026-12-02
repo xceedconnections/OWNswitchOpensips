@@ -1,5 +1,8 @@
-<?php /** @var array $result @var array $customers @var bool $canGenerate */
-$query = $_GET ?? [];
+<?php /** @var array $result @var array $customers @var bool $canGenerate @var array $query */
+$query = is_array($query ?? null) ? $query : ($_GET ?? []);
+$sort = is_string($query['sort'] ?? null) ? (string) $query['sort'] : 'id';
+$dir = strtolower((string) ($query['dir'] ?? 'desc')) === 'asc' ? 'asc' : 'desc';
+$basePath = '/invoices';
 ?>
 <div class="os-page-head">
     <div>
@@ -26,7 +29,14 @@ $query = $_GET ?? [];
     <div class="os-empty"><div class="os-empty-title">No invoices</div><div>Invoices are generated from posted ledger charges for a billing period.</div></div>
 <?php else: ?>
     <div class="table-responsive"><table class="table table-sm table-hover mb-0 os-table">
-        <thead><tr><th>Number</th><th>Customer</th><th>Period</th><th class="os-num">Total</th><th>Cur</th><th>Status</th></tr></thead>
+        <thead><tr>
+            <th><?= sort_link($basePath, $query, 'number', 'Number', $sort, $dir) ?></th>
+            <th><?= sort_link($basePath, $query, 'customer_id', 'Customer', $sort, $dir) ?></th>
+            <th><?= sort_link($basePath, $query, 'period_start', 'Period', $sort, $dir) ?></th>
+            <th class="os-num"><?= sort_link($basePath, $query, 'total', 'Total', $sort, $dir) ?></th>
+            <th><?= sort_link($basePath, $query, 'currency', 'Cur', $sort, $dir) ?></th>
+            <th><?= sort_link($basePath, $query, 'status', 'Status', $sort, $dir) ?></th>
+        </tr></thead>
         <tbody><?php foreach ($result['rows'] as $i): ?>
             <tr><td><a href="<?= e(url('/invoices/' . (int) $i['id'])) ?>" class="os-mono"><?= e($i['number']) ?></a></td><td><?= e($customers[$i['customer_id']] ?? '#' . $i['customer_id']) ?></td>
                 <td class="os-mono"><?= e($i['period_start']) ?> – <?= e($i['period_end']) ?></td><td class="os-num os-mono"><?= e($i['total']) ?></td><td><?= e($i['currency']) ?></td>

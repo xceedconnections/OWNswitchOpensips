@@ -1,4 +1,10 @@
-<?php /** @var array $result @var list<array> $rules @var bool $canManage @var array $filters */ $query = $_GET ?? []; ?>
+<?php
+/** @var array $result @var list<array> $rules @var bool $canManage @var array $filters @var array $query */
+$query = is_array($query ?? null) ? $query : ($_GET ?? []);
+$sort = is_string($query['sort'] ?? null) ? (string) $query['sort'] : 'id';
+$dir = strtolower((string) ($query['dir'] ?? 'desc')) === 'asc' ? 'asc' : 'desc';
+$basePath = '/fraud';
+?>
 <div class="os-page-head">
     <div>
         <h1 class="os-page-title">Fraud Alerts <span class="os-count"><?= e($result['total']) ?></span></h1>
@@ -13,7 +19,15 @@
     <div class="os-empty"><div class="os-empty-title">No fraud events</div><div>Nothing has been flagged. Run <code>php bin/worker_cdr.php</code> to ingest CDRs, then scan.</div></div>
 <?php else: ?>
     <div class="table-responsive"><table class="table table-sm table-hover mb-0 os-table">
-        <thead><tr><th>Time (UTC)</th><th>Rule</th><th>Severity</th><th>Customer</th><th>Summary</th><th>Status</th><th></th></tr></thead>
+        <thead><tr>
+            <th><?= sort_link($basePath, $query, 'created_at', 'Time (UTC)', $sort, $dir) ?></th>
+            <th><?= sort_link($basePath, $query, 'rule_code', 'Rule', $sort, $dir) ?></th>
+            <th><?= sort_link($basePath, $query, 'severity', 'Severity', $sort, $dir) ?></th>
+            <th><?= sort_link($basePath, $query, 'customer_id', 'Customer', $sort, $dir) ?></th>
+            <th><?= sort_link($basePath, $query, 'summary', 'Summary', $sort, $dir) ?></th>
+            <th><?= sort_link($basePath, $query, 'status', 'Status', $sort, $dir) ?></th>
+            <th></th>
+        </tr></thead>
         <tbody><?php foreach ($result['rows'] as $ev): ?>
             <tr><td class="os-mono"><?= e(substr((string) $ev['created_at'], 0, 19)) ?></td><td class="os-mono"><?= e($ev['rule_code']) ?></td>
                 <td><span class="badge text-bg-<?= $ev['severity'] === 'high' ? 'danger' : 'warning' ?>"><?= e($ev['severity']) ?></span></td>

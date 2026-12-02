@@ -13,16 +13,31 @@ final class FraudController extends BaseController
 {
     private function events(): BaseRepository
     {
-        return new BaseRepository($this->db(), 'fraud_events', ['status', 'customer_id', 'rule_code', 'severity', 'acknowledged_by'], 'owned', ['summary', 'rule_code'], ['id', 'created_at', 'severity']);
+        return new BaseRepository(
+            $this->db(),
+            'fraud_events',
+            ['status', 'customer_id', 'rule_code', 'severity', 'acknowledged_by'],
+            'owned',
+            ['summary', 'rule_code'],
+            ['id', 'created_at', 'severity', 'rule_code', 'customer_id', 'status', 'summary']
+        );
     }
 
     public function index(Request $r, array $p = []): Response
     {
         $scope = $this->scope($r);
         $filters = is_string($r->query('status')) && $r->query('status') !== '' ? ['status' => $r->query('status')] : [];
-        $res = $this->events()->paginate($scope, $filters, (int) $r->query('page', 1), 25);
+        $sort = is_string($r->query('sort')) ? (string) $r->query('sort') : 'id';
+        $dir = is_string($r->query('dir')) ? (string) $r->query('dir') : 'desc';
+        $res = $this->events()->paginate($scope, $filters, (int) $r->query('page', 1), 25, $sort, $dir);
         $rules = $scope->isStaff() ? $this->db()->query('SELECT * FROM fraud_rules ORDER BY id')->fetchAll() : [];
-        return $this->view('fraud/index', ['title' => 'Fraud Alerts', 'result' => $res, 'rules' => $rules, 'canManage' => $scope->isStaff(), 'filters' => $filters]);
+        $query = $r->query;
+        $query['sort'] = $sort;
+        $query['dir'] = strtolower($dir) === 'asc' ? 'asc' : 'desc';
+        return $this->view('fraud/index', [
+            'title' => 'Fraud Alerts', 'result' => $res, 'rules' => $rules,
+            'canManage' => $scope->isStaff(), 'filters' => $filters, 'query' => $query,
+        ]);
     }
 
     public function scan(Request $r, array $p = []): Response

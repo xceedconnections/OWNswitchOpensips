@@ -20,6 +20,20 @@ final class PaymentController extends BaseController
         $per = 25;
         $cid = is_string($r->query('customer_id')) && ctype_digit((string) $r->query('customer_id'))
             ? (int) $r->query('customer_id') : null;
+        $sortKey = is_string($r->query('sort')) ? (string) $r->query('sort') : 'created_at';
+        $dir = \Ownswitch\Support\Sql::dir(is_string($r->query('dir')) ? (string) $r->query('dir') : 'desc');
+        $sortMap = [
+            'id' => 'le.id',
+            'created_at' => 'le.created_at',
+            'customer_name' => 'c.name',
+            'amount' => 'le.amount',
+            'entry_type' => 'le.entry_type',
+            'payment_method' => 'p.method',
+            'payment_reference' => 'p.reference',
+            'description' => 'le.description',
+        ];
+        $orderBy = $sortMap[$sortKey] ?? $sortMap['created_at'];
+        $sortKey = array_key_exists($sortKey, $sortMap) ? $sortKey : 'created_at';
         // Scope on ledger_entries (le), not customers (c) — owned mode uses customer_id column.
         [$tw, $tp] = $scope->where('owned', 'le');
         $where = [
@@ -50,7 +64,7 @@ final class PaymentController extends BaseController
                  JOIN customers c ON c.id = le.customer_id
                  LEFT JOIN payments p ON p.ledger_entry_id = le.id
                  WHERE {$sqlWhere}
-                 ORDER BY le.id DESC
+                 ORDER BY {$orderBy} {$dir}, le.id DESC
                  LIMIT {$per} OFFSET " . (($page - 1) * $per)
             );
             $st->execute($params);
@@ -61,6 +75,9 @@ final class PaymentController extends BaseController
             $rows = [];
         }
         $isCustomer = $scope->isCustomerRole();
+        $query = $r->query;
+        $query['sort'] = $sortKey;
+        $query['dir'] = strtolower($dir) === 'asc' ? 'asc' : 'desc';
         return $this->view('payments/index', [
             'title' => 'Payments',
             'result' => ['rows' => $rows, 'total' => $total, 'page' => $page, 'per_page' => $per, 'pages' => max(1, (int) ceil($total / $per))],
@@ -68,7 +85,7 @@ final class PaymentController extends BaseController
             'customer_id' => $cid !== null ? (string) $cid : '',
             'canWrite' => in_array($this->user($r)['role'] ?? '', ['super_admin', 'admin', 'reseller'], true),
             'isCustomer' => $isCustomer,
-            'query' => $r->query,
+            'query' => $query,
         ]);
     }
 

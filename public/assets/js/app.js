@@ -1207,4 +1207,67 @@
         planSel.addEventListener('change', syncPlanPrefix);
         syncPlanPrefix();
     }
+
+    /** Client-side ASC/DESC for static (non-paginated) tables. */
+    document.querySelectorAll('table[data-os-client-sort]').forEach(function (table) {
+        var tbody = table.tBodies[0];
+        if (!tbody) { return; }
+        Array.prototype.forEach.call(table.querySelectorAll('thead th'), function (th, colIdx) {
+            if (th.querySelector('.os-sort-link') || th.querySelector('input') || th.classList.contains('os-col-actions')) {
+                return;
+            }
+            if (th.getAttribute('data-os-no-sort') !== null || !String(th.textContent || '').trim()) {
+                return;
+            }
+            var label = String(th.textContent || '').trim();
+            th.textContent = '';
+            var link = document.createElement('button');
+            link.type = 'button';
+            link.className = 'os-sort-link';
+            link.setAttribute('aria-label', 'Sort by ' + label);
+            var labelSpan = document.createElement('span');
+            labelSpan.textContent = label;
+            var arrows = document.createElement('span');
+            arrows.className = 'os-sort-arrows';
+            arrows.setAttribute('aria-hidden', 'true');
+            var up = document.createElement('i');
+            up.className = 'bi bi-arrow-up';
+            var down = document.createElement('i');
+            down.className = 'bi bi-arrow-down';
+            arrows.appendChild(up);
+            arrows.appendChild(down);
+            link.appendChild(labelSpan);
+            link.appendChild(arrows);
+            th.appendChild(link);
+            var state = 0; // 0 none, 1 asc, 2 desc
+            link.addEventListener('click', function () {
+                state = state === 1 ? 2 : 1;
+                Array.prototype.forEach.call(table.querySelectorAll('thead .os-sort-link'), function (other) {
+                    other.classList.remove('is-active');
+                    var icons = other.querySelectorAll('.os-sort-arrows .bi');
+                    if (icons[0]) { icons[0].classList.remove('is-on'); }
+                    if (icons[1]) { icons[1].classList.remove('is-on'); }
+                });
+                link.classList.add('is-active');
+                up.classList.toggle('is-on', state === 1);
+                down.classList.toggle('is-on', state === 2);
+                var rows = Array.prototype.slice.call(tbody.rows);
+                var dir = state === 1 ? 1 : -1;
+                var numeric = th.classList.contains('os-num') || th.getAttribute('data-sort') === 'num';
+                rows.sort(function (a, b) {
+                    var av = (a.cells[colIdx] && a.cells[colIdx].textContent || '').trim();
+                    var bv = (b.cells[colIdx] && b.cells[colIdx].textContent || '').trim();
+                    if (numeric) {
+                        var an = parseFloat(av.replace(/[^0-9.\-]/g, ''));
+                        var bn = parseFloat(bv.replace(/[^0-9.\-]/g, ''));
+                        if (!isNaN(an) && !isNaN(bn) && an !== bn) {
+                            return (an - bn) * dir;
+                        }
+                    }
+                    return av.localeCompare(bv, undefined, { numeric: true, sensitivity: 'base' }) * dir;
+                });
+                rows.forEach(function (row) { tbody.appendChild(row); });
+            });
+        });
+    });
 })();

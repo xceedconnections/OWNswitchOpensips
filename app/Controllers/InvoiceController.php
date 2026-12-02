@@ -15,19 +15,39 @@ final class InvoiceController extends BaseController
 {
     private function repo(): BaseRepository
     {
-        return new BaseRepository($this->db(), 'invoices', ['customer_id', 'status'], 'owned', ['number'], ['id', 'number', 'period_start', 'total', 'status']);
+        return new BaseRepository(
+            $this->db(),
+            'invoices',
+            ['customer_id', 'status'],
+            'owned',
+            ['number'],
+            ['id', 'number', 'customer_id', 'period_start', 'period_end', 'total', 'currency', 'status']
+        );
     }
 
     public function index(Request $r, array $p = []): Response
     {
         $scope = $this->scope($r);
-        $res = $this->repo()->paginate($scope, is_string($r->query('customer_id')) ? ['customer_id' => $r->query('customer_id')] : [], (int) $r->query('page', 1), 25);
+        $sort = is_string($r->query('sort')) ? (string) $r->query('sort') : 'id';
+        $dir = is_string($r->query('dir')) ? (string) $r->query('dir') : 'desc';
+        $res = $this->repo()->paginate(
+            $scope,
+            is_string($r->query('customer_id')) ? ['customer_id' => $r->query('customer_id')] : [],
+            (int) $r->query('page', 1),
+            25,
+            $sort,
+            $dir
+        );
         $customers = [];
         foreach ((new CustomerRepository($this->db()))->all($scope, [], 500, 'name') as $c) {
             $customers[$c['id']] = $c['name'];
         }
+        $query = $r->query;
+        $query['sort'] = $sort;
+        $query['dir'] = strtolower($dir) === 'asc' ? 'asc' : 'desc';
         return $this->view('invoices/index', [
-            'title' => 'Invoices', 'result' => $res, 'customers' => $customers, 'canGenerate' => $scope->isStaff() || $scope->role === 'reseller',
+            'title' => 'Invoices', 'result' => $res, 'customers' => $customers,
+            'canGenerate' => $scope->isStaff() || $scope->role === 'reseller', 'query' => $query,
         ]);
     }
 
