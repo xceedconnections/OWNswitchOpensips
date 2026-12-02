@@ -105,7 +105,10 @@ final class RateCapService
         // Skip provider-rate resolve when trunk CAP is not set (hot path at high CPS).
         $buyRate = null;
         if ($trunkCap !== null) {
-            $buy = $this->rates->carrier($trunkId, $dst);
+            // OpenSIPS trunk-gate often passes PP+digits (customer dial form). Provider
+            // tariffs are stored on the post-strip route digits — try both.
+            $customerId = $userCapRow['customer_id'] ?? null;
+            $buy = $this->resolveBuyRate($trunkId, $dst, $customerId);
             $buyRate = $buy !== null ? $this->pickRate($buy, $trunkType) : null;
         }
 
@@ -145,6 +148,31 @@ final class RateCapService
             'user_cap_type' => $userCap !== null ? $userType : null,
             'trunk_cap_type' => $trunkCap !== null ? $trunkType : null,
         ];
+    }
+
+    /**
+     * Provider (buy) rate for trunk CAP. Tries dialed digits, then plan-prefix-stripped
+     * route digits (carrier tariffs usually match the post-PP form).
+     *
+     * @return array<string,mixed>|null
+     */
+    private function resolveBuyRate(int $trunkId, string $dst, ?int $customerId): ?array
+    {
+        $buy = $this->rates->carrier($trunkId, $dst);
+        if ($buy !== null) {
+            return $buy;
+        }
+        if ($customerId !== null && $customerId > 0) {
+            $stripped = $this->rates->destinationAfterPlanPrefix($customerId, $dst);
+            $stripped = preg_replace('/\D+/', '', (string) $stripped) ?? '';
+            if ($stripped !== '' && $stripped !== $dst) {
+                $buy = $this->rates->carrier($trunkId, $stripped);
+                if ($buy !== null) {
+                    return $buy;
+                }
+            }
+        }
+        return null;
     }
 
     /** @param array<string,mixed> $row */
