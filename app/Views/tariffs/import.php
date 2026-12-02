@@ -126,9 +126,10 @@ $exportHref = $hasOwner
     $incrementPresets = $incrementPresets ?? ['1/1', '6/6', '12/6', '30/6', '60/60'];
     $fieldModes = is_array($field_modes ?? null) ? $field_modes : [];
     $fieldCustoms = is_array($field_customs ?? null) ? $field_customs : [];
-    $coreFields = ['prefix', 'rate', 'rate_inter', 'destination'];
+    $coreFields = ['prefix', 'rate', 'rate_inter'];
     $incMapFields = ['billing_increment', 'initial_increment', 'subsequent_increment'];
     $applyFields = [
+        'destination' => ['label' => 'Destination name', 'type' => 'text', 'placeholder' => 'e.g. United States'],
         'additional_time' => ['label' => 'Additional time (sec)', 'type' => 'number', 'placeholder' => '0'],
         'connect_fee' => ['label' => 'Connect fee', 'type' => 'text', 'placeholder' => '0.0000'],
         'status' => ['label' => 'Status', 'type' => 'select', 'options' => ['active' => 'active', 'disabled' => 'disabled']],

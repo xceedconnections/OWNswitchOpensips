@@ -318,6 +318,7 @@ final class TariffImportController extends BaseController
     {
         return [
             'field_modes' => [
+                'destination' => 'csv',
                 'additional_time' => 'csv',
                 'connect_fee' => 'csv',
                 'status' => 'custom',
@@ -325,6 +326,7 @@ final class TariffImportController extends BaseController
                 'effective_to' => 'csv',
             ],
             'field_customs' => [
+                'destination' => '',
                 'additional_time' => '0',
                 'connect_fee' => '0',
                 'status' => 'active',
@@ -339,7 +341,7 @@ final class TariffImportController extends BaseController
      */
     private function readFieldDefaults(Request $r): array
     {
-        $keys = ['additional_time', 'connect_fee', 'status', 'effective_from', 'effective_to'];
+        $keys = ['destination', 'additional_time', 'connect_fee', 'status', 'effective_from', 'effective_to'];
         $modes = [];
         $customs = [];
         $forced = [];
@@ -354,7 +356,15 @@ final class TariffImportController extends BaseController
             if ($mode !== 'custom') {
                 continue;
             }
-            if ($k === 'additional_time') {
+            if ($k === 'destination') {
+                if ($val === '') {
+                    return [$modes, $customs, [], 'Custom Destination name cannot be blank.'];
+                }
+                if (mb_strlen($val) > 120) {
+                    return [$modes, $customs, [], 'Custom Destination name must be 120 characters or less.'];
+                }
+                $forced[$k] = $val;
+            } elseif ($k === 'additional_time') {
                 if ($val === '') {
                     $val = '0';
                 }

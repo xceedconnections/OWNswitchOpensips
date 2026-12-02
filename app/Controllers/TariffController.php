@@ -113,8 +113,8 @@ final class TariffController extends CrudController
                 'type' => 'text',
                 'required' => false,
                 'max' => 120,
-                'list' => false,
-                'help' => 'Optional label. Blank keeps the current name, or fills from Prefixes/area codes when available.',
+                'list' => true,
+                'help' => 'Optional label shown in the rates list. On import you can map a CSV column or set one custom name for every row.',
             ];
         if (!$carrier) {
             $groups = ['' => '— use user’s Trunk Group —'];

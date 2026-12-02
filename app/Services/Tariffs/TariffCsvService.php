@@ -178,11 +178,12 @@ final class TariffCsvService
             $sourceRows++;
             $lineNo = (int) $i + 2;
             // Apply custom "apply to all rows" overrides before validation.
-            foreach (['additional_time', 'connect_fee', 'status', 'effective_from', 'effective_to'] as $fk) {
+            foreach (['destination', 'additional_time', 'connect_fee', 'status', 'effective_from', 'effective_to'] as $fk) {
                 if (array_key_exists($fk, $fieldDefaults)) {
                     $assoc[$fk] = (string) $fieldDefaults[$fk];
                 }
             }
+            $forcedDestination = array_key_exists('destination', $fieldDefaults);
             $prefix = preg_replace('/\D+/', '', (string) ($assoc['prefix'] ?? '')) ?? '';
             if ($prefix === '') {
                 if ($errorBudget-- > 0) {
@@ -279,7 +280,8 @@ final class TariffCsvService
 
             $destination = trim((string) ($assoc['destination'] ?? ''));
             // NPA/NXX imports often omit destination — fill from area_codes when possible.
-            if ($destination === '') {
+            // Skip auto-fill when a custom destination was forced (even blank).
+            if ($destination === '' && !$forcedDestination) {
                 $destination = $this->areaNameForPrefix($prefix);
             }
             $built = [
