@@ -137,6 +137,51 @@
         sync();
     })();
 
+    // Appearance: bluish light/dark theme + font size (localStorage; Settings → Font setting).
+    (function () {
+        var themeKey = 'osTheme';
+        var fontKey = 'osFontSize';
+        var root = document.documentElement;
+        var readTheme = function () {
+            var t = null;
+            try { t = localStorage.getItem(themeKey); } catch (e) {}
+            return (t === 'dark' || t === 'light') ? t : 'light';
+        };
+        var readFont = function () {
+            var f = null;
+            try { f = localStorage.getItem(fontKey); } catch (e) {}
+            return (f === 'large' || f === 'small') ? f : 'small';
+        };
+        var applyTheme = function (theme) {
+            if (theme !== 'dark' && theme !== 'light') { theme = 'light'; }
+            root.setAttribute('data-theme', theme);
+            try { localStorage.setItem(themeKey, theme); } catch (e) {}
+            document.querySelectorAll('[data-os-theme]').forEach(function (btn) {
+                btn.classList.toggle('is-active', btn.getAttribute('data-os-theme') === theme);
+            });
+        };
+        var applyFont = function (size) {
+            if (size !== 'large' && size !== 'small') { size = 'small'; }
+            root.setAttribute('data-font-size', size);
+            try { localStorage.setItem(fontKey, size); } catch (e) {}
+            document.querySelectorAll('[data-os-font-size]').forEach(function (btn) {
+                btn.classList.toggle('is-active', btn.getAttribute('data-os-font-size') === size);
+            });
+        };
+        applyTheme(readTheme());
+        applyFont(readFont());
+        document.querySelectorAll('[data-os-theme]').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                applyTheme(btn.getAttribute('data-os-theme') || 'light');
+            });
+        });
+        document.querySelectorAll('[data-os-font-size]').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                applyFont(btn.getAttribute('data-os-font-size') || 'small');
+            });
+        });
+    })();
+
     // Left menu: pin keeps it docked; unpin hides it (WordPress-style). Overlay until pinned again.
     var sidebar = document.getElementById('osSidebar');
     if (sidebar) {

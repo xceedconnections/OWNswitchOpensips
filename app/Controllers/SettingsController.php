@@ -47,7 +47,7 @@ final class SettingsController extends BaseController
         $smtpPasswordSet = trim((string) ($values['smtp_password'] ?? '')) !== '';
         $values['smtp_password'] = '';
         $tab = is_string($r->query['tab'] ?? null) ? (string) $r->query['tab'] : 'general';
-        if (!in_array($tab, ['general', 'email'], true)) {
+        if (!in_array($tab, ['general', 'email', 'font'], true)) {
             $tab = 'general';
         }
         return $this->view('settings/edit', [
@@ -121,7 +121,7 @@ final class SettingsController extends BaseController
             $values['switch_logo'] = $s->get('switch_logo', '');
             $values['smtp_password'] = '';
             $activeTab = is_string($r->post['active_tab'] ?? null) ? (string) $r->post['active_tab'] : 'general';
-            if (!in_array($activeTab, ['general', 'email'], true)) {
+            if (!in_array($activeTab, ['general', 'email', 'font'], true)) {
                 $activeTab = 'general';
             }
             foreach (array_keys($errors) as $ek) {
@@ -183,6 +183,9 @@ final class SettingsController extends BaseController
             }
         }
         $tab = is_string($r->post['active_tab'] ?? null) ? (string) $r->post['active_tab'] : 'general';
+        if ($tab === 'font') {
+            $tab = 'general';
+        }
         $q = in_array($tab, ['general', 'email'], true) && $tab !== 'general' ? '?tab=' . $tab : '';
         return $this->redirect($r, '/settings' . $q, $msg);
     }

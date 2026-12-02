@@ -55,11 +55,25 @@ if ($user && in_array($user['role'] ?? '', ['customer_owner', 'customer_tech'], 
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" crossorigin="anonymous">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" crossorigin="anonymous">
     <link rel="stylesheet" href="<?= e(asset('css/app.css')) ?>">
-    <?php if ($user): ?>
     <script>
-    try { if (localStorage.getItem('osSidebarPinned') === '0') document.documentElement.classList.add('os-sidebar-hidden'); } catch (e) {}
+    (function () {
+        try {
+            var root = document.documentElement;
+            var theme = localStorage.getItem('osTheme');
+            var font = localStorage.getItem('osFontSize');
+            if (theme !== 'dark' && theme !== 'light') { theme = 'light'; }
+            if (font !== 'large' && font !== 'small') { font = 'small'; }
+            root.setAttribute('data-theme', theme);
+            root.setAttribute('data-font-size', font);
+            <?php if ($user): ?>
+            if (localStorage.getItem('osSidebarPinned') === '0') root.classList.add('os-sidebar-hidden');
+            <?php endif; ?>
+        } catch (e) {
+            document.documentElement.setAttribute('data-theme', 'light');
+            document.documentElement.setAttribute('data-font-size', 'small');
+        }
+    })();
     </script>
-    <?php endif; ?>
 </head>
 <body class="os-body<?= $user ? ' os-app' : ' os-auth-body' ?>">
 <?php if ($user):
