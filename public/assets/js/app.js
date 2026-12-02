@@ -1100,17 +1100,64 @@
 
     var batchForm = document.getElementById('os-batch-rate-form');
     if (batchForm) {
-        batchForm.addEventListener('submit', function (ev) {
-            var modeInput = document.getElementById('os-batch-selection-mode');
-            var btn = ev.submitter;
-            var selectionMode = (btn && btn.getAttribute && btn.getAttribute('data-selection-mode')) || 'selected';
-            if (modeInput) {
-                modeInput.value = selectionMode;
+        var modeInput = document.getElementById('os-batch-selection-mode');
+        var checkedLabel = document.getElementById('os-batch-checked-count');
+        var scopeSelected = document.getElementById('batch_scope_selected');
+        var scopeFiltered = document.getElementById('batch_scope_filtered');
+        var paintCheckedCount = function () {
+            var n = 0;
+            document.querySelectorAll('.os-bulk-id:checked').forEach(function () { n++; });
+            if (checkedLabel) {
+                checkedLabel.textContent = '(' + n + ' checked)';
             }
+            return n;
+        };
+        var syncScopeMode = function () {
+            var mode = (scopeFiltered && scopeFiltered.checked) ? 'filtered' : 'selected';
+            if (modeInput) {
+                modeInput.value = mode;
+            }
+            return mode;
+        };
+        document.addEventListener('change', function (ev) {
+            if (ev.target && ev.target.classList && ev.target.classList.contains('os-bulk-id')) {
+                paintCheckedCount();
+            }
+            if (ev.target && ev.target.id === 'os-bulk-all') {
+                window.setTimeout(paintCheckedCount, 0);
+            }
+        });
+        if (scopeSelected) {
+            scopeSelected.addEventListener('change', syncScopeMode);
+        }
+        if (scopeFiltered) {
+            scopeFiltered.addEventListener('change', syncScopeMode);
+        }
+        paintCheckedCount();
+        syncScopeMode();
+
+        var batchModal = document.getElementById('os-batch-rate-modal');
+        if (batchModal) {
+            batchModal.addEventListener('show.bs.modal', function () {
+                paintCheckedCount();
+                syncScopeMode();
+                var dest = document.getElementById('batch_destination');
+                if (dest) {
+                    window.setTimeout(function () { dest.focus(); }, 200);
+                }
+            });
+        }
+
+        batchForm.addEventListener('submit', function (ev) {
+            var selectionMode = syncScopeMode();
             var box = document.getElementById('os-batch-rate-ids');
             if (!box) { return; }
             while (box.firstChild) { box.removeChild(box.firstChild); }
             if (selectionMode === 'filtered') {
+                if (scopeFiltered && scopeFiltered.disabled) {
+                    ev.preventDefault();
+                    window.alert('Search or filter the list first, then choose “All rows matching…”.');
+                }
                 return;
             }
             var n = 0;
@@ -1124,7 +1171,7 @@
             });
             if (n === 0) {
                 ev.preventDefault();
-                window.alert('Select at least one row to update, or use Update matching filter.');
+                window.alert('Tick at least one row first, or search the list and choose “All rows matching…”.');
             }
         });
         var prefixFilter = document.getElementById('prefix_filter');

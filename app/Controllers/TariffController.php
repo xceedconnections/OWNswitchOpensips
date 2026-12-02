@@ -432,6 +432,12 @@ final class TariffController extends CrudController
             );
         } catch (\InvalidArgumentException $e) {
             return $this->redirect($r, $this->base, $e->getMessage(), 'danger');
+        } catch (\PDOException $e) {
+            error_log('[ownswitch] bulk rate update: ' . $e->getMessage());
+            $hint = str_contains($e->getMessage(), 'destination')
+                ? 'Destination column missing — run migrations, then try again.'
+                : 'Database error while updating rates. Check logs / run migrate.php.';
+            return $this->redirect($r, $this->base, $hint, 'danger');
         }
 
         if ($this->kind === 'customer' && $res['updated'] > 0) {
@@ -452,13 +458,18 @@ final class TariffController extends CrudController
             'routing_plan_id' => $trunk, 'plan_prefix_id' => $planPrefix,
             'initial_increment' => $initial, 'subsequent_increment' => $subsequent,
             'additional_time' => $additional,
+            'destination' => $destination !== '' ? $destination : null,
+            'status' => $status !== '' ? $status : null,
             'ids_count' => count($idList), 'updated' => $res['updated'],
         ]);
         $qs = http_build_query(array_filter($filters + ($q !== '' ? ['q' => $q] : []), static fn ($v) => $v !== null && $v !== ''));
+        $msg = $res['updated'] > 0
+            ? "Updated {$res['updated']} " . strtolower($this->plural) . '.'
+            : 'No rows changed. Values may already match, or the optional prefix narrow excluded them.';
         return $this->redirect(
             $r,
             $this->base . ($qs !== '' ? '?' . $qs : ''),
-            "Updated {$res['updated']} " . strtolower($this->plural) . '.',
+            $msg,
             $res['updated'] > 0 ? 'success' : 'warning'
         );
     }

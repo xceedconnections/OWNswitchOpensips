@@ -24,6 +24,9 @@ final class VersionController extends BaseController
     public function update(Request $r, array $p = []): Response
     {
         try {
+            @set_time_limit(300);
+            @ini_set('max_execution_time', '300');
+            ignore_user_abort(true);
             $svc = new VersionService();
             $res = $svc->updateNow();
             try {
@@ -31,7 +34,7 @@ final class VersionController extends BaseController
             } catch (\Throwable) {
             }
             $msg = $res['ok']
-                ? 'Update finished. This page reloads once the new files are active.'
+                ? (string) ($res['detail'] !== '' ? $res['detail'] : 'Update started. Wait 1–2 minutes, then click Check again.')
                 : ('Update failed: ' . mb_substr($res['detail'], 0, 300));
             $path = $res['ok'] ? '/settings/version?updated=1' : '/settings/version';
             return $this->redirect($r, $path, $msg, $res['ok'] ? 'success' : 'danger');

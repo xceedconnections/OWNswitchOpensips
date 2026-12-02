@@ -6,7 +6,7 @@ $upd = !empty($s['update_available']);
 $can = !empty($s['can_update']) || !empty($s['helper']);
 ?>
 <?php if ($justUpdated): ?>
-<meta http-equiv="refresh" content="6;url=<?= e(url('/settings/version')) ?>">
+<meta http-equiv="refresh" content="20;url=<?= e(url('/settings/version')) ?>">
 <?php endif; ?>
 <div class="os-page-head">
     <div>
@@ -15,6 +15,9 @@ $can = !empty($s['can_update']) || !empty($s['helper']);
     </div>
     <a class="btn btn-outline-secondary btn-sm" href="<?= e(url('/settings')) ?>"><i class="bi bi-gear me-1"></i>Settings</a>
 </div>
+<?php if ($justUpdated): ?>
+    <div class="alert alert-info">Deploy is running in the background. This page refreshes automatically; use <strong>Check again</strong> if the installed SHA has not moved after a couple of minutes.</div>
+<?php endif; ?>
 
 <?php if (($s['detail'] ?? '') !== '' && ($s['detail'] ?? '') !== 'ok'): ?>
     <div class="alert alert-warning"><?= e((string) $s['detail']) ?></div>
@@ -59,12 +62,13 @@ $can = !empty($s['can_update']) || !empty($s['helper']);
         <p class="mb-3">You are on the latest GitHub <code>main</code> commit<?= ($s['current_short'] ?? '') !== '' ? ' (' . e((string) $s['current_short']) . ')' : '' ?>. You can still redeploy to refresh helpers and assets.</p>
     <?php endif; ?>
 
-    <form method="post" action="<?= e(url('/settings/version/update')) ?>" data-return="<?= e(url('/settings/version?updated=1')) ?>" data-confirm="Update / redeploy Ownswitch from GitHub now? You will come back to this version page when it finishes.">
+    <form method="post" action="<?= e(url('/settings/version/update')) ?>" data-confirm="Update / redeploy Ownswitch from GitHub now? Stay on this page until it finishes (can take 1–2 minutes).">
         <?= csrf_field() ?>
         <button type="submit" class="btn btn-primary" data-once<?= !$can ? ' disabled' : '' ?>>
             <i class="bi bi-cloud-download me-1"></i><?= $upd ? 'Update now' : 'Redeploy now' ?>
         </button>
         <a class="btn btn-outline-secondary" href="<?= e(url('/settings/version')) ?>"><i class="bi bi-arrow-clockwise me-1"></i>Check again</a>
+        <div class="form-text mt-2 mb-0">Uses a normal browser submit (not AJAX) so PHP-FPM reload during deploy does not strand the request.</div>
     </form>
 
     <?php if (!$can): ?>

@@ -57,19 +57,44 @@ final class VersionService
                     . 'then click Update now again.',
             ];
         }
-        $full = 'sudo -n ' . $cmd . ' 2>&1';
+        // Run detached: refresh-ui reloads PHP-FPM, which kills a synchronous portal request.
+        $log = '/var/lib/ownswitch/storage/update.log';
+        $lock = '/var/lib/ownswitch/storage/update.lock';
+        @mkdir(dirname($log), 0770, true);
+        if (is_file($lock)) {
+            $age = time() - (int) @filemtime($lock);
+            if ($age >= 0 && $age < 180) {
+                return [
+                    'ok' => true,
+                    'detail' => 'An update is already running. Wait about a minute, then click Check again.',
+                ];
+            }
+            @unlink($lock);
+        }
+        @file_put_contents($lock, (string) time());
+        @file_put_contents($log, '[' . gmdate('c') . "] starting update\n");
+        $full = 'nohup sudo -n ' . $cmd
+            . ' >> ' . escapeshellarg($log) . ' 2>&1'
+            . ' ; rc=$?; echo "[done rc=$rc]" >> ' . escapeshellarg($log)
+            . ' ; rm -f ' . escapeshellarg($lock)
+            . ' >/dev/null 2>&1 &';
         $out = [];
         $code = 0;
         exec($full, $out, $code);
-        $text = trim(implode("\n", $out));
-        if (mb_strlen($text) > 4000) {
-            $text = mb_substr($text, -4000);
+        // Background launch should return immediately (shell &).
+        if ($code !== 0) {
+            @unlink($lock);
+            $text = trim(implode("\n", $out));
+            if (str_contains(strtolower($text), 'password is required')) {
+                $text = 'The portal user is not allowed to update without a password. '
+                    . 'On the server, as root, run: sudo bash /opt/ownswitch-src/deploy/install-update-helper.sh';
+            }
+            return ['ok' => false, 'detail' => $text !== '' ? $text : 'Could not start update'];
         }
-        if ($code !== 0 && str_contains(strtolower($text), 'password is required')) {
-            $text = 'The portal user is not allowed to update without a password. '
-                . 'On the server, as root, run: sudo bash /opt/ownswitch-src/deploy/install-update-helper.sh';
-        }
-        return ['ok' => $code === 0, 'detail' => $text !== '' ? $text : ($code === 0 ? 'Updated.' : 'Update failed')];
+        return [
+            'ok' => true,
+            'detail' => 'Update started in the background. Wait 1–2 minutes, then click Check again.',
+        ];
     }
 
     public function canUpdate(): bool

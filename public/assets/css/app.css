@@ -1882,6 +1882,29 @@ body.os-app > .os-shell > .os-main-top { flex: 1 0 auto; }
   opacity: 1;
   color: var(--os-teal-dark);
 }
+.os-batch-scope {
+  padding: .75rem .9rem;
+  border: 1px solid rgba(15, 23, 42, .08);
+  border-radius: .5rem;
+  background: rgba(15, 23, 42, .02);
+}
+.os-batch-advanced {
+  border-top: 1px dashed rgba(15, 23, 42, .12);
+  padding-top: .75rem;
+}
+.os-batch-advanced > summary {
+  cursor: pointer;
+  list-style: none;
+  color: var(--os-teal-dark);
+}
+.os-batch-advanced > summary::-webkit-details-marker { display: none; }
+.os-batch-advanced > summary::before {
+  content: '▸';
+  display: inline-block;
+  margin-right: .35rem;
+  transition: transform .12s ease;
+}
+.os-batch-advanced[open] > summary::before { transform: rotate(90deg); }
 
 .os-metric-pill {
   display: inline-flex;
