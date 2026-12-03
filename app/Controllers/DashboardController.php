@@ -218,7 +218,7 @@ final class DashboardController extends BaseController
             session_write_close();
         }
         $section = strtolower(trim((string) $r->query('section', '')));
-        if (!in_array($section, ['kpis', 'money', 'reports'], true)) {
+        if (!in_array($section, ['kpis', 'money', 'charts', 'reports'], true)) {
             return Response::html('Unknown section', 400);
         }
 
@@ -230,6 +230,7 @@ final class DashboardController extends BaseController
             $pack = match ($section) {
                 'kpis' => $svc->buildKpis($scope, $tz),
                 'money' => $svc->buildMoney($scope, $tz),
+                'charts' => $svc->buildCharts($scope, $tz),
                 default => $svc->buildReports($scope, $tz),
             };
             $metrics = array_merge($metrics, $pack);

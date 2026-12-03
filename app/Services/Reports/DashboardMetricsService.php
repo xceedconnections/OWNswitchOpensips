@@ -49,6 +49,7 @@ final class DashboardMetricsService
                 self::empty(),
                 $this->buildKpis($scope, $tz),
                 $this->buildMoney($scope, $tz),
+                $this->buildCharts($scope, $tz),
                 $this->buildReports($scope, $tz),
             );
         } catch (\Throwable $e) {
@@ -118,7 +119,40 @@ final class DashboardMetricsService
     }
 
     /**
-     * Traffic charts, failures, routing detail, daily usage (heavier CDR work).
+     * Traffic bars + failed-24h only (fast). Kept separate from heavy routing scan.
+     *
+     * @return array<string,mixed>
+     */
+    public function buildCharts(TenantScope $scope, string $tz = 'UTC'): array
+    {
+        $out = [
+            'traffic60' => [],
+            'failed24' => ['total' => 0, 'attempts' => 0, 'pct' => '0', 'reasons' => []],
+            'peakPerMin' => 0,
+        ];
+        try {
+            if (!$this->tableExists('cdrs')) {
+                return $out;
+            }
+            [$tw, $tp] = $scope->where('owned', 'c');
+            $since60 = gmdate('Y-m-d H:i:s', time() - 3600);
+            $since24 = gmdate('Y-m-d H:i:s', time() - 86400);
+            $traffic60 = $this->trafficBuckets($tw, $tp, $since60);
+            $peakPerMin = 0;
+            foreach ($traffic60 as $b) {
+                $peakPerMin = max($peakPerMin, (int) $b['answered'] + (int) $b['failed']);
+            }
+            $out['traffic60'] = $traffic60;
+            $out['failed24'] = $this->failedBreakdown($tw, $tp, $since24);
+            $out['peakPerMin'] = $peakPerMin;
+        } catch (\Throwable $e) {
+            error_log('[ownswitch] dashboard charts: ' . $e->getMessage());
+        }
+        return $out;
+    }
+
+    /**
+     * Routing detail, daily usage, pace (heavier CDR work — load after charts).
      *
      * @return array<string,mixed>
      */
@@ -128,13 +162,11 @@ final class DashboardMetricsService
             'yesterday_pace' => '0',
             'asr7' => '0',
             'spend30' => '0',
-            'peakPerMin' => 0,
             'lastCdrAt' => null,
-            'traffic60' => [],
             'daily7' => [],
-            'failed24' => ['total' => 0, 'attempts' => 0, 'pct' => '0', 'reasons' => []],
             'routes' => [],
             'today' => self::empty()['today'],
+            'window60' => self::empty()['window60'],
         ];
         try {
             if (!$this->tableExists('cdrs')) {
@@ -144,7 +176,6 @@ final class DashboardMetricsService
             [$tw, $tp] = $scope->where('owned', 'c');
             $tz = \Ownswitch\Support\Timezone::normalize($tz);
             $since60 = gmdate('Y-m-d H:i:s', time() - 3600);
-            $since24 = gmdate('Y-m-d H:i:s', time() - 86400);
             $todayStart = \Ownswitch\Support\Timezone::localMidnightUtc(\Ownswitch\Support\Timezone::today($tz), $tz);
             $yYmd = \Ownswitch\Support\Timezone::daysAgo($tz, 1);
             $yStart = \Ownswitch\Support\Timezone::localMidnightUtc($yYmd, $tz);
@@ -155,22 +186,15 @@ final class DashboardMetricsService
             $since7 = \Ownswitch\Support\Timezone::localMidnightUtc(\Ownswitch\Support\Timezone::daysAgo($tz, 6), $tz);
             $since30 = \Ownswitch\Support\Timezone::localMidnightUtc(\Ownswitch\Support\Timezone::daysAgo($tz, 29), $tz);
 
-            $traffic60 = $this->trafficBuckets($tw, $tp, $since60);
-            $peakPerMin = 0;
-            foreach ($traffic60 as $b) {
-                $peakPerMin = max($peakPerMin, (int) $b['answered'] + (int) $b['failed']);
-            }
             $agg7 = $this->aggregate($tw, $tp, $since7);
             $out['yesterday_pace'] = $this->aggregate($tw, $tp, $yStart, $yNow)['spend'];
             $out['asr7'] = (string) ($agg7['asr'] ?? '0');
             $out['spend30'] = $this->aggregate($tw, $tp, $since30)['spend'];
-            $out['peakPerMin'] = $peakPerMin;
             $out['lastCdrAt'] = $this->lastCdrAt($tw, $tp);
-            $out['traffic60'] = $traffic60;
             $out['daily7'] = $this->dailyUsage($tw, $tp, $since7, $tz);
-            $out['failed24'] = $this->failedBreakdown($tw, $tp, $since24);
             $out['routes'] = $this->routeHealth($scope);
             $out['today'] = $this->aggregate($tw, $tp, $todayStart);
+            $out['window60'] = $this->aggregate($tw, $tp, $since60);
         } catch (\Throwable $e) {
             error_log('[ownswitch] dashboard reports: ' . $e->getMessage());
         }
@@ -255,7 +279,7 @@ final class DashboardMetricsService
                     SUM(CASE WHEN NOT (c.disposition = 'ANSWERED' AND c.duration_actual > 0) THEN 1 ELSE 0 END) AS failed
                  FROM cdrs c WHERE ({$tw}) AND c.setup_at >= ?
                  GROUP BY bucket, minute
-                 ORDER BY bucket ASC LIMIT 60"
+                 ORDER BY bucket ASC"
             );
             $st->execute([...$tp, $from]);
             $rows = [];
@@ -265,6 +289,10 @@ final class DashboardMetricsService
                     'answered' => (int) $r['answered'],
                     'failed' => (int) $r['failed'],
                 ];
+            }
+            // Keep last 60 populated minutes (chart always has real activity when CDRs exist).
+            if (count($rows) > 60) {
+                $rows = array_slice($rows, -60);
             }
             return $rows;
         } catch (\Throwable $e) {
