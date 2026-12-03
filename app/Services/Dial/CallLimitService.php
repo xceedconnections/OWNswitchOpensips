@@ -18,9 +18,10 @@ final class CallLimitService
     }
 
     /**
+     * @param bool $meter When true (default), bump live CPS counters. Pass false if noteInvite() already ran.
      * @return array{allow:bool,reason:string}
      */
-    public function authorizeSipUser(string $username): array
+    public function authorizeSipUser(string $username, bool $meter = true): array
     {
         $username = strtolower(trim($username));
         if ($username === '') {
@@ -38,11 +39,15 @@ final class CallLimitService
             $maxCps = 1;
         }
 
-        if ($maxCps >= 0) {
+        // Live CPS: meter even when max_cps=-1 (unlimited). Dial Lab / SIPLIM use meter=true.
+        if ($meter) {
             $cps = $this->bumpCps('sip:' . $username);
-            if ($cps > $maxCps) {
-                return ['allow' => false, 'reason' => "cps {$cps}>{$maxCps}"];
-            }
+            $this->bumpCps('global');
+        } else {
+            $cps = $this->peekCps('sip:' . $username);
+        }
+        if ($maxCps >= 0 && $cps > $maxCps) {
+            return ['allow' => false, 'reason' => "cps {$cps}>{$maxCps}"];
         }
 
         if ($maxCh >= 0) {
@@ -91,10 +96,23 @@ final class CallLimitService
             'using' => $live + $lab,
             'using_live' => $live,
             'using_lab' => $lab,
-            'cps' => $username !== '' ? $this->peekCps('sip:' . $username) : 0,
+            'cps' => $username !== '' ? $this->peekCpsLive('sip:' . $username) : 0,
             'unlimited_channels' => $maxCh < 0,
             'unlimited_cps' => $maxCps < 0,
         ];
+    }
+
+    /**
+     * Count one outbound INVITE for live CPS meters (always, even when limits are unlimited).
+     * Safe to call once per dial-invite prepare.
+     */
+    public function noteInvite(string $username): int
+    {
+        $username = strtolower(trim($username));
+        if ($username !== '') {
+            $this->bumpCps('sip:' . $username);
+        }
+        return $this->bumpCps('global');
     }
 
     /**
@@ -301,7 +319,21 @@ final class CallLimitService
     /** Read current-second CPS without incrementing. */
     public function peekCps(string $key): int
     {
-        $bucket = $key . ':' . time();
+        return $this->peekCpsAt($key, time());
+    }
+
+    /**
+     * Live meter: max(current second, previous second) so 2s UI polls rarely flash 0 at the boundary.
+     */
+    public function peekCpsLive(string $key): int
+    {
+        $now = time();
+        return max($this->peekCpsAt($key, $now), $this->peekCpsAt($key, $now - 1));
+    }
+
+    private function peekCpsAt(string $key, int $epoch): int
+    {
+        $bucket = $key . ':' . $epoch;
         $redis = $this->redis();
         if ($redis !== null) {
             try {

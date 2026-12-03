@@ -195,7 +195,8 @@ function diald_build_handler(): callable
 
         if ($cmd === 'SIPLIM') {
             $user = (string) ($parts[1] ?? '');
-            $res = $limits->authorizeSipUser($user);
+            // INVITE prepare already called noteInvite(); enforce only.
+            $res = $limits->authorizeSipUser($user, false);
             return [$res['allow'] ? 'ALLOW' : ('DENY ' . $res['reason']), $res['allow'] ? 1 : 0];
         }
 

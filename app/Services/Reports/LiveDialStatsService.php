@@ -88,20 +88,8 @@ final class LiveDialStatsService
             $sipSnap = $limits->snapshotSipUser($sipUser);
             $cps = (int) ($sipSnap['cps'] ?? 0);
         } else {
-            // Best-effort: sum CPS for active SIP users that have a non-zero peek
-            try {
-                $users = $this->pdo->query(
-                    "SELECT username FROM sip_accounts WHERE status = 'active' ORDER BY username LIMIT 200"
-                )->fetchAll(PDO::FETCH_COLUMN) ?: [];
-                foreach ($users as $u) {
-                    $u = strtolower((string) $u);
-                    if ($u === '') {
-                        continue;
-                    }
-                    $cps += $limits->peekCps('sip:' . $u);
-                }
-            } catch (\Throwable) {
-            }
+            // System-wide live CPS from INVITE meter (noteInvite / authorizeSipUser).
+            $cps = $limits->peekCpsLive('global');
         }
 
         return [

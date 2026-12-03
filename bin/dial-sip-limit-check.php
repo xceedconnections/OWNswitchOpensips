@@ -22,7 +22,8 @@ if ($user === '') {
 }
 
 $svc = new CallLimitService(App::db());
-$res = $svc->authorizeSipUser($user);
+// INVITE prepare already meters via noteInvite(); this helper only enforces.
+$res = $svc->authorizeSipUser($user, false);
 
 if ($res['allow']) {
     fwrite(STDOUT, 'ALLOW ' . $res['reason'] . "\n");

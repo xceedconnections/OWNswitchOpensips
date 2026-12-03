@@ -67,6 +67,9 @@ final class DialInviteService
             return ['ok' => false, 'deny' => 'no_customer', 'fields' => $fields];
         }
 
+        // Always meter INVITE for Calls Online Live CPS (even when SIP limits are unlimited).
+        $this->limits->noteInvite($user);
+
         $fields = array_merge($fields, $this->profileFields($acct));
         if (($fields['allow'] ?? '1') === '0') {
             return ['ok' => false, 'deny' => 'payment_required', 'fields' => $fields];
@@ -137,7 +140,8 @@ final class DialInviteService
         $fields['tariff'] = (string) ($rate['prefix'] ?? '');
 
         if ($needsSipLim) {
-            $lim = $this->limits->authorizeSipUser($user);
+            // Already metered via noteInvite — enforce only (avoid double-counting CPS).
+            $lim = $this->limits->authorizeSipUser($user, false);
             if (!$lim['allow']) {
                 return ['ok' => false, 'deny' => 'congestion', 'fields' => $fields];
             }
