@@ -180,7 +180,8 @@ $panelClass = 'os-panel col-12' . ($enhancedForm ? ' os-entity-form' : '');
                 }
                 $readonly = $viewOnly || ($isEdit && !empty($f['readonly_on_edit']));
                 $val = array_key_exists($name, $values) ? $values[$name] : ($f['default'] ?? '');
-                if ($type === 'password') {
+                $showCurrentPw = $type === 'password' && !empty($f['show_current']) && !$viewOnly;
+                if ($type === 'password' && !$showCurrentPw) {
                     $val = '';
                 }
                 $id = 'f_' . $name;
@@ -294,11 +295,20 @@ $panelClass = 'os-panel col-12' . ($enhancedForm ? ' os-entity-form' : '');
                         <?php elseif ($type === 'textarea'): ?>
                             <textarea class="<?= e($cls) ?>" id="<?= e($id) ?>" name="<?= e($name) ?>" rows="<?= e((string) ($f['rows'] ?? 3)) ?>"<?= isset($f['max']) ? ' maxlength="' . (int) $f['max'] . '"' : '' ?> placeholder="<?= e((string) ($f['placeholder'] ?? '')) ?>"><?= e($val) ?></textarea>
                         <?php else:
-                            $htmlType = match ($type) { 'email' => 'email', 'password' => 'password', default => 'text' };
+                            // Admins with show_current see portal/SIP secrets as clear text so they can copy them.
+                            $htmlType = match (true) {
+                                $type === 'email' => 'email',
+                                $type === 'password' && $showCurrentPw => 'text',
+                                $type === 'password' => 'password',
+                                default => 'text',
+                            };
                             $inputmode = in_array($type, ['int', 'prefix'], true) ? 'numeric' : ($type === 'number' ? 'decimal' : 'text');
+                            $pwPlaceholder = $type === 'password' && $isEdit && (string) $val === ''
+                                ? (string) ($f['placeholder'] ?? 'Leave blank to keep current')
+                                : (string) ($f['placeholder'] ?? '');
                             ?>
-                            <input class="<?= e($cls) ?>" type="<?= e($htmlType) ?>" id="<?= e($id) ?>" name="<?= e($name) ?>" value="<?= e($val) ?>"
-                                   inputmode="<?= e($inputmode) ?>" placeholder="<?= e((string) ($f['placeholder'] ?? '')) ?>"<?= isset($f['max']) && !in_array($type, ['int', 'number'], true) ? ' maxlength="' . (int) $f['max'] . '"' : '' ?>
+                            <input class="<?= e($cls) ?>" type="<?= e($htmlType) ?>" id="<?= e($id) ?>" name="<?= e($name) ?>" value="<?= e((string) $val) ?>"
+                                   inputmode="<?= e($inputmode) ?>" placeholder="<?= e($pwPlaceholder) ?>"<?= isset($f['max']) && !in_array($type, ['int', 'number'], true) ? ' maxlength="' . (int) $f['max'] . '"' : '' ?>
                                    <?= $readonly ? ' readonly' : '' ?><?= $type === 'password' ? ' autocomplete="new-password"' : '' ?>>
                         <?php endif; ?>
                     <?php endif; ?>

@@ -13,7 +13,7 @@ final class UserRepository extends BaseRepository
         parent::__construct(
             $pdo,
             'users',
-            ['email', 'name', 'password_hash', 'role_id', 'reseller_id', 'customer_id', 'managed_by_user_id', 'status', 'is_vendor', 'timezone', 'failed_logins', 'locked_until', 'last_login_at', 'last_login_ip'],
+            ['email', 'name', 'password_hash', 'password_enc', 'role_id', 'reseller_id', 'customer_id', 'managed_by_user_id', 'status', 'is_vendor', 'timezone', 'failed_logins', 'locked_until', 'last_login_at', 'last_login_ip'],
             'none',
             ['email', 'name'],
             ['id', 'email', 'name', 'created_at']
@@ -177,7 +177,7 @@ final class UserRepository extends BaseRepository
             if ($problems) {
                 return ['ok' => false, 'detail' => $problems[0]];
             }
-            $id = $this->insert([
+            $row = [
                 'email' => $email,
                 'name' => mb_substr($displayName !== '' ? $displayName : $email, 0, 120),
                 'password_hash' => password_hash($plainPassword, PASSWORD_DEFAULT),
@@ -187,7 +187,13 @@ final class UserRepository extends BaseRepository
                 'status' => $portalStatus,
                 'failed_logins' => 0,
                 'locked_until' => null,
-            ]);
+            ];
+            try {
+                $row['password_enc'] = \Ownswitch\Support\Crypto::encrypt($plainPassword);
+            } catch (\Throwable) {
+                // Login still works via password_hash; admin reveal needs password_enc.
+            }
+            $id = $this->insert($row);
             return ['ok' => true, 'detail' => 'Portal login created. Sign in at /login with this email + password.', 'user_id' => $id];
         }
 
@@ -203,12 +209,44 @@ final class UserRepository extends BaseRepository
             if ($problems) {
                 return ['ok' => false, 'detail' => $problems[0]];
             }
+            $enc = null;
+            try {
+                $enc = \Ownswitch\Support\Crypto::encrypt($plainPassword);
+            } catch (\Throwable) {
+            }
             // Admin reset: always clear lockouts so the new password works immediately.
-            $this->pdo->prepare(
-                'UPDATE users SET password_hash = ?, failed_logins = 0, locked_until = NULL WHERE id = ?'
-            )->execute([password_hash($plainPassword, PASSWORD_DEFAULT), (int) $existing['id']]);
+            if ($enc !== null) {
+                $this->pdo->prepare(
+                    'UPDATE users SET password_hash = ?, password_enc = ?, failed_logins = 0, locked_until = NULL WHERE id = ?'
+                )->execute([password_hash($plainPassword, PASSWORD_DEFAULT), $enc, (int) $existing['id']]);
+            } else {
+                $this->pdo->prepare(
+                    'UPDATE users SET password_hash = ?, failed_logins = 0, locked_until = NULL WHERE id = ?'
+                )->execute([password_hash($plainPassword, PASSWORD_DEFAULT), (int) $existing['id']]);
+            }
             return ['ok' => true, 'detail' => 'Portal login and password updated. Sign in at /login with this email + password.', 'user_id' => (int) $existing['id']];
         }
         return ['ok' => true, 'detail' => 'Portal login updated.', 'user_id' => (int) $existing['id']];
+    }
+
+    /** Decrypt stored portal password for staff edit forms (empty if never stored). */
+    public function portalPasswordPlain(int $customerId): string
+    {
+        if ($customerId <= 0) {
+            return '';
+        }
+        try {
+            $st = $this->pdo->prepare(
+                'SELECT password_enc FROM users WHERE customer_id = ? AND password_enc IS NOT NULL AND TRIM(password_enc) <> \'\' ORDER BY id ASC LIMIT 1'
+            );
+            $st->execute([$customerId]);
+            $enc = $st->fetchColumn();
+            if (!is_string($enc) || trim($enc) === '') {
+                return '';
+            }
+            return \Ownswitch\Support\Crypto::decrypt($enc);
+        } catch (\Throwable) {
+            return '';
+        }
     }
 }

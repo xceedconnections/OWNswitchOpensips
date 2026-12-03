@@ -44,7 +44,8 @@ final class CustomerController extends CrudController
                 'label' => 'Portal password',
                 'type' => 'password',
                 'max' => 128,
-                'help' => 'Required on create. On edit, leave blank to keep current. Any length and characters.',
+                'show_current' => true,
+                'help' => 'Required on create. Admins see the current password on edit (change and Save to update).',
                 'section' => 'Account',
             ],
             ['name' => 'full_name', 'label' => 'Full name', 'max' => 190, 'section' => 'Personal information'],
@@ -73,6 +74,67 @@ final class CustomerController extends CrudController
             ['name' => 'max_concurrent_calls', 'label' => 'Call limit', 'type' => 'int', 'min' => -1, 'max' => 100000, 'required' => true, 'default' => '10', 'list' => true, 'help' => '-1 = unlimited concurrent calls', 'section' => 'Billing'],
         );
         return $f;
+    }
+
+    /**
+     * Staff edit: fill portal_password with recoverable plaintext (password_enc),
+     * falling back to matching Dynamic SIP password when portal copy was never stored.
+     *
+     * @param array<string,mixed>|null $existing
+     * @param array<string,mixed> $values
+     * @return array<string,mixed>
+     */
+    protected function formValues(Request $r, ?array $existing, array $values): array
+    {
+        $values = parent::formValues($r, $existing, $values);
+        if ($existing === null || !$this->scope($r)->isStaff()) {
+            return $values;
+        }
+        if (trim((string) ($values['portal_password'] ?? '')) !== '') {
+            return $values;
+        }
+        $cid = (int) ($existing['id'] ?? 0);
+        if ($cid <= 0) {
+            return $values;
+        }
+        $plain = (new UserRepository($this->db()))->portalPasswordPlain($cid);
+        if ($plain === '') {
+            $plain = $this->sipPasswordPlainForCustomer($cid, (string) ($existing['name'] ?? ''));
+        }
+        if ($plain !== '') {
+            $values['portal_password'] = $plain;
+        }
+        return $values;
+    }
+
+    /** Best-effort plaintext from Dynamic SIP password_enc (same password at create). */
+    private function sipPasswordPlainForCustomer(int $customerId, string $portalName): string
+    {
+        try {
+            $st = $this->db()->prepare(
+                "SELECT password_enc, username FROM sip_accounts
+                 WHERE customer_id = ? AND connection_mode = 'dynamic'
+                   AND password_enc IS NOT NULL AND TRIM(password_enc) <> ''
+                 ORDER BY id ASC LIMIT 5"
+            );
+            $st->execute([$customerId]);
+            $rows = $st->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+            if ($rows === []) {
+                return '';
+            }
+            $want = $this->sipUsernameFromPortalName($portalName, $customerId);
+            $pick = $rows[0];
+            foreach ($rows as $row) {
+                if (strcasecmp((string) ($row['username'] ?? ''), $want) === 0) {
+                    $pick = $row;
+                    break;
+                }
+            }
+            $enc = trim((string) ($pick['password_enc'] ?? ''));
+            return $enc !== '' ? Crypto::decrypt($enc) : '';
+        } catch (\Throwable) {
+            return '';
+        }
     }
 
     protected function enrichRows(Request $r, array $rows): array
