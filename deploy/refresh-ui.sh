@@ -179,6 +179,9 @@ fi
 if [[ -f "$SRC/deploy/install-ssl-webrtc-helpers.sh" ]]; then
   bash "$SRC/deploy/install-ssl-webrtc-helpers.sh" >/dev/null 2>&1 || true
 fi
+if [[ -f "$SRC/deploy/install-backup-helper.sh" ]]; then
+  bash "$SRC/deploy/install-backup-helper.sh" >/dev/null 2>&1 || true
+fi
 if [[ -f "$SRC/deploy/templates/fail2ban/ownswitch-portal.conf" ]]; then
   install -m 0644 "$SRC/deploy/templates/fail2ban/ownswitch-portal.conf" /etc/fail2ban/filter.d/ownswitch-portal.conf
 fi

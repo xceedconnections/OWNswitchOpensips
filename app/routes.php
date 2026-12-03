@@ -32,6 +32,7 @@ use Ownswitch\Controllers\PrefixController;
 use Ownswitch\Controllers\RatePlanController;
 use Ownswitch\Controllers\RecordingController;
 use Ownswitch\Controllers\ReportController;
+use Ownswitch\Controllers\BackupRestoreController;
 use Ownswitch\Controllers\RestartController;
 use Ownswitch\Controllers\RoutingController;
 use Ownswitch\Controllers\SettingsController;
@@ -373,6 +374,15 @@ $router->group('', ['auth', 'tenant', 'features', 'csrf'], function (Router $r) 
     $r->get('/settings/restart', [$restart, 'index'], [$STAFF]);
     $r->post('/settings/restart/opensips', [$restart, 'opensips'], [$STAFF]);
     $r->post('/settings/restart/server', [$restart, 'server'], [$STAFF]);
+
+    $backup = new BackupRestoreController();
+    $r->get('/settings/backup', [$backup, 'index'], [$STAFF]);
+    $r->post('/settings/backup/create', [$backup, 'create'], [$STAFF]);
+    $r->get('/settings/backup/download', [$backup, 'download'], [$STAFF]);
+    $r->post('/settings/backup/restore', [$backup, 'restore'], [$STAFF]);
+    $r->post('/settings/backup/delete', [$backup, 'delete'], [$STAFF]);
+    $r->post('/settings/backup/upload', [$backup, 'upload'], [$STAFF]);
+
     $ver = new VersionController();
     $r->get('/settings/version', [$ver, 'index'], [$STAFF]);
     $r->get('/settings/version/update', static fn () => Response::redirect(url('/settings/version')));

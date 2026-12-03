@@ -104,6 +104,7 @@ final class Menu
                 ['DNC', '/dnc', self::STAFF],
                 ['Firewall', '/settings/firewall', self::STAFF],
                 ['Restart', '/settings/restart', self::STAFF],
+                ['Backup/Restore', '/settings/backup', self::STAFF],
                 ['Update', '/settings/version', self::STAFF],
                 ['System Status', '/system/status', self::STAFF],
                 ['User Access', '/settings/user-access', self::RESELLER_UP],

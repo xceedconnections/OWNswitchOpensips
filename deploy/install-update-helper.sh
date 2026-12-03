@@ -44,3 +44,6 @@ fi
 if [[ -f "$SRC/deploy/install-restart-helper.sh" ]]; then
   bash "$SRC/deploy/install-restart-helper.sh"
 fi
+if [[ -f "$SRC/deploy/install-backup-helper.sh" ]]; then
+  bash "$SRC/deploy/install-backup-helper.sh"
+fi

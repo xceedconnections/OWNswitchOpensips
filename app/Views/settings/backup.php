@@ -1,0 +1,117 @@
+<?php
+/** @var array $status @var list<array> $backups */
+$helper = !empty($status['helper']);
+$fmtBytes = static function (int $n): string {
+    if ($n < 1024) {
+        return $n . ' B';
+    }
+    if ($n < 1048576) {
+        return number_format($n / 1024, 1) . ' KB';
+    }
+    if ($n < 1073741824) {
+        return number_format($n / 1048576, 1) . ' MB';
+    }
+    return number_format($n / 1073741824, 2) . ' GB';
+};
+?>
+<div class="os-page-head">
+    <div>
+        <h1 class="os-page-title">Backup / Restore</h1>
+        <p class="os-page-sub">Download full MySQL backups (portal + OpenSIPS) and restore them on this or a new Ownswitch host</p>
+    </div>
+    <a class="btn btn-outline-secondary btn-sm" href="<?= e(url('/settings')) ?>"><i class="bi bi-gear me-1"></i>Settings</a>
+</div>
+
+<?php if (!$helper): ?>
+    <div class="alert alert-warning">
+        The backup helper is not installed on this server yet. As root run:
+        <pre class="mb-0 mt-2 small">sudo bash /opt/ownswitch-src/deploy/install-backup-helper.sh</pre>
+        Or open <a href="<?= e(url('/settings/version')) ?>">Update</a> and click Update now after the latest main is pulled, then reload this page.
+    </div>
+<?php else: ?>
+    <div class="alert alert-light border small mb-3">
+        Archives are stored under <span class="os-mono"><?= e((string) ($status['backup_dir'] ?? '/var/lib/ownswitch/backups')) ?></span>
+        · <?= e((string) ($status['count'] ?? count($backups))) ?> kept on disk.
+        Each backup includes portal MySQL, OpenSIPS MySQL (when configured), and <span class="os-mono">ownswitch.env</span>.
+    </div>
+<?php endif; ?>
+
+<div class="row g-3 mb-3">
+    <div class="col-lg-6">
+        <div class="os-panel p-3 h-100">
+            <h2 class="h6 mb-1">Create backup</h2>
+            <p class="small text-muted mb-3">Takes a dated snapshot now. Keep multiple days — today, tomorrow, and older files stay listed until you delete them.</p>
+            <form method="post" action="<?= e(url('/settings/backup/create')) ?>" data-confirm="Create a full SQL backup now? Large CDR tables can take a few minutes.">
+                <?= csrf_field() ?>
+                <button type="submit" class="btn btn-primary" data-once<?= !$helper ? ' disabled' : '' ?>>
+                    <i class="bi bi-hdd me-1"></i>Backup now
+                </button>
+            </form>
+        </div>
+    </div>
+    <div class="col-lg-6">
+        <div class="os-panel p-3 h-100">
+            <h2 class="h6 mb-1">Upload backup</h2>
+            <p class="small text-muted mb-3">On a new install, upload a previously downloaded <span class="os-mono">.tar.gz</span>, then restore it from the list below.</p>
+            <form method="post" action="<?= e(url('/settings/backup/upload')) ?>" enctype="multipart/form-data">
+                <?= csrf_field() ?>
+                <div class="input-group input-group-sm">
+                    <input type="file" class="form-control" name="backup" accept=".gz,.tar.gz,application/gzip" required<?= !$helper ? ' disabled' : '' ?>>
+                    <button type="submit" class="btn btn-outline-secondary" data-once<?= !$helper ? ' disabled' : '' ?>>Upload</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<div class="os-panel p-0">
+    <div class="p-3 border-bottom">
+        <h2 class="h6 mb-0">Available backups</h2>
+    </div>
+    <?php if ($backups === []): ?>
+        <div class="p-4 text-muted small">No backups yet. Click <strong>Backup now</strong> to create the first archive.</div>
+    <?php else: ?>
+        <div class="table-responsive">
+            <table class="table table-sm mb-0 os-table align-middle">
+                <thead>
+                <tr>
+                    <th>Date / time</th>
+                    <th>File</th>
+                    <th class="os-num">Size</th>
+                    <th></th>
+                </tr>
+                </thead>
+                <tbody>
+                <?php foreach ($backups as $b): ?>
+                    <tr>
+                        <td class="os-mono"><?= e((string) ($b['label'] ?? '')) ?></td>
+                        <td class="os-mono small"><?= e((string) ($b['file'] ?? '')) ?></td>
+                        <td class="os-num"><?= e($fmtBytes((int) ($b['bytes'] ?? 0))) ?></td>
+                        <td class="text-end text-nowrap">
+                            <a class="btn btn-outline-secondary btn-sm" href="<?= e(url('/settings/backup/download?file=' . rawurlencode((string) $b['file']))) ?>">
+                                <i class="bi bi-download"></i> Download
+                            </a>
+                            <form method="post" action="<?= e(url('/settings/backup/restore')) ?>" class="d-inline" data-confirm="Restore will OVERWRITE portal + OpenSIPS MySQL from this archive. Type RESTORE in the next prompt field. Continue?">
+                                <?= csrf_field() ?>
+                                <input type="hidden" name="file" value="<?= e((string) $b['file']) ?>">
+                                <input type="text" name="confirm" class="form-control form-control-sm d-inline-block" style="width:6.5rem" placeholder="RESTORE" autocomplete="off" aria-label="Type RESTORE"<?= !$helper ? ' disabled' : '' ?>>
+                                <button type="submit" class="btn btn-warning btn-sm" data-once<?= !$helper ? ' disabled' : '' ?>>Restore</button>
+                            </form>
+                            <form method="post" action="<?= e(url('/settings/backup/delete')) ?>" class="d-inline" data-confirm="Delete this backup file from the server?">
+                                <?= csrf_field() ?>
+                                <input type="hidden" name="file" value="<?= e((string) $b['file']) ?>">
+                                <button type="submit" class="btn btn-outline-danger btn-sm" data-once<?= !$helper ? ' disabled' : '' ?>>Delete</button>
+                            </form>
+                        </td>
+                    </tr>
+                <?php endforeach; ?>
+                </tbody>
+            </table>
+        </div>
+    <?php endif; ?>
+</div>
+
+<div class="small text-muted mt-3">
+    Restore on a new host: install Ownswitch → install backup helper → upload this archive → Restore.
+    After restore, verify <span class="os-mono">/etc/ownswitch/ownswitch.env</span> hostnames/IPs for the new machine, then reload php-fpm and OpenSIPS if needed.
+</div>
