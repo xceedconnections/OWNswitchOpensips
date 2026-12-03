@@ -13,7 +13,8 @@ WorkingDirectory=@@OWN_OPT@@/current
 EnvironmentFile=@@OWN_ETC@@/ownswitch.env
 Environment=OWNSWITCH_ENV_FILE=@@OWN_ETC@@/ownswitch.env
 Environment=OWNSWITCH_DIALD_SOCK=/run/ownswitch/diald.sock
-Environment=OWNSWITCH_DIALD_WORKERS=4
+# Workers: leave unset for auto (nproc*2, 2–16) or set via autotune drop-in.
+# Environment=OWNSWITCH_DIALD_WORKERS=4
 RuntimeDirectory=ownswitch
 RuntimeDirectoryMode=0775
 ExecStart=/usr/bin/php -d opcache.enable_cli=1 -d memory_limit=256M @@OWN_OPT@@/current/bin/diald.php

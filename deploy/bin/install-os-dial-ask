@@ -1,0 +1,36 @@
+#!/bin/bash
+# Build/install native os-dial-ask (C) for OpenSIPS exec hot path.
+# Falls back to installing the bash client if gcc is unavailable.
+set -Eeuo pipefail
+
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+SRC="${ROOT}/deploy/src/os-dial-ask.c"
+BASH_SRC="${ROOT}/bin/os-dial-ask"
+[[ -f "$BASH_SRC" ]] || BASH_SRC="${ROOT}/deploy/templates/update/os-dial-ask"
+DEST=/usr/local/sbin/os-dial-ask
+TMP="$(mktemp /tmp/os-dial-ask.XXXXXX)"
+
+cleanup() { rm -f "$TMP" "${TMP}.bin"; }
+trap cleanup EXIT
+
+if [[ -f "$SRC" ]] && command -v gcc >/dev/null 2>&1; then
+  if [[ ! -f /usr/include/errno.h ]]; then
+    apt-get install -y libc6-dev >/tmp/os-dial-ask-libc.out 2>&1 || true
+  fi
+  if gcc -O2 -Wall -Wextra -o "${TMP}.bin" "$SRC" 2>/tmp/os-dial-ask-build.err; then
+    install -m 0755 -o root -g root "${TMP}.bin" "$DEST"
+    echo "installed native os-dial-ask -> ${DEST}"
+    "$DEST" PING >/dev/null 2>&1 || true
+    exit 0
+  fi
+  echo "gcc build failed; installing bash client (see /tmp/os-dial-ask-build.err)" >&2
+fi
+
+if [[ -f "$BASH_SRC" ]]; then
+  install -m 0755 -o root -g root "$BASH_SRC" "$DEST"
+  echo "installed bash os-dial-ask -> ${DEST}"
+  exit 0
+fi
+
+echo "no os-dial-ask source found" >&2
+exit 1

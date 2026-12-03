@@ -1,5 +1,6 @@
 #!/bin/bash
 # Thin OpenSIPS dial helper client -> ownswitch diald (warm PHP), with PHP CLI fallback.
+# Prefer the native /usr/local/sbin/os-dial-ask (C) when installed — this bash copy is fallback.
 set -u
 SOCK="${OWNSWITCH_DIALD_SOCK:-/run/ownswitch/diald.sock}"
 ENV_FILE="${OWNSWITCH_ENV_FILE:-/etc/ownswitch/ownswitch.env}"
@@ -8,7 +9,7 @@ PHP_BIN="${OWNSWITCH_PHP_BIN:-/usr/bin/php}"
 PHP_OPTS="-d opcache.enable_cli=1 -d opcache.validate_timestamps=1 -d memory_limit=128M"
 
 if [[ $# -lt 1 ]]; then
-  echo "usage: os-dial-ask INVITE|GATE|PROFILE|SIPLIM|CIDPICK ..." >&2
+  echo "usage: os-dial-ask INVITE|GATE|PROFILE|SIPLIM|CIDPICK|CLI|PING ..." >&2
   exit 1
 fi
 CMD="$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]')"
@@ -48,6 +49,7 @@ case "$CMD" in
   PROFILE) script="bin/dial-sip-profile.php" ;;
   SIPLIM) script="bin/dial-sip-limit-check.php" ;;
   CIDPICK) script="bin/dial-callerid-pick.php" ;;
+  CLI) script="bin/cli-restrict-check.php" ;;
   *) echo "ERR unknown"; exit 1 ;;
 esac
 path="$ROOT/$script"

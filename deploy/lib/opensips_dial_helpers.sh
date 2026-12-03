@@ -491,8 +491,9 @@ if (( _use_dial_ask )); then
   _dial_gate_exec="${_dial_ask} GATE"
   _dial_siplim_exec="${_dial_ask} SIPLIM"
   _dial_cid_exec="${_dial_ask} CIDPICK"
-  _dial_cli_exec="env OWNSWITCH_ENV_FILE=/etc/ownswitch/ownswitch.env ${_php_dial} ${_cli_script}"
-  log_info "Dial helpers: os-dial-ask → ${_dial_ask} (diald with php fallback)"
+  # CLI also via diald (native client) — same allow/deny as cli-restrict-check.php
+  _dial_cli_exec="${_dial_ask} CLI"
+  log_info "Dial helpers: os-dial-ask → ${_dial_ask} (INVITE/GATE/SIPLIM/CID/CLI via diald, php fallback)"
 else
   _dial_invite_exec="env OWNSWITCH_ENV_FILE=/etc/ownswitch/ownswitch.env ${_php_dial} ${_invite_script}"
   _dial_gate_exec="env OWNSWITCH_ENV_FILE=/etc/ownswitch/ownswitch.env ${_php_dial} ${_trunk_gate_script}"

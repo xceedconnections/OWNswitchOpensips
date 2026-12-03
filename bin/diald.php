@@ -13,6 +13,7 @@ declare(strict_types=1);
  *   PROFILE <user>
  *   SIPLIM <user>
  *   CIDPICK <user> <dst>
+ *   CLI <user> <cli_digits>
  *   PING
  *
  * Response:
@@ -36,7 +37,17 @@ use Ownswitch\Support\DstFormat;
 use Ownswitch\Support\MediaPolicy;
 
 $sock = getenv('OWNSWITCH_DIALD_SOCK') ?: '/run/ownswitch/diald.sock';
-$workers = max(1, min(8, (int) (getenv('OWNSWITCH_DIALD_WORKERS') ?: 4)));
+$envWorkers = getenv('OWNSWITCH_DIALD_WORKERS');
+if ($envWorkers !== false && trim((string) $envWorkers) !== '') {
+    $workers = max(1, min(16, (int) $envWorkers));
+} else {
+    // Auto-scale: ~2 workers per CPU (2–16). Override with OWNSWITCH_DIALD_WORKERS.
+    $ncpu = (int) trim((string) (@shell_exec('nproc 2>/dev/null') ?: '1'));
+    if ($ncpu < 1) {
+        $ncpu = 1;
+    }
+    $workers = max(2, min(16, $ncpu * 2));
+}
 @mkdir(dirname($sock), 0775, true);
 if (file_exists($sock)) {
     @unlink($sock);
@@ -206,6 +217,50 @@ function diald_build_handler(): callable
             $prep = $invite->prepare($user, $dst !== '' ? $dst : '000');
             $sipCid = (string) ($prep['fields']['sip_cid'] ?? '');
             return [$sipCid !== '' ? $sipCid : '', 1];
+        }
+
+        if ($cmd === 'CLI') {
+            $user = preg_replace('/[^A-Za-z0-9_.\-]/', '', (string) ($parts[1] ?? '')) ?? '';
+            $cli = preg_replace('/\D+/', '', (string) ($parts[2] ?? '')) ?? '';
+            if ($user === '' || $cli === '' || strlen($cli) < 3) {
+                return ['ALLOW skip', 1];
+            }
+            $cacheKey = 'cli:' . strtolower($user) . ':' . $cli;
+            $cached = DialHotCache::get($cacheKey);
+            if ($cached === 'ALLOW') {
+                return ['ALLOW ok', 1];
+            }
+            if ($cached === 'DENY') {
+                return ['DENY CLI restricted', 0];
+            }
+            try {
+                $st = $pdo->prepare('SELECT id FROM sip_accounts WHERE username = ? LIMIT 1');
+                $st->execute([$user]);
+                $sipId = (int) ($st->fetchColumn() ?: 0);
+                if ($sipId <= 0) {
+                    DialHotCache::set($cacheKey, 'ALLOW', 30);
+                    return ['ALLOW no-sip', 1];
+                }
+                $st = $pdo->prepare(
+                    'SELECT 1
+                     FROM sip_account_cli_restrictions a
+                     INNER JOIN cli_restriction_numbers n ON n.cli_restriction_id = a.cli_restriction_id
+                     INNER JOIN cli_restrictions g ON g.id = a.cli_restriction_id AND g.status = \'active\'
+                     WHERE a.sip_account_id = ?
+                       AND n.cli_digits = ?
+                     LIMIT 1'
+                );
+                $st->execute([$sipId, $cli]);
+                if ($st->fetchColumn()) {
+                    DialHotCache::set($cacheKey, 'DENY', 15);
+                    return ['DENY CLI restricted', 0];
+                }
+            } catch (\Throwable) {
+                // Fail open (same as empty lists) so dial path stays available.
+                return ['ALLOW err', 1];
+            }
+            DialHotCache::set($cacheKey, 'ALLOW', 30);
+            return ['ALLOW ok', 1];
         }
 
         return ['ERR unknown_cmd', 0];

@@ -28,11 +28,17 @@ EOF
   note_change "wrote ${OWN_ETC}/backup.conf"
 fi
 
-# --- hardware auto-tune (CPU/RAM → FPM/MySQL/nginx/OpenSIPS) ----------------
+# --- hardware auto-tune (CPU/RAM → FPM/MySQL/nginx/OpenSIPS/diald) ----------
 install -d -m 0755 /usr/local/sbin /var/lib/ownswitch
 if ! cmp -s "${DEPLOY_DIR}/bin/ownswitch-autotune" /usr/local/sbin/ownswitch-autotune 2>/dev/null; then
   install -m 0755 -o root -g root "${DEPLOY_DIR}/bin/ownswitch-autotune" /usr/local/sbin/ownswitch-autotune
   note_change "installed /usr/local/sbin/ownswitch-autotune"
+fi
+# Native os-dial-ask (C) for OpenSIPS exec hot path — bash fallback if no gcc
+if [[ -x "${DEPLOY_DIR}/bin/install-os-dial-ask" ]]; then
+  bash "${DEPLOY_DIR}/bin/install-os-dial-ask" || log_warn "install-os-dial-ask failed"
+elif [[ -x "${DEPLOY_DIR}/deploy/bin/install-os-dial-ask" ]]; then
+  bash "${DEPLOY_DIR}/deploy/bin/install-os-dial-ask" || log_warn "install-os-dial-ask failed"
 fi
 
 # --- systemd units ----------------------------------------------------------
