@@ -330,7 +330,7 @@ final class CdrSearchService
         $capCode = CapBlockNote::code($reason);
         if ($capCode !== null) {
             $r['result_label'] = CapBlockNote::resultLabel($reason);
-            // RESULT and SIP CODE both show TCAP / UCAP / N-B (failover uses Settings tokens).
+            // SIP CODE: N-B / UCAP / TCAP. RESULT uses result_label (No Balance for N-B).
             $r['sip_code_label'] = $capCode . ' — ' . $reason;
             $r['sip_code_short'] = $capCode;
         } else {
@@ -432,7 +432,9 @@ final class CdrSearchService
                 $pp = (string) ($r['plan_prefix'] ?? '');
                 $why = trim((string) ($r['failure_reason'] ?? ''));
                 $block = CapBlockNote::code($why);
-                $dispOut = $block ?? (($why === 'CLI restricted' || stripos($why, 'CLI restricted') !== false) ? 'CLI restricted' : (string) ($r['disposition'] ?? ''));
+                $dispOut = $block !== null
+                    ? CapBlockNote::resultLabel($why)
+                    : (($why === 'CLI restricted' || stripos($why, 'CLI restricted') !== false) ? 'CLI restricted' : (string) ($r['disposition'] ?? ''));
                 if ($block !== null) {
                     $sipOut = $block;
                     $sipLabel = $block . ' — ' . $why;

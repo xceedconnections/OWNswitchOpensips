@@ -156,9 +156,16 @@ final class CapBlockNote
         return null;
     }
 
-    /** List RESULT column for wallet / CAP blocks. */
+    /**
+     * List RESULT column for wallet / CAP blocks.
+     * N-B shows as "No Balance"; UCAP / TCAP keep short codes.
+     */
     public static function resultLabel(string $reason): string
     {
-        return self::code($reason) ?? '';
+        $code = self::code($reason);
+        if ($code === 'N-B') {
+            return 'No Balance';
+        }
+        return $code ?? '';
     }
 }

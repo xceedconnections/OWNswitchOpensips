@@ -178,7 +178,9 @@ foreach ($result['rows'] as $tmpRow) {
                 $blockCode = 'N-B';
             }
             if ($blockCode !== null) {
-                $resultText = $blockCode;
+                $resultText = ($c['result_label'] ?? '') !== ''
+                    ? (string) $c['result_label']
+                    : ($blockCode === 'N-B' ? 'No Balance' : $blockCode);
             } elseif ($why === 'CLI restricted' || stripos($why, 'CLI restricted') !== false) {
                 $resultText = 'CLI restricted';
             } elseif (stripos($why, 'Congestion') !== false) {
@@ -193,7 +195,7 @@ foreach ($result['rows'] as $tmpRow) {
                 'BUSY' => 'warning',
                 'NO_ANSWER' => 'info',
                 'CANCELLED' => 'secondary',
-                'N-B', 'UCAP', 'TCAP', 'U-C', 'T-C', 'CLI restricted', 'Congestion', 'Unrated Destination' => 'danger',
+                'No Balance', 'N-B', 'UCAP', 'TCAP', 'U-C', 'T-C', 'CLI restricted', 'Congestion', 'Unrated Destination' => 'danger',
                 default => 'danger',
             };
             $rowCls = $disp === 'ANSWERED' ? 'os-cdr-row--answered' : (in_array($disp, ['FAILED', 'BUSY', 'NO_ANSWER', 'CANCELLED'], true) ? 'os-cdr-row--failed' : '');

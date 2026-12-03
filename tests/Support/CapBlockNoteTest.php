@@ -60,6 +60,7 @@ final class CapBlockNoteTest extends TestCase
         $this->assertTrue(CapBlockNote::isNoBalance('No Balance'));
         $this->assertTrue(CapBlockNote::isNoBalance('Payment Required'));
         $this->assertSame('N-B', CapBlockNote::code('No Balance'));
-        $this->assertSame('N-B', CapBlockNote::resultLabel('402 No Balance'));
+        $this->assertSame('No Balance', CapBlockNote::resultLabel('402 No Balance'));
+        $this->assertSame('No Balance', CapBlockNote::resultLabel('No Balance'));
     }
 }
