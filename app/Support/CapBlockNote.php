@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace Ownswitch\Support;
 
-/** Text stored on a CDR when a trunk or SIP-user rate CAP blocks a call. */
+/**
+ * Text stored on a CDR when a trunk/SIP-user rate CAP or wallet limit blocks a call.
+ * CDR SIP-code / RESULT column uses N-B, U-C, T-C.
+ */
 final class CapBlockNote
 {
     /**
@@ -59,6 +62,16 @@ final class CapBlockNote
         return 'Blocked by trunk CAP (' . $name . ', buy ' . $buy . ' > cap ' . $cap . ')';
     }
 
+    public static function userLine(string $sell, string $cap): string
+    {
+        return 'Blocked by user CAP (tariff ' . $sell . ' > cap ' . $cap . ')';
+    }
+
+    public static function noBalanceLine(): string
+    {
+        return 'No Balance';
+    }
+
     /** @param list<array{id:int,name:string,buy:string,cap:string}> $skips */
     public static function summary(array $skips): string
     {
@@ -84,14 +97,38 @@ final class CapBlockNote
         return mb_substr('Blocked by trunk CAP: ' . implode('; ', $bits), 0, 180);
     }
 
+    public static function isNoBalance(string $reason): bool
+    {
+        $r = strtolower(trim($reason));
+        if ($r === '') {
+            return false;
+        }
+        return str_contains($r, 'no balance')
+            || str_contains($r, 'payment required')
+            || $r === 'n-b'
+            || str_starts_with($r, '402 no balance');
+    }
+
     public static function isTrunk(string $reason): bool
     {
-        return str_starts_with(trim($reason), 'Blocked by trunk CAP');
+        $r = trim($reason);
+        $l = strtolower($r);
+        return str_starts_with($r, 'Blocked by trunk CAP')
+            || str_starts_with($r, 'Trunk Rate Cap')
+            || str_contains($l, 'blocked by trunk cap')
+            || preg_match('/\bT-C\b/i', $r) === 1
+            || preg_match('/\bTCAP\b/i', $r) === 1;
     }
 
     public static function isUser(string $reason): bool
     {
-        return str_starts_with(trim($reason), 'Blocked by user CAP');
+        $r = trim($reason);
+        $l = strtolower($r);
+        return str_starts_with($r, 'Blocked by user CAP')
+            || str_starts_with($r, 'User Rate Cap')
+            || str_contains($l, 'blocked by user cap')
+            || preg_match('/\bU-C\b/i', $r) === 1
+            || preg_match('/\bUCAP\b/i', $r) === 1;
     }
 
     public static function isCap(string $reason): bool
@@ -99,21 +136,28 @@ final class CapBlockNote
         return self::isTrunk($reason) || self::isUser($reason);
     }
 
-    /** CDR / SIP-code column: UCAP (user) or TCAP (trunk). */
+    /** CDR SIP-code column: N-B / U-C / T-C. */
     public static function code(string $reason): ?string
     {
+        if (self::isNoBalance($reason)) {
+            return 'N-B';
+        }
         if (self::isUser($reason)) {
-            return 'UCAP';
+            return 'U-C';
         }
         if (self::isTrunk($reason)) {
-            return 'TCAP';
+            return 'T-C';
+        }
+        // Legacy generic ACC reason — treat as trunk CAP when failover path used that string.
+        if (strcasecmp(trim($reason), 'Rate Cap Exceeded') === 0) {
+            return 'T-C';
         }
         return null;
     }
 
-    /** List RESULT column for a CAP block. */
+    /** List RESULT column for wallet / CAP blocks. */
     public static function resultLabel(string $reason): string
     {
-        return self::isCap($reason) ? 'CAP' : '';
+        return self::code($reason) ?? '';
     }
 }

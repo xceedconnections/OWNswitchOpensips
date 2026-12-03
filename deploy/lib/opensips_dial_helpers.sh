@@ -50,9 +50,10 @@ if [[ -z "${OPENSIPS_PREPARE_DIAL_ROUTE:-}" ]]; then
 	$var(prep_out) = NULL;
 	$avp(os_rplan) = 0;
 	if (!exec("@@DIAL_INVITE_EXEC@@ $var(prep_user) $rU", , $var(prep_out))) {
-		if ($var(prep_out) =~ "payment_required") {
-			xlog("L_WARN", "Payment Required user=$var(prep_user)\n");
-			send_reply(402, "Payment Required");
+		if ($var(prep_out) =~ "payment_required" || $var(prep_out) =~ "no_balance") {
+			xlog("L_WARN", "No Balance user=$var(prep_user) out=$var(prep_out)\n");
+			acc_db_request("402 No Balance", "acc");
+			send_reply(402, "No Balance");
 			exit;
 		}
 		if ($var(prep_out) =~ "congestion") {
@@ -303,8 +304,8 @@ if [[ -z "${OPENSIPS_TRUNK_GATE_ROUTE:-}" ]]; then
 	}
 	if ($var(gate_out) =~ "DENY_USER") {
 		xlog("L_WARN", "User Rate Cap Exceeded user=$var(gate_user) dst=$var(gate_dst)\n");
-		acc_db_request("403 Rate Cap Exceeded", "acc");
-		send_reply(403, "Rate Cap Exceeded");
+		acc_db_request("403 Blocked by user CAP", "acc");
+		send_reply(403, "Blocked by user CAP");
 		exit;
 	}
 	if ($var(gate_out) =~ "DENY_LIMIT") {
@@ -345,8 +346,8 @@ if [[ -z "${OPENSIPS_TRUNK_GATE_ROUTE:-}" ]]; then
 			route(check_trunk_gate);
 			return;
 		}
-		acc_db_request("403 Rate Cap Exceeded", "acc");
-		send_reply(403, "Rate Cap Exceeded");
+		acc_db_request("403 Blocked by trunk CAP", "acc");
+		send_reply(403, "Blocked by trunk CAP");
 		exit;
 	}
 	$var(tcid_cli) = $(var(gate_out){param.value,trunk_cid});

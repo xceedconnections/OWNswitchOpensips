@@ -68,12 +68,12 @@ final class RateCapService
                     'trunk_cap_type' => null,
                 ];
             }
-            $sell = $this->rates->customer((int) $customerId, $dst);
+            $sell = $this->resolveSellRate((int) $customerId, $dst);
             $sellRate = $sell !== null ? $this->pickRate($sell, $userType) : null;
             if ($sellRate === null) {
                 return [
                     'allow' => false,
-                    'reason' => 'User CAP set but no customer tariff for destination',
+                    'reason' => 'Blocked by user CAP (no customer tariff, cap ' . $userCap . ')',
                     'sell_rate' => null,
                     'buy_rate' => null,
                     'user_cap' => $userCap,
@@ -86,7 +86,7 @@ final class RateCapService
                 $label = $this->typeLabel($userType);
                 return [
                     'allow' => false,
-                    'reason' => 'User CAP exceeded (' . $label . ' tariff ' . $sellRate . ' > cap ' . $userCap . ')',
+                    'reason' => 'Blocked by user CAP (' . $label . ' tariff ' . $sellRate . ' > cap ' . $userCap . ')',
                     'sell_rate' => $sellRate,
                     'buy_rate' => null,
                     'user_cap' => $userCap,
@@ -116,7 +116,7 @@ final class RateCapService
             $label = $this->typeLabel($trunkType);
             return [
                 'allow' => false,
-                'reason' => 'Trunk CAP exceeded (' . $label . ' buy ' . $buyRate . ' > cap ' . $trunkCap . ')',
+                'reason' => 'Blocked by trunk CAP (' . $label . ' buy ' . $buyRate . ' > cap ' . $trunkCap . ')',
                 'sell_rate' => $sellRate,
                 'buy_rate' => $buyRate,
                 'user_cap' => $userCap,
@@ -128,7 +128,7 @@ final class RateCapService
         if ($trunkCap !== null && $buyRate === null) {
             return [
                 'allow' => false,
-                'reason' => 'Trunk CAP set but no provider rate for destination',
+                'reason' => 'Blocked by trunk CAP (no provider rate, cap ' . $trunkCap . ')',
                 'sell_rate' => $sellRate,
                 'buy_rate' => null,
                 'user_cap' => $userCap,
@@ -148,6 +148,28 @@ final class RateCapService
             'user_cap_type' => $userCap !== null ? $userType : null,
             'trunk_cap_type' => $trunkCap !== null ? $trunkType : null,
         ];
+    }
+
+    /**
+     * Customer (sell) rate for user CAP. Tries dialed digits and plan-prefix variants.
+     *
+     * @return array<string,mixed>|null
+     */
+    private function resolveSellRate(int $customerId, string $dst): ?array
+    {
+        $sell = $this->rates->customer($customerId, $dst);
+        if ($sell !== null) {
+            return $sell;
+        }
+        $stripped = $this->rates->destinationAfterPlanPrefix($customerId, $dst);
+        $stripped = preg_replace('/\D+/', '', (string) $stripped) ?? '';
+        if ($stripped !== '' && $stripped !== $dst) {
+            $sell = $this->rates->customer($customerId, $stripped);
+            if ($sell !== null) {
+                return $sell;
+            }
+        }
+        return null;
     }
 
     /**

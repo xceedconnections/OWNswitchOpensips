@@ -281,7 +281,7 @@ final class OpensipsProvisioner
         unset($domain);
     }
 
-    /** Disabled SIP / inactive customer / prepaid with no funds → allow_calls=0 → 402. */
+    /** Disabled SIP / inactive customer / prepaid|postpaid over limit → allow_calls=0. */
     private function customerAllowsCalls(array $account): bool
     {
         if (strtolower(trim((string) ($account['status'] ?? 'active'))) !== 'active') {
@@ -302,14 +302,13 @@ final class OpensipsProvisioner
             if (strtolower((string) ($c['status'] ?? '')) !== 'active') {
                 return false;
             }
-            if (strtolower((string) ($c['billing_mode'] ?? '')) !== 'prepaid') {
-                return true;
+            $mode = strtolower(trim((string) ($c['billing_mode'] ?? 'prepaid')));
+            if ($mode === '') {
+                $mode = 'prepaid';
             }
-            $bst = $portal->prepare('SELECT balance, reserved FROM balances WHERE customer_id = ? LIMIT 1');
-            $bst->execute([$cid]);
-            $b = $bst->fetch(\PDO::FETCH_ASSOC) ?: ['balance' => '0', 'reserved' => '0'];
-            $avail = (float) ($b['balance'] ?? 0) - (float) ($b['reserved'] ?? 0);
-            return $avail > 0.000001;
+            $avail = (new \Ownswitch\Services\Billing\LedgerService($portal))
+                ->availableCredit($cid, $mode, (string) ($c['credit_limit'] ?? '0'));
+            return bccomp($avail, '0', 6) > 0;
         } catch (\Throwable) {
             return true;
         }

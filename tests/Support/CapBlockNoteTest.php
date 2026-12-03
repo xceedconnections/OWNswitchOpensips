@@ -44,14 +44,22 @@ final class CapBlockNoteTest extends TestCase
         $this->assertTrue(CapBlockNote::isUser($reason));
         $this->assertFalse(CapBlockNote::isTrunk($reason));
         $this->assertTrue(CapBlockNote::isCap($reason));
-        $this->assertSame('UCAP', CapBlockNote::code($reason));
-        $this->assertSame('CAP', CapBlockNote::resultLabel($reason));
+        $this->assertSame('U-C', CapBlockNote::code($reason));
+        $this->assertSame('U-C', CapBlockNote::resultLabel($reason));
     }
 
-    public function test_trunk_cap_code_is_tcap(): void
+    public function test_trunk_cap_code_is_tc(): void
     {
         $reason = CapBlockNote::trunkLine('Peer A', '0.009', '0.008');
-        $this->assertSame('TCAP', CapBlockNote::code($reason));
-        $this->assertSame('CAP', CapBlockNote::resultLabel($reason));
+        $this->assertSame('T-C', CapBlockNote::code($reason));
+        $this->assertSame('T-C', CapBlockNote::resultLabel($reason));
+    }
+
+    public function test_no_balance_code_is_nb(): void
+    {
+        $this->assertTrue(CapBlockNote::isNoBalance('No Balance'));
+        $this->assertTrue(CapBlockNote::isNoBalance('Payment Required'));
+        $this->assertSame('N-B', CapBlockNote::code('No Balance'));
+        $this->assertSame('N-B', CapBlockNote::resultLabel('402 No Balance'));
     }
 }

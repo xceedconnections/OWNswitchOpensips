@@ -65,7 +65,8 @@ final class DialTrunkGateService
         $out['has_trunkcap'] = (($cap['user_cap'] ?? null) !== null || ($cap['trunk_cap'] ?? null) !== null) ? 1 : 0;
         if (!$cap['allow']) {
             $reason = (string) ($cap['reason'] ?? 'cap');
-            $isUser = str_starts_with($reason, 'User CAP')
+            $isUser = str_starts_with($reason, 'Blocked by user CAP')
+                || str_starts_with($reason, 'User CAP')
                 || str_contains($reason, 'SIP account has no customer')
                 || str_contains($reason, 'no customer tariff');
             return [

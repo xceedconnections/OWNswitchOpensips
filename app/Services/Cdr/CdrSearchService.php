@@ -262,7 +262,7 @@ final class CdrSearchService
         if ($capCode !== null) {
             $r['sip_code_label'] = $capCode . ' — ' . $reason;
             $r['sip_code_short'] = $capCode;
-            $r['result_label'] = 'CAP';
+            $r['result_label'] = CapBlockNote::resultLabel($reason);
         } else {
             $r['sip_code_label'] = SipCode::label($code);
             $r['sip_code_short'] = SipCode::short($code);

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ownswitch\Services\Dial;
 
+use Ownswitch\Services\Billing\LedgerService;
 use Ownswitch\Services\Billing\RateResolver;
 use Ownswitch\Support\DstFormat;
 use Ownswitch\Support\DstPrefixMap;
@@ -72,6 +73,27 @@ final class DialInviteService
             return ['ok' => false, 'deny' => 'payment_required', 'fields' => $fields];
         }
 
+        $customerId = (int) ($acct['customer_id'] ?? 0);
+        if ($customerId <= 0) {
+            return ['ok' => false, 'deny' => 'no_customer', 'fields' => $fields];
+        }
+
+        // Live prepaid/postpaid wallet check (do not trust stale subscriber.allow_calls).
+        $billingMode = strtolower(trim((string) ($acct['billing_mode'] ?? 'prepaid')));
+        if ($billingMode === '') {
+            $billingMode = 'prepaid';
+        }
+        $creditLimit = (string) ($acct['credit_limit'] ?? '0');
+        try {
+            $avail = (new LedgerService($this->pdo))->availableCredit($customerId, $billingMode, $creditLimit);
+        } catch (\Throwable) {
+            $avail = '0';
+        }
+        if (bccomp($avail, '0', 6) <= 0) {
+            $fields['allow'] = '0';
+            return ['ok' => false, 'deny' => 'no_balance', 'fields' => $fields];
+        }
+
         // Feature flags first so DENY responses still tell OpenSIPS what to skip.
         $map = (string) ($acct['dst_prefix_map'] ?? '');
         $hasMap = DstPrefixMap::parse($map) !== [];
@@ -94,11 +116,6 @@ final class DialInviteService
             $dst = DstPrefixMap::apply($map, $dst);
         }
         $fields['dst'] = $dst;
-
-        $customerId = (int) ($acct['customer_id'] ?? 0);
-        if ($customerId <= 0) {
-            return ['ok' => false, 'deny' => 'no_customer', 'fields' => $fields];
-        }
 
         $rate = $this->rates->customer($customerId, $dst);
         if ($rate === null) {
@@ -156,7 +173,7 @@ final class DialInviteService
                 "SELECT s.id, s.customer_id, s.routing_plan_id, s.dnc_group_id, s.caller_id_mode, s.caller_id,
                         s.media_policy, s.dtmf_pass, s.cid_min_len, s.cid_max_len, s.dst_format, s.dst_prefix_map,
                         s.callerid_group_id, s.max_channels, s.max_cps, s.rate_cap, s.status,
-                        c.status AS customer_status
+                        c.status AS customer_status, c.billing_mode, c.credit_limit
                  FROM sip_accounts s
                  LEFT JOIN customers c ON c.id = s.customer_id
                  WHERE s.username = ? LIMIT 1"

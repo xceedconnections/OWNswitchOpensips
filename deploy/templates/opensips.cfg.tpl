@@ -319,12 +319,8 @@ route {
 	# IP-auth peers: no digest → load dncid/cid/media/allow from portal before gates
 	route(load_sip_profile);
 
-	# Disabled SIP / prepaid empty balance → Payment Required (before ACC / dialog — no CDR)
-	if ($avp(os_allow) != NULL && $(avp(os_allow){s.int}) == 0) {
-		xlog("L_WARN", "Payment Required user=$au from=$si\n");
-		send_reply(402, "Payment Required");
-		exit;
-	}
+	# Wallet / allow_calls is enforced in prepare_customer_dial (after ACC) so N-B CDRs are stored.
+	# Do not 402 here — that dropped prepaid-empty calls with no CDR.
 
 	# DID → SIP user (when alias_db is loaded)
 	@@OPENSIPS_ALIAS_LOOKUP@@

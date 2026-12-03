@@ -214,8 +214,9 @@ foreach ($result['rows'] as $tmpRow) {
                 <td><?php if (!empty($c['area_description'])): ?><span class="os-area-tag"><?= e((string) $c['area_description']) ?></span><?php else: ?><span class="text-muted">—</span><?php endif; ?></td>
                 <td><span class="badge text-bg-<?= e($dispCls) ?>"><?php
                     $why = trim((string) ($c['failure_reason'] ?? ''));
-                    if (\Ownswitch\Support\CapBlockNote::isCap($why)) {
-                        echo 'CAP';
+                    $blockCode = \Ownswitch\Support\CapBlockNote::code($why);
+                    if ($blockCode !== null) {
+                        echo e($blockCode);
                     } elseif ($why === 'CLI restricted') {
                         echo 'CLI restricted';
                     } else {
