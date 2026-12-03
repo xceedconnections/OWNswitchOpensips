@@ -45,12 +45,14 @@ final class CallsOnlineController extends BaseController
             } catch (\Throwable) {
             }
         }
-        $refresh = (int) $r->query('refresh', 4);
-        if (!in_array($refresh, [4, 10, 15, 30], true)) {
-            $refresh = 4;
-        }
         $role = (string) ($this->user($r)['role'] ?? '');
-        $canMonitor = in_array($role, ['super_admin', 'admin'], true);
+        $isAdmin = in_array($role, ['super_admin', 'admin'], true);
+        $refresh = (int) $r->query('refresh', 10);
+        $allowedRefresh = $isAdmin ? [4, 10, 15, 30] : [10, 15, 30];
+        if (!in_array($refresh, $allowedRefresh, true)) {
+            $refresh = 10;
+        }
+        $canMonitor = $isAdmin;
         $monitorExt = '';
         if ($canMonitor) {
             $monitorExt = trim((string) ($_SESSION['monitor_extension'] ?? ''));
@@ -221,9 +223,12 @@ final class CallsOnlineController extends BaseController
             $scope = 'selected';
         }
         $filterUser = trim((string) $r->input('user', $r->query('user', '')));
-        $refresh = (int) $r->input('refresh', $r->query('refresh', 4));
-        if (!in_array($refresh, [4, 10, 15, 30], true)) {
-            $refresh = 4;
+        $role = (string) ($this->user($r)['role'] ?? '');
+        $isAdmin = in_array($role, ['super_admin', 'admin'], true);
+        $refresh = (int) $r->input('refresh', $r->query('refresh', 10));
+        $allowedRefresh = $isAdmin ? [4, 10, 15, 30] : [10, 15, 30];
+        if (!in_array($refresh, $allowedRefresh, true)) {
+            $refresh = 10;
         }
         $redirectQs = http_build_query(array_filter([
             'user' => $filterUser !== '' ? $filterUser : null,
@@ -391,8 +396,58 @@ final class CallsOnlineController extends BaseController
             }
         } catch (\Throwable) {
         }
+        $calls = $this->attachTrunkNames($calls);
         usort($calls, static fn ($a, $b) => ($b['duration'] ?? 0) <=> ($a['duration'] ?? 0));
         return [$calls, $error];
+    }
+
+    /**
+     * Resolve carrier_trunks.name for dialog tid (dlg_val tid / ACC gw).
+     *
+     * @param list<array<string,mixed>> $calls
+     * @return list<array<string,mixed>>
+     */
+    private function attachTrunkNames(array $calls): array
+    {
+        $ids = [];
+        foreach ($calls as $c) {
+            if (!empty($c['is_lab'])) {
+                continue;
+            }
+            $tid = (int) ($c['trunk_id'] ?? 0);
+            if ($tid > 0) {
+                $ids[$tid] = true;
+            }
+        }
+        $map = [];
+        if ($ids !== []) {
+            try {
+                $ph = implode(',', array_fill(0, count($ids), '?'));
+                $st = $this->db()->prepare(
+                    "SELECT id, name FROM carrier_trunks WHERE id IN ({$ph})"
+                );
+                $st->execute(array_keys($ids));
+                foreach ($st->fetchAll(\PDO::FETCH_ASSOC) ?: [] as $row) {
+                    $map[(int) $row['id']] = trim((string) ($row['name'] ?? ''));
+                }
+            } catch (\Throwable) {
+                $map = [];
+            }
+        }
+        foreach ($calls as &$c) {
+            if (!empty($c['is_lab'])) {
+                $c['trunk_name'] = 'Dial Lab';
+                continue;
+            }
+            $tid = (int) ($c['trunk_id'] ?? 0);
+            $name = $tid > 0 ? ($map[$tid] ?? '') : '';
+            if ($name === '' && $tid > 0) {
+                $name = 'Trunk #' . $tid;
+            }
+            $c['trunk_name'] = $name;
+        }
+        unset($c);
+        return $calls;
     }
 
     /** @return list<string>|null */
@@ -508,6 +563,24 @@ final class CallsOnlineController extends BaseController
         $dlg = OpensipsProvisioner::extractDialogId($d);
         $fromTag = (string) ($d['from_tag'] ?? $d['caller_tag'] ?? $d['ftag'] ?? $d['fromtag'] ?? '');
         $callid = (string) ($d['callid'] ?? $d['Call-ID'] ?? $d['call_id'] ?? $d['CallId'] ?? $d['ci'] ?? '');
+        $trunkId = 0;
+        foreach (['tid', 'os_tid'] as $tk) {
+            $rawTid = self::dlgVal($d, $tk);
+            if ($rawTid !== '' && ctype_digit($rawTid)) {
+                $trunkId = (int) $rawTid;
+                break;
+            }
+        }
+        if ($trunkId <= 0) {
+            // drouting gateway id T{n} sometimes appears in attrs / gw fields
+            foreach (['gateway', 'gw', 'gwid', 'destination'] as $gk) {
+                $gv = trim((string) ($d[$gk] ?? ''));
+                if ($gv !== '' && preg_match('/(?:^|[^\d])T?(\d{1,10})\b/', $gv, $m)) {
+                    $trunkId = (int) $m[1];
+                    break;
+                }
+            }
+        }
         return [
             'from' => $from !== '' ? $from : ($sipUser !== '' ? $sipUser : $fromUser),
             'to' => $to !== '' ? $to : $toUser,
@@ -520,6 +593,8 @@ final class CallsOnlineController extends BaseController
             'color' => $color,
             'duration' => $dur,
             'caller_id' => $callerId,
+            'trunk_id' => $trunkId,
+            'trunk_name' => '',
             'callid' => $callid,
             'from_tag' => $fromTag,
             'dialog' => $dlg,

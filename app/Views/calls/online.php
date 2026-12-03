@@ -1,11 +1,12 @@
 <?php
 /** @var list<array> $calls @var ?string $error @var int $count @var array $stats @var array $users @var string $filterUser @var bool $canHangup @var bool $canMonitor @var string $monitorExt @var int $refresh */
-$refresh = in_array((int) ($refresh ?? 4), [4, 10, 15, 30], true) ? (int) $refresh : 4;
 $canMonitor = !empty($canMonitor);
 $monitorExt = (string) ($monitorExt ?? '');
 $canHangup = !empty($canHangup);
 $cu = function_exists('current_user') ? current_user() : null;
 $isAdmin = is_array($cu) && in_array((string) ($cu['role'] ?? ''), ['super_admin', 'admin'], true);
+$refreshOpts = $isAdmin ? [4, 10, 15, 30] : [10, 15, 30];
+$refresh = in_array((int) ($refresh ?? 10), $refreshOpts, true) ? (int) $refresh : 10;
 $filterQs = http_build_query(array_filter([
     'user' => $filterUser !== '' ? $filterUser : null,
     'refresh' => (string) $refresh,
@@ -23,8 +24,8 @@ $filterQs = http_build_query(array_filter([
         <form method="get" action="<?= e(url('/calls-online')) ?>" class="d-flex gap-2 align-items-center">
             <?php if ($filterUser !== ''): ?><input type="hidden" name="user" value="<?= e($filterUser) ?>"><?php endif; ?>
             <label class="small text-muted mb-0" for="refresh">Refresh</label>
-            <select class="form-select form-select-sm" id="refresh" name="refresh" style="width:7rem" onchange="this.form.submit()">
-                <?php foreach ([4, 10, 15, 30] as $sec): ?>
+            <select class="form-select form-select-sm" id="refresh" name="refresh" style="width:7rem" onchange="this.form.submit()" title="<?= $isAdmin ? 'Admin can use 4 sec; default 10 sec' : 'Default 10 sec' ?>">
+                <?php foreach ($refreshOpts as $sec): ?>
                     <option value="<?= e((string) $sec) ?>"<?= $refresh === $sec ? ' selected' : '' ?>><?= e((string) $sec) ?> sec</option>
                 <?php endforeach; ?>
             </select>
@@ -51,7 +52,7 @@ $filterQs = http_build_query(array_filter([
     <div class="alert alert-warning"><?= e($error) ?></div>
 <?php endif; ?>
 
-<div class="os-dash-grid os-dash-kpis mb-3" data-os-dial-stats data-url="<?= e(url('/api/live/dial-stats' . ($filterUser !== '' && str_starts_with($filterUser, 'sip:') ? ('?sip=' . rawurlencode(substr($filterUser, 4))) : ''))) ?>" data-interval="2000">
+<div class="os-dash-grid os-dash-kpis mb-3" data-os-dial-stats data-url="<?= e(url('/api/live/dial-stats' . ($filterUser !== '' && str_starts_with($filterUser, 'sip:') ? ('?sip=' . rawurlencode(substr($filterUser, 4))) : ''))) ?>" data-interval="<?= e((string) ($refresh * 1000)) ?>">
     <div class="os-kpi"><div class="lbl">Total</div><div class="val" data-ds="concurrent"><?= e((string) ($stats['total'] ?? 0)) ?></div><div class="sub">active dialogs</div></div>
     <div class="os-kpi"><div class="lbl">Trying</div><div class="val" data-ds="trying"><?= e((string) ($stats['trying'] ?? 0)) ?></div><div class="sub">100 Trying</div></div>
     <div class="os-kpi"><div class="lbl">Ringing</div><div class="val" data-ds="ringing"><?= e((string) ($stats['ringing'] ?? 0)) ?></div><div class="sub">180 / 183 Progress</div></div>
@@ -124,7 +125,7 @@ $filterQs = http_build_query(array_filter([
     <div class="table-responsive"><table class="table table-sm mb-0 os-table os-rt-table">
         <thead><tr>
             <?php if ($canHangup): ?><th scope="col" style="width:2.25rem"><input type="checkbox" class="form-check-input" id="os-calls-all" aria-label="Select all" form="os-calls-bulk"></th><?php endif; ?>
-            <th>SIP</th><th>From</th><th>To</th><th>Status</th><th class="os-num">MM:SS</th><th>CallerID</th><?php if ($canMonitor || $canHangup): ?><th></th><?php endif; ?>
+            <th>SIP</th><th>From</th><th>To</th><th>Status</th><th class="os-num">MM:SS</th><th>Trunk</th><?php if ($canMonitor || $canHangup): ?><th></th><?php endif; ?>
         </tr></thead>
         <tbody>
         <?php foreach ($calls as $c):
@@ -134,6 +135,7 @@ $filterQs = http_build_query(array_filter([
             $isLab = !empty($c['is_lab']);
             $callId = (string) ($c['callid'] ?? '');
             $dialogId = (string) ($c['dialog'] ?? '');
+            $trunkDisp = trim((string) ($c['trunk_name'] ?? ''));
             ?>
             <tr class="<?= e((string) ($c['color'] ?? '')) ?>"<?= $isLab ? ' data-lab-started="' . e((string) (time() - (int) ($c['duration'] ?? 0))) . '"' : '' ?>>
                 <?php if ($canHangup): ?>
@@ -146,7 +148,7 @@ $filterQs = http_build_query(array_filter([
                 <td class="os-mono"><?= e($toDisp !== '' ? $toDisp : '—') ?></td>
                 <td><strong><?= e((string) ($c['state'] ?? '')) ?></strong></td>
                 <td class="os-num os-mono"<?= $isLab ? ' data-lab-dur' : '' ?>><?= e(fmt_duration((int) ($c['duration'] ?? 0))) ?></td>
-                <td class="os-mono"><?php $cli = trim((string) ($c['caller_id'] ?? '')); echo e($cli !== '' ? $cli : '—'); ?></td>
+                <td><?= e($trunkDisp !== '' ? $trunkDisp : '—') ?></td>
                 <?php if ($canMonitor || $canHangup): ?>
                 <td class="text-end text-nowrap">
                     <?php if ($canMonitor):

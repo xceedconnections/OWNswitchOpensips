@@ -181,6 +181,8 @@ final class LabDialogService
             'bucket' => 'connected',
             'duration' => $dur,
             'caller_id' => (string) ($row['caller_id'] ?? ''),
+            'trunk_id' => 0,
+            'trunk_name' => 'Dial Lab',
             'from_tag' => 'lab',
             'color' => $color,
             'is_lab' => true,
