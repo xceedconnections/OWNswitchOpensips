@@ -16,7 +16,25 @@ use PDO;
 final class CdrSearchService
 {
     public const SORTABLE = ['id', 'setup_at', 'duration_actual', 'customer_charge', 'carrier_cost', 'disposition', 'dst_normalized', 'src'];
+    /** Classic ACC dispositions stored on cdrs.disposition. */
     public const DISPOSITIONS = ['ANSWERED', 'NO_ANSWER', 'BUSY', 'FAILED', 'CANCELLED'];
+    /**
+     * CDR filter dropdown: classic dispositions + wallet/CAP/CLI result codes.
+     * Specials filter on failure_reason (Result column), not disposition alone.
+     *
+     * @var array<string,string> filter value => label
+     */
+    public const DISPOSITION_FILTERS = [
+        'ANSWERED' => 'ANSWERED',
+        'NO_ANSWER' => 'NO_ANSWER',
+        'BUSY' => 'BUSY',
+        'FAILED' => 'FAILED',
+        'CANCELLED' => 'CANCELLED',
+        'N-B' => 'No Balance',
+        'U-C' => 'User CAP',
+        'T-C' => 'Trunk CAP',
+        'CLI' => 'CLI restricted',
+    ];
 
     public function __construct(private PDO $pdo)
     {
@@ -80,15 +98,56 @@ final class CdrSearchService
                 array_push($params, ...$dstParams);
             }
         }
-        if (!empty($f['disposition']) && in_array($f['disposition'], self::DISPOSITIONS, true)) {
-            $w[] = 'c.disposition = ?';
-            $params[] = $f['disposition'];
+        if (!empty($f['disposition']) && is_string($f['disposition'])) {
+            $disp = (string) $f['disposition'];
+            if (isset(self::DISPOSITION_FILTERS[$disp])) {
+                if (in_array($disp, self::DISPOSITIONS, true)) {
+                    $w[] = 'c.disposition = ?';
+                    $params[] = $disp;
+                } else {
+                    // Wallet / CAP / CLI blocks are stored as FAILED + failure_reason text.
+                    [$reasonSql, $reasonParams] = $this->dispositionReasonClause($disp);
+                    if ($reasonSql !== null) {
+                        $w[] = $reasonSql;
+                        array_push($params, ...$reasonParams);
+                    }
+                }
+            }
         }
         if (isset($f['min_duration']) && ctype_digit((string) $f['min_duration']) && $f['min_duration'] !== '') {
             $w[] = 'c.duration_actual >= ?';
             $params[] = (int) $f['min_duration'];
         }
         return [implode(' AND ', $w), $params];
+    }
+
+    /**
+     * SQL for Result-column filters (N-B / U-C / T-C / CLI) via failure_reason.
+     *
+     * @return array{0:?string,1:list<string>}
+     */
+    private function dispositionReasonClause(string $code): array
+    {
+        $fr = 'COALESCE(c.failure_reason, \'\')';
+        return match ($code) {
+            'N-B' => [
+                "({$fr} LIKE ? OR {$fr} LIKE ? OR {$fr} LIKE ? OR {$fr} = ? OR {$fr} LIKE ?)",
+                ['%No Balance%', '%no balance%', '%Payment Required%', 'N-B', '402%'],
+            ],
+            'U-C' => [
+                "({$fr} LIKE ? OR {$fr} LIKE ? OR {$fr} LIKE ? OR {$fr} LIKE ? OR {$fr} = ?)",
+                ['%Blocked by user CAP%', '%User Rate Cap%', '%user cap%', '%UCAP%', 'U-C'],
+            ],
+            'T-C' => [
+                "({$fr} LIKE ? OR {$fr} LIKE ? OR {$fr} LIKE ? OR {$fr} LIKE ? OR {$fr} = ? OR {$fr} = ?)",
+                ['%Blocked by trunk CAP%', '%Trunk Rate Cap%', '%trunk cap%', '%TCAP%', 'T-C', 'Rate Cap Exceeded'],
+            ],
+            'CLI' => [
+                "({$fr} LIKE ? OR {$fr} = ?)",
+                ['%CLI restricted%', 'CLI restricted'],
+            ],
+            default => [null, []],
+        };
     }
 
     /** @return array{rows:list<array<string,mixed>>,total:int,page:int,perPage:int,pages:int} */
@@ -359,11 +418,16 @@ final class CdrSearchService
                 $code = (int) ($r['sip_response'] ?? 0);
                 $setupLocal = \Ownswitch\Support\Timezone::format(isset($r['setup_at']) ? (string) $r['setup_at'] : null, $tz);
                 $pp = (string) ($r['plan_prefix'] ?? '');
+                $why = trim((string) ($r['failure_reason'] ?? ''));
+                $block = CapBlockNote::code($why);
+                $dispOut = $block ?? (($why === 'CLI restricted' || stripos($why, 'CLI restricted') !== false) ? 'CLI restricted' : (string) ($r['disposition'] ?? ''));
+                $sipLabel = $block !== null ? ($block . ' — ' . $why) : SipCode::label($code);
+                $sipOut = $block ?? ($code > 0 ? (string) $code : '');
                 $line = $staff
-                    ? [$r['id'], $setupLocal, $r['src'], $pp, $r['dst_normalized'], $r['disposition'], $code > 0 ? $code : '',
-                        SipCode::label($code), $r['duration_actual'],
+                    ? [$r['id'], $setupLocal, $r['src'], $pp, $r['dst_normalized'], $dispOut, $sipOut,
+                        $sipLabel, $r['duration_actual'],
                         $r['duration_billable_customer'], $r['customer_rate'], ($r['customer_initial'] ?? '') . '/' . ($r['customer_subsequent'] ?? ''), $r['customer_charge'], $r['currency']]
-                    : [$r['id'], $setupLocal, $r['src'], $pp, $r['dst_normalized'], $r['disposition'],
+                    : [$r['id'], $setupLocal, $r['src'], $pp, $r['dst_normalized'], $dispOut,
                         fmt_duration($r['duration_billable_customer'] ?? 0), $r['customer_rate'], ($r['customer_initial'] ?? '') . '/' . ($r['customer_subsequent'] ?? ''), $r['customer_charge'], $r['currency']];
                 if ($staff) {
                     array_push($line, $r['carrier_name'], $r['carrier_cost'], $r['gross_margin']);

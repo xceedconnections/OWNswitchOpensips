@@ -92,7 +92,12 @@ foreach ($result['rows'] as $tmpRow) {
         <?php endif; ?>
         <div class="col-6 col-md-2"><label class="form-label small mb-0" for="disposition">Disposition</label>
             <select class="form-select form-select-sm" id="disposition" name="disposition"><option value="">All</option>
-                <?php foreach ($dispositions as $d): ?><option value="<?= e($d) ?>"<?= ($f['disposition'] ?? '') === $d ? ' selected' : '' ?>><?= e($d) ?></option><?php endforeach; ?>
+                <?php foreach ($dispositions as $dVal => $dLabel):
+                    $optVal = is_int($dVal) ? (string) $dLabel : (string) $dVal;
+                    $optLabel = is_int($dVal) ? (string) $dLabel : (string) $dLabel;
+                    ?>
+                    <option value="<?= e($optVal) ?>"<?= ($f['disposition'] ?? '') === $optVal ? ' selected' : '' ?>><?= e($optLabel) ?></option>
+                <?php endforeach; ?>
             </select></div>
         <div class="col-6 col-md-2"><label class="form-label small mb-0" for="min_duration">Min duration (s)</label><input class="form-control form-control-sm" id="min_duration" name="min_duration" value="<?= e($f['min_duration'] ?? '') ?>" inputmode="numeric" maxlength="7"></div>
         <div class="col-auto"><button class="btn btn-primary btn-sm" type="submit"><i class="bi bi-funnel me-1"></i>Search</button></div>
@@ -166,11 +171,17 @@ foreach ($result['rows'] as $tmpRow) {
         <tbody>
         <?php foreach ($result['rows'] as $c):
             $disp = (string) ($c['disposition'] ?? '');
-            $dispCls = match ($disp) {
+            $why = trim((string) ($c['failure_reason'] ?? ''));
+            $blockCode = \Ownswitch\Support\CapBlockNote::code($why);
+            $resultText = $blockCode !== null
+                ? $blockCode
+                : (($why === 'CLI restricted' || stripos($why, 'CLI restricted') !== false) ? 'CLI restricted' : ($disp !== '' ? $disp : '—'));
+            $dispCls = match ($resultText) {
                 'ANSWERED' => 'success',
                 'BUSY' => 'warning',
                 'NO_ANSWER' => 'info',
                 'CANCELLED' => 'secondary',
+                'N-B', 'U-C', 'T-C', 'CLI restricted' => 'danger',
                 default => 'danger',
             };
             $rowCls = $disp === 'ANSWERED' ? 'os-cdr-row--answered' : (in_array($disp, ['FAILED', 'BUSY', 'NO_ANSWER', 'CANCELLED'], true) ? 'os-cdr-row--failed' : '');
@@ -212,17 +223,7 @@ foreach ($result['rows'] as $tmpRow) {
                 ?></td>
                 <td class="os-mono"><?= e($c['dst_normalized']) ?></td>
                 <td><?php if (!empty($c['area_description'])): ?><span class="os-area-tag"><?= e((string) $c['area_description']) ?></span><?php else: ?><span class="text-muted">—</span><?php endif; ?></td>
-                <td><span class="badge text-bg-<?= e($dispCls) ?>"><?php
-                    $why = trim((string) ($c['failure_reason'] ?? ''));
-                    $blockCode = \Ownswitch\Support\CapBlockNote::code($why);
-                    if ($blockCode !== null) {
-                        echo e($blockCode);
-                    } elseif ($why === 'CLI restricted') {
-                        echo 'CLI restricted';
-                    } else {
-                        echo e($disp !== '' ? $disp : '—');
-                    }
-                ?></span></td>
+                <td><span class="badge text-bg-<?= e($dispCls) ?>" title="<?= e($why !== '' ? $why : $resultText) ?>"><?= e($resultText) ?></span></td>
                 <?php if ($staff): ?>
                 <td class="small" title="<?= e($c['sip_code_label'] ?? '') ?>"><?= e($c['sip_code_short'] ?? ($c['sip_response'] ?? '—')) ?></td>
                 <td class="os-num"><?= e($c['duration_actual']) ?></td>

@@ -55,7 +55,7 @@ final class CdrController extends BaseController
         return $this->view('cdr/search', [
             'title' => 'Call history',
             'result' => $res, 'f' => $f, 'customers' => $customers, 'carriers' => $carriers,
-            'dispositions' => CdrSearchService::DISPOSITIONS, 'showCost' => $scope->isStaff(), 'query' => $query,
+            'dispositions' => CdrSearchService::DISPOSITION_FILTERS, 'showCost' => $scope->isStaff(), 'query' => $query,
             'canDelete' => $scope->isStaff() || $scope->isGlobal(),
         ]);
     }
@@ -126,7 +126,7 @@ final class CdrController extends BaseController
             'f' => $f,
             'customers' => $customers,
             'carriers' => [],
-            'dispositions' => CdrSearchService::DISPOSITIONS,
+            'dispositions' => CdrSearchService::DISPOSITION_FILTERS,
             'showCost' => $scope->isStaff(),
             'query' => ['sort' => 'setup_at', 'dir' => 'desc', 'page' => (string) $page],
             'canDelete' => false,
