@@ -52,22 +52,26 @@ if [[ -z "${OPENSIPS_PREPARE_DIAL_ROUTE:-}" ]]; then
 	if (!exec("@@DIAL_INVITE_EXEC@@ $var(prep_user) $rU", , $var(prep_out))) {
 		if ($var(prep_out) =~ "payment_required" || $var(prep_out) =~ "no_balance") {
 			xlog("L_WARN", "No Balance user=$var(prep_user) out=$var(prep_out)\n");
+			$acc_extra(talk) = 0;
 			acc_db_request("402 No Balance", "acc");
 			send_reply(402, "No Balance");
 			exit;
 		}
 		if ($var(prep_out) =~ "congestion") {
 			xlog("L_WARN", "SIP Congestion user=$var(prep_user) from=$si\n");
+			$acc_extra(talk) = 0;
 			acc_db_request("503 Congestion", "acc");
 			send_reply(503, "Congestion");
 			exit;
 		}
 		xlog("L_WARN", "Unrated Destination user=$var(prep_user) dst=$rU out=$var(prep_out)\n");
+		$acc_extra(talk) = 0;
 		acc_db_request("403 Unrated Destination", "acc");
 		send_reply(403, "Unrated Destination");
 		exit;
 	}
 	if ($var(prep_out) == NULL || $(var(prep_out){s.len}) < 5) {
+		$acc_extra(talk) = 0;
 		acc_db_request("403 Unrated Destination", "acc");
 		send_reply(403, "Unrated Destination");
 		exit;
@@ -199,6 +203,7 @@ if [[ -z "${OPENSIPS_SIP_LIMIT_ROUTE:-}" ]]; then
 	}
 	if (!exec("@@DIAL_SIPLIM_EXEC@@ $var(lim_user)")) {
 		xlog("L_WARN", "SIP Congestion user=$var(lim_user) from=$si (channels/CPS)\n");
+		$acc_extra(talk) = 0;
 		acc_db_request("503 Congestion", "acc");
 		send_reply(503, "Congestion");
 		exit;
@@ -304,6 +309,7 @@ if [[ -z "${OPENSIPS_TRUNK_GATE_ROUTE:-}" ]]; then
 	}
 	if ($var(gate_out) =~ "DENY_USER") {
 		xlog("L_WARN", "User Rate Cap Exceeded user=$var(gate_user) dst=$var(gate_dst)\n");
+		$acc_extra(talk) = 0;
 		acc_db_request("403 Blocked by user CAP", "acc");
 		send_reply(403, "Blocked by user CAP");
 		exit;
@@ -325,6 +331,7 @@ if [[ -z "${OPENSIPS_TRUNK_GATE_ROUTE:-}" ]]; then
 			route(check_trunk_gate);
 			return;
 		}
+		$acc_extra(talk) = 0;
 		acc_db_request("503 Congestion", "acc");
 		send_reply(503, "Congestion");
 		exit;
@@ -346,6 +353,7 @@ if [[ -z "${OPENSIPS_TRUNK_GATE_ROUTE:-}" ]]; then
 			route(check_trunk_gate);
 			return;
 		}
+		$acc_extra(talk) = 0;
 		acc_db_request("403 Blocked by trunk CAP", "acc");
 		send_reply(403, "Blocked by trunk CAP");
 		exit;
@@ -430,6 +438,7 @@ if [[ -z "${OPENSIPS_CLI_RESTRICT_ROUTE:-}" ]]; then
 	}
 	if (!exec("@@DIAL_CLI_EXEC@@ $var(cli_user) $var(cli_digits)")) {
 		xlog("L_WARN", "CLI restricted user=$var(cli_user) cli=$var(cli_digits)\n");
+		$acc_extra(talk) = 0;
 		acc_db_request("403 CLI restricted", "acc");
 		send_reply(403, "CLI restricted");
 		exit;

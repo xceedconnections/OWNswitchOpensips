@@ -388,6 +388,8 @@ route {
 		}
 	}
 	do_accounting("db", "cdr|missed|failed");
+	# STRICT MySQL rejects empty string for int talk — arm 0 before any early reject CDR.
+	$acc_extra(talk) = 0;
 
 	# Media: $avp(os_media) from subscriber.media_policy; empty → Settings default
 	if ($avp(os_media) == NULL || $(avp(os_media){s.len}) == 0) {
@@ -412,12 +414,14 @@ route {
 	# do_routing(group) = portal trunk-group id from check_customer_rate
 	if ($avp(os_rplan) == NULL || $(avp(os_rplan){s.int}) <= 0) {
 		xlog("L_WARN", "no trunk group for $rU user=$dlg_val(os_src)\n");
+		$acc_extra(talk) = 0;
 		acc_db_request("503 No Route", "acc");
 		send_reply(503, "No Route");
 		exit;
 	}
 	if (!do_routing($avp(os_rplan), , , , $avp(dr_gw_attrs))) {
 		xlog("L_WARN", "no route for $rU tg=$avp(os_rplan) from $fU - sync trunks/routes\n");
+		$acc_extra(talk) = 0;
 		acc_db_request("503 No Route", "acc");
 		send_reply(503, "No Route");
 		exit;
