@@ -8,6 +8,7 @@ use Ownswitch\Http\Request;
 use Ownswitch\Http\Response;
 use Ownswitch\Integrations\OpenSIPS\OpensipsProvisioner;
 use Ownswitch\Repositories\CustomerRepository;
+use Ownswitch\Services\Dial\CallLimitService;
 use Ownswitch\Services\Dial\LabDialogService;
 
 /** Live calls from OpenSIPS dialogs — stats, user filter, VICIdial-style colors. */
@@ -23,6 +24,7 @@ final class CallsOnlineController extends BaseController
             'ringing' => 0,
             'connected' => 0,
             'other' => 0,
+            'cps' => 0,
         ];
         foreach ($calls as $c) {
             $bucket = (string) ($c['bucket'] ?? 'other');
@@ -31,6 +33,17 @@ final class CallsOnlineController extends BaseController
             } else {
                 $stats['other']++;
             }
+        }
+        // CPS is a Redis/file peek only (no dlg_list) — free vs re-polling dial-stats.
+        try {
+            $limits = new CallLimitService($this->db());
+            if (str_starts_with($filterUser, 'sip:')) {
+                $stats['cps'] = $limits->peekCpsLive('sip:' . strtolower(substr($filterUser, 4)));
+            } else {
+                $stats['cps'] = $limits->peekCpsLive('global');
+            }
+        } catch (\Throwable) {
+            $stats['cps'] = 0;
         }
         $users = [];
         if ($this->scope($r)->isGlobal() || $this->scope($r)->isStaff()) {

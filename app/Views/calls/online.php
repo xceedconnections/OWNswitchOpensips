@@ -52,12 +52,12 @@ $filterQs = http_build_query(array_filter([
     <div class="alert alert-warning"><?= e($error) ?></div>
 <?php endif; ?>
 
-<div class="os-dash-grid os-dash-kpis mb-3" data-os-dial-stats data-url="<?= e(url('/api/live/dial-stats' . ($filterUser !== '' && str_starts_with($filterUser, 'sip:') ? ('?sip=' . rawurlencode(substr($filterUser, 4))) : ''))) ?>" data-interval="<?= e((string) ($refresh * 1000)) ?>">
-    <div class="os-kpi"><div class="lbl">Total</div><div class="val" data-ds="concurrent"><?= e((string) ($stats['total'] ?? 0)) ?></div><div class="sub">active dialogs</div></div>
-    <div class="os-kpi"><div class="lbl">Trying</div><div class="val" data-ds="trying"><?= e((string) ($stats['trying'] ?? 0)) ?></div><div class="sub">100 Trying</div></div>
-    <div class="os-kpi"><div class="lbl">Ringing</div><div class="val" data-ds="ringing"><?= e((string) ($stats['ringing'] ?? 0)) ?></div><div class="sub">180 / 183 Progress</div></div>
-    <div class="os-kpi"><div class="lbl">Connected</div><div class="val" data-ds="connected"><?= e((string) ($stats['connected'] ?? 0)) ?></div><div class="sub">answered / confirmed</div></div>
-    <div class="os-kpi"><div class="lbl">Live CPS</div><div class="val" data-ds="cps">—</div><div class="sub">calls this second</div></div>
+<div class="os-dash-grid os-dash-kpis mb-3">
+    <div class="os-kpi"><div class="lbl">Total</div><div class="val"><?= e((string) ($stats['total'] ?? 0)) ?></div><div class="sub">active dialogs</div></div>
+    <div class="os-kpi"><div class="lbl">Trying</div><div class="val"><?= e((string) ($stats['trying'] ?? 0)) ?></div><div class="sub">100 Trying</div></div>
+    <div class="os-kpi"><div class="lbl">Ringing</div><div class="val"><?= e((string) ($stats['ringing'] ?? 0)) ?></div><div class="sub">180 / 183 Progress</div></div>
+    <div class="os-kpi"><div class="lbl">Connected</div><div class="val"><?= e((string) ($stats['connected'] ?? 0)) ?></div><div class="sub">answered / confirmed</div></div>
+    <div class="os-kpi"><div class="lbl">Live CPS</div><div class="val"><?= e((string) ($stats['cps'] ?? 0)) ?></div><div class="sub">calls this second</div></div>
 </div>
 
 <?php if ($users !== []): ?>

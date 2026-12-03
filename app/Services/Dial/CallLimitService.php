@@ -334,20 +334,29 @@ final class CallLimitService
     private function peekCpsAt(string $key, int $epoch): int
     {
         $bucket = $key . ':' . $epoch;
+        $fromRedis = null;
         $redis = $this->redis();
         if ($redis !== null) {
             try {
                 $n = $redis->get('ownswitch:cps:' . $bucket);
-                return max(0, (int) $n);
+                // false = key missing — fall through to file (diald may meter on disk
+                // when its Redis connect failed once and cached null for the worker life).
+                if ($n !== false && $n !== null) {
+                    $fromRedis = max(0, (int) $n);
+                }
             } catch (\Throwable) {
             }
         }
+        $fromFile = 0;
         $file = $this->cpsFile($bucket);
-        if ($file === null || !is_file($file)) {
-            return 0;
+        if ($file !== null && is_file($file)) {
+            $raw = @file_get_contents($file);
+            $fromFile = max(0, (int) trim((string) $raw));
         }
-        $raw = @file_get_contents($file);
-        return max(0, (int) trim((string) $raw));
+        if ($fromRedis === null) {
+            return $fromFile;
+        }
+        return max($fromRedis, $fromFile);
     }
 
     /** Increment 1-second CPS bucket; returns count in current second. */
@@ -395,13 +404,31 @@ final class CallLimitService
     {
         foreach (['/run/ownswitch/cps', '/var/lib/ownswitch/cps', '/dev/shm/ownswitch-cps', sys_get_temp_dir() . '/ownswitch-cps'] as $dir) {
             if (is_dir($dir)) {
-                return $dir;
+                // Skip opensips-owned 750 dirs — portal (ownswitch) cannot peek those meters.
+                if ($this->cpsDirUsable($dir)) {
+                    return $dir;
+                }
+                continue;
             }
             if ($create && @mkdir($dir, 0770, true)) {
+                @chmod($dir, 0770);
                 return $dir;
             }
         }
         return null;
+    }
+
+    private function cpsDirUsable(string $dir): bool
+    {
+        if (!is_writable($dir)) {
+            return false;
+        }
+        $dh = @opendir($dir);
+        if ($dh === false) {
+            return false;
+        }
+        closedir($dh);
+        return true;
     }
 
     private function cpsFile(string $bucket, bool $createDir = false): ?string
@@ -445,14 +472,18 @@ final class CallLimitService
     }
 
     private static ?\Redis $redis = null;
-    private static bool $redisTried = false;
+    private static int $redisNextTryAt = 0;
 
     private function redis(): ?\Redis
     {
-        if (self::$redisTried) {
+        if (self::$redis instanceof \Redis) {
             return self::$redis;
         }
-        self::$redisTried = true;
+        // diald workers are long-lived — retry Redis after a miss (was permanently cached null).
+        if (time() < self::$redisNextTryAt) {
+            return null;
+        }
+        self::$redisNextTryAt = time() + 5;
         if (!class_exists(\Redis::class)) {
             return null;
         }
@@ -465,12 +496,14 @@ final class CallLimitService
                 return null;
             }
             if ($pass !== '') {
-                $r->auth($pass);
+                if ($r->auth($pass) === false) {
+                    return null;
+                }
             }
-            // Same DB as DialHotCache so diald + portal share CPS keys.
-            try {
-                $r->select(2);
-            } catch (\Throwable) {
+            // CPS/hot-cache DB (diald + portal). Fail closed so bump/peek use files instead
+            // of a connected-but-unauthed client that always returns empty.
+            if ($r->select(2) === false) {
+                return null;
             }
             self::$redis = $r;
             return self::$redis;
