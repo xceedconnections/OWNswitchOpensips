@@ -353,9 +353,10 @@ if [[ -z "${OPENSIPS_TRUNK_GATE_ROUTE:-}" ]]; then
 			route(check_trunk_gate);
 			return;
 		}
+		# Final trunk-CAP: 503 Congestion so failover SIP codes (503) apply; reason keeps Result=T-C.
 		$acc_extra(talk) = 0;
-		acc_db_request("403 Blocked by trunk CAP", "acc");
-		send_reply(403, "Blocked by trunk CAP");
+		acc_db_request("503 Blocked by trunk CAP", "acc");
+		send_reply(503, "Blocked by trunk CAP");
 		exit;
 	}
 	$var(tcid_cli) = $(var(gate_out){param.value,trunk_cid});

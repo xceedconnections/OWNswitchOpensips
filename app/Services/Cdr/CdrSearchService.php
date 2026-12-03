@@ -329,9 +329,15 @@ final class CdrSearchService
         $reason = trim((string) ($r['failure_reason'] ?? ''));
         $capCode = CapBlockNote::code($reason);
         if ($capCode !== null) {
-            $r['sip_code_label'] = $capCode . ' — ' . $reason;
-            $r['sip_code_short'] = $capCode;
             $r['result_label'] = CapBlockNote::resultLabel($reason);
+            // Trunk CAP (T-C): Result stays T-C; SIP CODE shows real reply (503 CONGESTION) for failover.
+            if ($capCode === 'T-C') {
+                $r['sip_code_short'] = $code > 0 ? SipCode::short($code) : 'CONGESTION';
+                $r['sip_code_label'] = ($code > 0 ? SipCode::label($code) : '503 Service Unavailable') . ' — ' . $reason;
+            } else {
+                $r['sip_code_label'] = $capCode . ' — ' . $reason;
+                $r['sip_code_short'] = $capCode;
+            }
         } else {
             $r['sip_code_label'] = SipCode::label($code);
             $r['sip_code_short'] = SipCode::short($code);
@@ -361,7 +367,12 @@ final class CdrSearchService
             foreach ($st->fetchAll(PDO::FETCH_ASSOC) ?: [] as $leg) {
                 $id = (int) ($leg['cdr_id'] ?? 0);
                 $cap = CapBlockNote::code(trim((string) ($leg['sip_reason'] ?? '')));
-                $leg['sip_code_label'] = $cap ?? SipCode::label((int) ($leg['sip_code'] ?? 0));
+                $legCode = (int) ($leg['sip_code'] ?? 0);
+                if ($cap === 'T-C') {
+                    $leg['sip_code_label'] = $legCode > 0 ? SipCode::label($legCode) : '503 Service Unavailable';
+                } else {
+                    $leg['sip_code_label'] = $cap ?? SipCode::label($legCode);
+                }
                 $out[$id][] = $leg;
             }
             return $out;
@@ -431,8 +442,16 @@ final class CdrSearchService
                 $why = trim((string) ($r['failure_reason'] ?? ''));
                 $block = CapBlockNote::code($why);
                 $dispOut = $block ?? (($why === 'CLI restricted' || stripos($why, 'CLI restricted') !== false) ? 'CLI restricted' : (string) ($r['disposition'] ?? ''));
-                $sipLabel = $block !== null ? ($block . ' — ' . $why) : SipCode::label($code);
-                $sipOut = $block ?? ($code > 0 ? (string) $code : '');
+                if ($block === 'T-C') {
+                    $sipOut = $code > 0 ? SipCode::short($code) : 'CONGESTION 503';
+                    $sipLabel = ($code > 0 ? SipCode::label($code) : '503 Service Unavailable') . ' — ' . $why;
+                } elseif ($block !== null) {
+                    $sipOut = $block;
+                    $sipLabel = $block . ' — ' . $why;
+                } else {
+                    $sipOut = $code > 0 ? (string) $code : '';
+                    $sipLabel = SipCode::label($code);
+                }
                 $line = $staff
                     ? [$r['id'], $setupLocal, $r['src'], $pp, $r['dst_normalized'], $dispOut, $sipOut,
                         $sipLabel, $r['duration_actual'],
