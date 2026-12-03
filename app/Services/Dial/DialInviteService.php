@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Ownswitch\Services\Dial;
 
-use Ownswitch\Services\Billing\LedgerService;
 use Ownswitch\Services\Billing\RateResolver;
 use Ownswitch\Support\DstFormat;
 use Ownswitch\Support\DstPrefixMap;
@@ -79,16 +78,13 @@ final class DialInviteService
         }
 
         // Live prepaid/postpaid wallet check (do not trust stale subscriber.allow_calls).
+        // Short-TTL hot cache keeps dialer CPS from hitting balances on every INVITE.
         $billingMode = strtolower(trim((string) ($acct['billing_mode'] ?? 'prepaid')));
         if ($billingMode === '') {
             $billingMode = 'prepaid';
         }
         $creditLimit = (string) ($acct['credit_limit'] ?? '0');
-        try {
-            $avail = (new LedgerService($this->pdo))->availableCredit($customerId, $billingMode, $creditLimit);
-        } catch (\Throwable) {
-            $avail = '0';
-        }
+        $avail = $this->availableCreditHot($customerId, $billingMode, $creditLimit);
         if (bccomp($avail, '0', 6) <= 0) {
             $fields['allow'] = '0';
             return ['ok' => false, 'deny' => 'no_balance', 'fields' => $fields];
@@ -173,9 +169,11 @@ final class DialInviteService
                 "SELECT s.id, s.customer_id, s.routing_plan_id, s.dnc_group_id, s.caller_id_mode, s.caller_id,
                         s.media_policy, s.dtmf_pass, s.cid_min_len, s.cid_max_len, s.dst_format, s.dst_prefix_map,
                         s.callerid_group_id, s.max_channels, s.max_cps, s.rate_cap, s.status,
-                        c.status AS customer_status, c.billing_mode, c.credit_limit
+                        c.status AS customer_status, c.billing_mode, c.credit_limit,
+                        b.balance AS wallet_balance, b.reserved AS wallet_reserved
                  FROM sip_accounts s
                  LEFT JOIN customers c ON c.id = s.customer_id
+                 LEFT JOIN balances b ON b.customer_id = s.customer_id
                  WHERE s.username = ? LIMIT 1"
             );
             $st->execute([$user]);
@@ -187,8 +185,55 @@ final class DialInviteService
             DialHotCache::set($cacheKey, false, 10);
             return null;
         }
+        // Seed short-lived wallet cache from this JOIN; never keep balance in the 20s account cache.
+        $cid = (int) ($row['customer_id'] ?? 0);
+        if ($cid > 0) {
+            $mode = strtolower(trim((string) ($row['billing_mode'] ?? 'prepaid')));
+            if ($mode === '') {
+                $mode = 'prepaid';
+            }
+            $avail = $this->computeAvailable(
+                (string) ($row['wallet_balance'] ?? '0'),
+                (string) ($row['wallet_reserved'] ?? '0'),
+                $mode,
+                (string) ($row['credit_limit'] ?? '0')
+            );
+            DialHotCache::set('avail:' . $cid, $avail, 2);
+        }
+        unset($row['wallet_balance'], $row['wallet_reserved']);
         DialHotCache::set($cacheKey, $row, 20);
         return $row;
+    }
+
+    /** Spendable credit with 2s hot cache — one PK read per customer under dialer CPS. */
+    private function availableCreditHot(int $customerId, string $billingMode, string $creditLimit): string
+    {
+        $key = 'avail:' . $customerId;
+        $cached = DialHotCache::get($key);
+        if (is_string($cached) && $cached !== '') {
+            return $cached;
+        }
+        try {
+            $st = $this->pdo->prepare('SELECT balance, reserved FROM balances WHERE customer_id = ? LIMIT 1');
+            $st->execute([$customerId]);
+            $row = $st->fetch(PDO::FETCH_ASSOC) ?: ['balance' => '0', 'reserved' => '0'];
+            $avail = $this->computeAvailable(
+                (string) ($row['balance'] ?? '0'),
+                (string) ($row['reserved'] ?? '0'),
+                $billingMode,
+                $creditLimit
+            );
+        } catch (\Throwable) {
+            $avail = '0';
+        }
+        DialHotCache::set($key, $avail, 2);
+        return $avail;
+    }
+
+    private function computeAvailable(string $balance, string $reserved, string $billingMode, string $creditLimit): string
+    {
+        $avail = bcsub($balance, $reserved, 6);
+        return $billingMode === 'postpaid' ? bcadd($avail, $creditLimit, 6) : $avail;
     }
 
     /**
