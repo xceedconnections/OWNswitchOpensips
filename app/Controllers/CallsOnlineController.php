@@ -677,26 +677,45 @@ final class CallsOnlineController extends BaseController
         return null;
     }
 
-    /** Read dialog context value (os_src / os_dst) from MI dlg_list_ctx shapes. */
+    /**
+     * Read dialog context value (os_src / os_dst / tid) from MI dlg_list_ctx shapes.
+     * OpenSIPS 3.x: context.values = [{"tid":"4"},{"os_src":"test2"}, ...]
+     */
     private static function dlgVal(array $d, string $key): string
     {
+        $bags = [];
         foreach (['values', 'Values', 'dlg_vals', 'context', 'vars'] as $bag) {
             if (!isset($d[$bag]) || !is_array($d[$bag])) {
                 continue;
             }
-            $vals = $d[$bag];
+            $bags[] = $d[$bag];
+            // Nested: {"context":{"values":[...]}}
+            if ($bag === 'context') {
+                foreach (['values', 'Values'] as $inner) {
+                    if (isset($d[$bag][$inner]) && is_array($d[$bag][$inner])) {
+                        $bags[] = $d[$bag][$inner];
+                    }
+                }
+            }
+        }
+        foreach ($bags as $vals) {
             if (isset($vals[$key]) && (is_string($vals[$key]) || is_numeric($vals[$key]))) {
                 return trim((string) $vals[$key]);
             }
-            if (array_is_list($vals)) {
-                foreach ($vals as $row) {
-                    if (!is_array($row)) {
-                        continue;
-                    }
-                    $n = (string) ($row['name'] ?? $row['Name'] ?? $row['key'] ?? '');
-                    if ($n === $key) {
-                        return trim((string) ($row['value'] ?? $row['Value'] ?? ''));
-                    }
+            if (!array_is_list($vals)) {
+                continue;
+            }
+            foreach ($vals as $row) {
+                if (!is_array($row)) {
+                    continue;
+                }
+                $n = (string) ($row['name'] ?? $row['Name'] ?? $row['key'] ?? '');
+                if ($n === $key) {
+                    return trim((string) ($row['value'] ?? $row['Value'] ?? ''));
+                }
+                // Single-key objects from dlg_list_ctx: {"tid":"4"}
+                if (array_key_exists($key, $row) && (is_string($row[$key]) || is_numeric($row[$key]))) {
+                    return trim((string) $row[$key]);
                 }
             }
         }
