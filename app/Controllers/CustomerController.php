@@ -45,7 +45,7 @@ final class CustomerController extends CrudController
                 'type' => 'password',
                 'max' => 128,
                 'show_current' => true,
-                'help' => 'Required on create. Admins see the current password on edit (change and Save to update).',
+                'help' => 'Required on create. Admins see the current password on edit. If blank, set a password once and Save — it will show here afterward.',
                 'section' => 'Account',
             ],
             ['name' => 'full_name', 'label' => 'Full name', 'max' => 190, 'section' => 'Personal information'],
