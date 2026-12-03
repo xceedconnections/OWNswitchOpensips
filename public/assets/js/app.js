@@ -665,12 +665,12 @@
                     el.innerHTML = '<div class="alert alert-warning mb-0">Could not load this section. Refresh to retry.</div>';
                 })
                 .then(function () {
-                    // Small gap so MySQL/CPU can breathe between heavy CDR packs.
-                    window.setTimeout(loadNext, 150);
+                    // 2s gap so MySQL/CPU can breathe between heavy CDR packs.
+                    window.setTimeout(loadNext, 2000);
                 });
         };
         // Let host metrics request start first, then pull sections sequentially.
-        window.setTimeout(loadNext, 80);
+        window.setTimeout(loadNext, 2000);
     })();
 
     /* Admin host resources — poll every 10s */

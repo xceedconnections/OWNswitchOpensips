@@ -64,14 +64,18 @@ if ($routeAttempts === 0 && $routes !== []) {
         <?php else: ?>
             <div class="os-bars" aria-hidden="true">
                 <?php foreach ($traffic as $b):
-                    $tot = (int) $b['answered'] + (int) $b['failed'];
-                    $h = $tot > 0 ? (100 * $tot / $maxBar) : 0;
-                    $ap = $tot > 0 ? (100 * $b['answered'] / $tot) : 0;
-                    $fp = 100 - $ap;
+                    $ans = (int) ($b['answered'] ?? 0);
+                    $fail = (int) ($b['failed'] ?? 0);
+                    $tot = $ans + $fail;
+                    // Pixel heights — % height collapses to 0 inside flex column-reverse after AJAX inject.
+                    $stackPx = 120;
+                    $hPx = $tot > 0 ? max(2, (int) round($stackPx * $tot / $maxBar)) : 0;
+                    $aPx = $tot > 0 ? (int) round($hPx * $ans / $tot) : 0;
+                    $fPx = max(0, $hPx - $aPx);
                     ?>
-                    <div class="os-bar-stack" title="<?= e($b['minute'] . ': ' . $b['answered'] . ' ans / ' . $b['failed'] . ' fail') ?>">
-                        <div class="os-bar-a" style="height: <?= e((string) round($h * $ap / 100, 1)) ?>%"></div>
-                        <div class="os-bar-f" style="height: <?= e((string) round($h * $fp / 100, 1)) ?>%"></div>
+                    <div class="os-bar-stack" title="<?= e($b['minute'] . ': ' . $ans . ' ans / ' . $fail . ' fail') ?>">
+                        <div class="os-bar-a" style="height:<?= e((string) $aPx) ?>px"></div>
+                        <div class="os-bar-f" style="height:<?= e((string) $fPx) ?>px"></div>
                     </div>
                 <?php endforeach; ?>
             </div>

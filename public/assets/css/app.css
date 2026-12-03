@@ -680,8 +680,12 @@ html:not(.os-sidebar-hidden) .os-nav-burger { display: none; }
   flex: 1; display: flex; flex-direction: column-reverse;
   min-width: 0; height: 100%;
 }
-.os-bar-a { background: var(--os-teal); border-radius: 2px 2px 0 0; min-height: 0; }
-.os-bar-f { background: var(--os-bar-idle); border-radius: 2px 2px 0 0; min-height: 0; }
+.os-bar-a, .os-bar-f {
+  width: 100%; flex: 0 0 auto;
+  border-radius: 2px 2px 0 0; min-height: 0;
+}
+.os-bar-a { background: var(--os-teal); }
+.os-bar-f { background: var(--os-bar-idle); }
 .os-legend { display: flex; gap: 1rem; font-size: .78rem; color: var(--os-muted); margin-top: .65rem; }
 .os-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: .35rem; }
 .os-fail-row { margin-bottom: .55rem; }
