@@ -9,8 +9,10 @@ declare(strict_types=1);
  *
  * Always exit 0. stdout:
  *   ALLOW … trunk_cid=…
- *   DENY_USER …
- *   DENY_TRUNK …
+ *   DENY_USER …   (UCAP final — no next trunk)
+ *   DENY_UCAP …   (UCAP — try next trunk when listed in Failover SIP codes)
+ *   DENY_TRUNK …  (TCAP — try next trunk when listed)
+ *   DENY_TCAP …   (TCAP final — no next trunk)
  *   DENY_LIMIT …
  */
 
@@ -31,12 +33,14 @@ $tid = isset($argv[3]) ? (int) preg_replace('/\D+/', '', (string) $argv[3]) : 0;
 $cidg = isset($argv[4]) ? (int) preg_replace('/\D+/', '', (string) $argv[4]) : 0;
 
 $pdo = App::db();
-$rates = new RateResolver($pdo, new SettingsService($pdo));
+$settings = new SettingsService($pdo);
+$rates = new RateResolver($pdo, $settings);
 $svc = new DialTrunkGateService(
     $pdo,
     new RateCapService($pdo, $rates),
     new CallLimitService($pdo),
     new CallerIdPickerService($pdo),
+    $settings,
 );
 $res = $svc->authorize($user !== '' ? $user : null, $dst, $tid, $cidg);
 

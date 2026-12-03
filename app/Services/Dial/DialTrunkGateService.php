@@ -5,12 +5,15 @@ declare(strict_types=1);
 namespace Ownswitch\Services\Dial;
 
 use Ownswitch\Services\Billing\RateCapService;
+use Ownswitch\Services\Settings\SettingsService;
+use Ownswitch\Support\FailoverSipCodes;
 use PDO;
 
 /**
  * Single per-trunk dial helper: optional Rate CAP + optional trunk limits + optional trunk CallerID pick.
  *
  * One carrier_trunks SELECT feeds CAP + limit checks (no double trunk query on the hot path).
+ * DENY_TRUNK / DENY_UCAP honour Settings → Failover SIP codes (TCAP / UCAP).
  */
 final class DialTrunkGateService
 {
@@ -19,6 +22,7 @@ final class DialTrunkGateService
         private RateCapService $caps,
         private CallLimitService $limits,
         private CallerIdPickerService $callerIds,
+        private ?SettingsService $settings = null,
     ) {
     }
 
@@ -69,10 +73,16 @@ final class DialTrunkGateService
                 || str_starts_with($reason, 'User CAP')
                 || str_contains($reason, 'SIP account has no customer')
                 || str_contains($reason, 'no customer tariff');
+            $fo = $this->failoverCodes();
+            if ($isUser) {
+                $cls = FailoverSipCodes::allowsUserCapFailover($fo) ? 'DENY_UCAP' : 'DENY_USER';
+            } else {
+                $cls = FailoverSipCodes::allowsTrunkCap($fo) ? 'DENY_TRUNK' : 'DENY_TCAP';
+            }
             return [
                 'ok' => false,
                 'deny' => $reason,
-                'deny_class' => $isUser ? 'DENY_USER' : 'DENY_TRUNK',
+                'deny_class' => $cls,
                 'trunk_cid' => '',
                 'has_trunkcap' => 1,
                 'has_trklim' => 0,
@@ -162,5 +172,26 @@ final class DialTrunkGateService
         }
         DialHotCache::set($cacheKey, false, 10);
         return null;
+    }
+
+    private function failoverCodes(): string
+    {
+        $cacheKey = 'setting:failover_sip_codes';
+        $cached = DialHotCache::get($cacheKey);
+        if (is_string($cached) && $cached !== '') {
+            return $cached;
+        }
+        $raw = FailoverSipCodes::DEFAULT;
+        try {
+            $svc = $this->settings ?? new SettingsService($this->pdo);
+            $v = $svc->get('failover_sip_codes', FailoverSipCodes::DEFAULT);
+            if (is_string($v) && trim($v) !== '') {
+                $raw = $v;
+            }
+        } catch (\Throwable) {
+        }
+        $norm = FailoverSipCodes::normalize($raw) ?? FailoverSipCodes::DEFAULT;
+        DialHotCache::set($cacheKey, $norm, 15);
+        return $norm;
     }
 }

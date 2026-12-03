@@ -37,9 +37,7 @@ if ($showCost) {
         'Answer (' . user_timezone() . ')' => fmt_local(isset($cdr['answer_at']) ? (string) $cdr['answer_at'] : null),
         'End (' . user_timezone() . ')' => fmt_local(isset($cdr['end_at']) ? (string) $cdr['end_at'] : null),
         'Disposition' => $cdr['disposition'], 'SIP code' => (($capCode = \Ownswitch\Support\CapBlockNote::code(trim((string) ($cdr['failure_reason'] ?? '')))) !== null
-            ? ($capCode === 'T-C'
-                ? (($cdr['sip_code_short'] ?? '') !== '' ? (string) $cdr['sip_code_short'] : ($codeLabel !== '' ? $codeLabel : 'CONGESTION'))
-                : $capCode)
+            ? $capCode
             : $codeLabel),
         'Hangup initiator' => $cdr['hangup_initiator'] ?? '—',
         'Hangup cause' => $cdr['hangup_cause'] ?? $cdr['failure_reason'] ?? '—',

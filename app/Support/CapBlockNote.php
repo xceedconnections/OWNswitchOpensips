@@ -6,7 +6,7 @@ namespace Ownswitch\Support;
 
 /**
  * Text stored on a CDR when a trunk/SIP-user rate CAP or wallet limit blocks a call.
- * CDR SIP-code / RESULT column uses N-B, U-C, T-C.
+ * CDR SIP-code / RESULT column uses N-B, UCAP, TCAP.
  */
 final class CapBlockNote
 {
@@ -137,21 +137,21 @@ final class CapBlockNote
         return self::isTrunk($reason) || self::isUser($reason);
     }
 
-    /** CDR SIP-code column: N-B / U-C / T-C. */
+    /** CDR RESULT + SIP-code column: N-B / UCAP / TCAP. */
     public static function code(string $reason): ?string
     {
         if (self::isNoBalance($reason)) {
             return 'N-B';
         }
         if (self::isUser($reason)) {
-            return 'U-C';
+            return 'UCAP';
         }
         if (self::isTrunk($reason)) {
-            return 'T-C';
+            return 'TCAP';
         }
         // Legacy generic ACC reason — treat as trunk CAP when failover path used that string.
         if (strcasecmp(trim($reason), 'Rate Cap Exceeded') === 0) {
-            return 'T-C';
+            return 'TCAP';
         }
         return null;
     }

@@ -238,7 +238,7 @@ sudo ownswitch-migrate
                         'html' => '<ul>
 <li><strong>Kill switch</strong> — reject new outbound calls immediately.</li>
 <li><strong>Default codecs</strong> — used when SIP user / trunk codec list is empty.</li>
-<li><strong>Failover SIP codes</strong> — continue to the next trunk for these vendor SIP replies (408, 480, …) and for <strong>TCAP</strong> (trunk rate CAP). <strong>UCAP</strong> (user rate CAP) never continues to the next trunk.</li>
+<li><strong>Failover SIP codes</strong> — continue to the next trunk for these vendor SIP replies (408, 480, …), <strong>TCAP</strong> (trunk rate CAP), and <strong>UCAP</strong> (user rate CAP) when listed (e.g. <code>408,480,486,503,TCAP,UCAP</code>).</li>
 <li><strong>Prepaid hard max call duration</strong> — default max when SIP user max is 0.</li>
 <li><strong>System timezone</strong> — default for users who follow system time.</li>
 </ul>

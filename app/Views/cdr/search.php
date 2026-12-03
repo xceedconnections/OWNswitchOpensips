@@ -193,7 +193,7 @@ foreach ($result['rows'] as $tmpRow) {
                 'BUSY' => 'warning',
                 'NO_ANSWER' => 'info',
                 'CANCELLED' => 'secondary',
-                'N-B', 'U-C', 'T-C', 'CLI restricted', 'Congestion', 'Unrated Destination' => 'danger',
+                'N-B', 'UCAP', 'TCAP', 'U-C', 'T-C', 'CLI restricted', 'Congestion', 'Unrated Destination' => 'danger',
                 default => 'danger',
             };
             $rowCls = $disp === 'ANSWERED' ? 'os-cdr-row--answered' : (in_array($disp, ['FAILED', 'BUSY', 'NO_ANSWER', 'CANCELLED'], true) ? 'os-cdr-row--failed' : '');

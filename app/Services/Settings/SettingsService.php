@@ -29,7 +29,7 @@ final class SettingsService
         'system_max_concurrent'       => ['System max concurrent calls', 'int0', '-1 = unlimited. Soft cap for capacity planning and health alerts.', 'general'],
         'system_max_cps'              => ['System max calls per second', 'int0', '-1 = unlimited. Soft CPS guidance for the switch.', 'general'],
         'failover_max_retries'        => ['Failover max trunk attempts', 'int', 'How many trunks OpenSIPS will try before giving up (1–20)', 'general'],
-        'failover_sip_codes'          => ['Failover SIP codes', 'text', 'Comma-separated codes that try the next trunk: SIP replies (408,480,486,503) and TCAP (trunk rate CAP). UCAP (user rate CAP) never tries the next trunk even if listed. Example: 408,480,486,503,TCAP', 'general'],
+        'failover_sip_codes'          => ['Failover SIP codes', 'text', 'Comma-separated codes that try the next trunk: SIP replies (408,480,486,503), TCAP (trunk rate CAP), and UCAP (user rate CAP). Example: 408,480,486,503,TCAP,UCAP', 'general'],
         'kill_switch'                 => ['Emergency kill switch', 'bool', 'When on, OpenSIPS routing rejects new outbound calls', 'general'],
         'default_media_policy'        => [
             'Default media policy',
@@ -211,7 +211,7 @@ final class SettingsService
                 if ($key === 'failover_sip_codes') {
                     $norm = \Ownswitch\Support\FailoverSipCodes::normalize($v);
                     if ($norm === null) {
-                        return [null, "{$label} must be comma-separated 3-digit SIP codes and/or UCAP, TCAP (e.g. 408,480,486,503,TCAP)."];
+                        return [null, "{$label} must be comma-separated 3-digit SIP codes and/or TCAP, UCAP (e.g. 408,480,486,503,TCAP,UCAP)."];
                     }
                     if (mb_strlen($norm) > 120) {
                         return [null, "{$label} must be at most 120 characters."];

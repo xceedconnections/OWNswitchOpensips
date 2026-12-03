@@ -63,7 +63,7 @@ function diald_build_handler(): callable
     $limits = new CallLimitService($pdo);
     $cids = new CallerIdPickerService($pdo);
     $invite = new DialInviteService($pdo, $rates, $limits, $cids);
-    $gate = new DialTrunkGateService($pdo, new RateCapService($pdo, $rates), $limits, $cids);
+    $gate = new DialTrunkGateService($pdo, new RateCapService($pdo, $rates), $limits, $cids, $settings);
 
     return static function (string $line) use ($invite, $gate, $limits, $pdo): array {
         $line = trim($line);

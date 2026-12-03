@@ -8,6 +8,7 @@ use Ownswitch\App;
 use Ownswitch\Http\Request;
 use Ownswitch\Http\Response;
 use Ownswitch\Services\Mail\MailService;
+use Ownswitch\Services\Routing\FailoverSipCodesSync;
 use Ownswitch\Services\Settings\MediaPolicyDefaultSync;
 use Ownswitch\Services\Settings\SettingsService;
 use Ownswitch\Support\SipCodecs;
@@ -167,9 +168,24 @@ final class SettingsController extends BaseController
         }
         $this->audit($r, 'settings_update', 'system_settings', null, array_intersect_key($before, $clean), $clean);
         $msg = 'Settings saved.';
+        if (array_key_exists('failover_sip_codes', $clean)
+            && (($before['failover_sip_codes'] ?? null) !== ($clean['failover_sip_codes'] ?? null))) {
+            try {
+                $fo = (new FailoverSipCodesSync($this->db()))->sync();
+                $msg .= ' Failover SIP codes synced to OpenSIPS (' . ($fo['pattern'] ?? '') . ').';
+                if (!empty($fo['ok'])) {
+                    $msg .= ' Restart OpenSIPS if vendor failover codes changed.';
+                } else {
+                    $msg .= ' Warning: ' . ($fo['detail'] ?? 'could not patch opensips.cfg') . '.';
+                }
+            } catch (\Throwable $e) {
+                error_log('[ownswitch] failover sip sync: ' . $e->getMessage());
+                $msg .= ' Warning: could not sync failover SIP codes to OpenSIPS.';
+            }
+        }
         if (array_key_exists('failover_sip_codes', $clean) || array_key_exists('failover_max_retries', $clean)
             || array_key_exists('prepaid_hard_cap_seconds', $clean) || array_key_exists('kill_switch', $clean)) {
-            $msg .= ' OpenSIPS routing reads these on the next call (no restart needed).';
+            $msg .= ' TCAP/UCAP failover is read on the next call (no restart).';
         }
         if (array_key_exists('default_media_policy', $clean)
             && (($before['default_media_policy'] ?? null) !== ($clean['default_media_policy'] ?? null))) {

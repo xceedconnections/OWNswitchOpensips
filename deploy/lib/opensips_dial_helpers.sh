@@ -308,7 +308,31 @@ if [[ -z "${OPENSIPS_TRUNK_GATE_ROUTE:-}" ]]; then
 		$var(gate_out) = "DENY_TRUNK exec_failed";
 	}
 	if ($var(gate_out) =~ "DENY_USER") {
+		# UCAP final — Settings did not list UCAP for failover.
 		xlog("L_WARN", "User Rate Cap Exceeded user=$var(gate_user) dst=$var(gate_dst)\n");
+		$acc_extra(talk) = 0;
+		acc_db_request("403 Blocked by user CAP", "acc");
+		send_reply(403, "Blocked by user CAP");
+		exit;
+	}
+	if ($var(gate_out) =~ "DENY_UCAP") {
+		# UCAP listed in Failover SIP codes — try next trunk in the group.
+		xlog("L_WARN", "User Rate Cap Exceeded user=$var(gate_user) dst=$var(gate_dst) — next gw (UCAP failover)\n");
+		if ($var(ucap_tries) == NULL) {
+			$var(ucap_tries) = 0;
+		}
+		$var(ucap_tries) = $(var(ucap_tries){s.int}) + 1;
+		if ($(var(ucap_tries){s.int}) < 8 && use_next_gw()) {
+			route(check_dnc);
+			route(apply_ruri_strip);
+			route(restore_user_cli);
+			route(apply_sip_cid);
+			route(apply_callerid_group);
+			route(check_cid_len);
+			route(apply_trunk_attrs);
+			route(check_trunk_gate);
+			return;
+		}
 		$acc_extra(talk) = 0;
 		acc_db_request("403 Blocked by user CAP", "acc");
 		send_reply(403, "Blocked by user CAP");
@@ -336,7 +360,16 @@ if [[ -z "${OPENSIPS_TRUNK_GATE_ROUTE:-}" ]]; then
 		send_reply(503, "Congestion");
 		exit;
 	}
+	if ($var(gate_out) =~ "DENY_TCAP") {
+		# TCAP final — Settings did not list TCAP for failover.
+		xlog("L_WARN", "Trunk Rate Cap Exceeded user=$var(gate_user) dst=$var(gate_dst) trunk=$var(tid) — stop\n");
+		$acc_extra(talk) = 0;
+		acc_db_request("403 Blocked by trunk CAP", "acc");
+		send_reply(403, "Blocked by trunk CAP");
+		exit;
+	}
 	if ($var(gate_out) =~ "DENY_TRUNK") {
+		# TCAP listed (or legacy numeric-only list) — try next trunk; RESULT/SIP stay TCAP.
 		xlog("L_WARN", "Trunk Rate Cap Exceeded user=$var(gate_user) dst=$var(gate_dst) trunk=$var(tid) — next gw\n");
 		if ($var(cap_tries) == NULL) {
 			$var(cap_tries) = 0;
@@ -353,10 +386,9 @@ if [[ -z "${OPENSIPS_TRUNK_GATE_ROUTE:-}" ]]; then
 			route(check_trunk_gate);
 			return;
 		}
-		# Final trunk-CAP: 503 Congestion so failover SIP codes (503) apply; reason keeps Result=T-C.
 		$acc_extra(talk) = 0;
-		acc_db_request("503 Blocked by trunk CAP", "acc");
-		send_reply(503, "Blocked by trunk CAP");
+		acc_db_request("403 Blocked by trunk CAP", "acc");
+		send_reply(403, "Blocked by trunk CAP");
 		exit;
 	}
 	$var(tcid_cli) = $(var(gate_out){param.value,trunk_cid});

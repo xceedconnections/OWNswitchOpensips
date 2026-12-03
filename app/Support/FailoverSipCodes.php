@@ -7,7 +7,8 @@ namespace Ownswitch\Support;
 /**
  * Settings → Failover SIP codes.
  * Numeric codes (408, …) continue to the next trunk after a vendor SIP reply.
- * TCAP / CAP = trunk rate CAP → try next trunk. UCAP = user rate CAP → never try next trunk.
+ * TCAP / CAP = trunk rate CAP → try next trunk when listed.
+ * UCAP = user rate CAP → try next trunk only when listed.
  */
 final class FailoverSipCodes
 {
@@ -26,6 +27,12 @@ final class FailoverSipCodes
             if ($part === '') {
                 continue;
             }
+            // Accept legacy T-C / U-C spellings from older settings.
+            if ($part === 'T-C') {
+                $part = 'TCAP';
+            } elseif ($part === 'U-C') {
+                $part = 'UCAP';
+            }
             if (preg_match('/^\d{3}$/', $part) || in_array($part, ['UCAP', 'TCAP', 'CAP'], true)) {
                 if (!in_array($part, $out, true)) {
                     $out[] = $part;
@@ -35,7 +42,7 @@ final class FailoverSipCodes
         return $out !== [] ? $out : self::parse(self::DEFAULT);
     }
 
-    /** @return list<string> 3-digit SIP codes only (OpenSIPS / OpenSIPS) */
+    /** @return list<string> 3-digit SIP codes only (OpenSIPS t_check_status) */
     public static function numeric(?string $raw): array
     {
         $nums = [];
@@ -64,10 +71,10 @@ final class FailoverSipCodes
         return !$hasCapWord;
     }
 
-    /** User sell-rate CAP never continues to another trunk. */
+    /** User sell-rate CAP continues to another trunk only when UCAP is listed. */
     public static function allowsUserCapFailover(?string $raw): bool
     {
-        return false;
+        return in_array('UCAP', self::parse($raw), true);
     }
 
     public static function normalize(?string $raw): ?string

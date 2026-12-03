@@ -31,8 +31,8 @@ final class CdrSearchService
         'FAILED' => 'FAILED',
         'CANCELLED' => 'CANCELLED',
         'N-B' => 'No Balance',
-        'U-C' => 'User CAP',
-        'T-C' => 'Trunk CAP',
+        'UCAP' => 'User CAP',
+        'TCAP' => 'Trunk CAP',
         'CLI' => 'CLI restricted',
         'CONGESTION' => 'Congestion',
         'UNRATED' => 'Unrated Destination',
@@ -124,7 +124,7 @@ final class CdrSearchService
     }
 
     /**
-     * SQL for Result-column filters (N-B / U-C / T-C / CLI) via failure_reason.
+     * SQL for Result-column filters (N-B / UCAP / TCAP / CLI) via failure_reason.
      *
      * @return array{0:?string,1:list<string>}
      */
@@ -136,13 +136,13 @@ final class CdrSearchService
                 "(c.sip_response = 402 OR {$fr} LIKE ? OR {$fr} LIKE ? OR {$fr} LIKE ? OR {$fr} = ? OR {$fr} LIKE ?)",
                 ['%No Balance%', '%no balance%', '%Payment Required%', 'N-B', '402%'],
             ],
-            'U-C' => [
-                "({$fr} LIKE ? OR {$fr} LIKE ? OR {$fr} LIKE ? OR {$fr} LIKE ? OR {$fr} = ?)",
-                ['%Blocked by user CAP%', '%User Rate Cap%', '%user cap%', '%UCAP%', 'U-C'],
-            ],
-            'T-C' => [
+            'UCAP', 'U-C' => [
                 "({$fr} LIKE ? OR {$fr} LIKE ? OR {$fr} LIKE ? OR {$fr} LIKE ? OR {$fr} = ? OR {$fr} = ?)",
-                ['%Blocked by trunk CAP%', '%Trunk Rate Cap%', '%trunk cap%', '%TCAP%', 'T-C', 'Rate Cap Exceeded'],
+                ['%Blocked by user CAP%', '%User Rate Cap%', '%user cap%', '%UCAP%', 'UCAP', 'U-C'],
+            ],
+            'TCAP', 'T-C' => [
+                "({$fr} LIKE ? OR {$fr} LIKE ? OR {$fr} LIKE ? OR {$fr} LIKE ? OR {$fr} = ? OR {$fr} = ? OR {$fr} = ?)",
+                ['%Blocked by trunk CAP%', '%Trunk Rate Cap%', '%trunk cap%', '%TCAP%', 'TCAP', 'T-C', 'Rate Cap Exceeded'],
             ],
             'CLI' => [
                 "({$fr} LIKE ? OR {$fr} = ?)",
@@ -330,14 +330,9 @@ final class CdrSearchService
         $capCode = CapBlockNote::code($reason);
         if ($capCode !== null) {
             $r['result_label'] = CapBlockNote::resultLabel($reason);
-            // Trunk CAP (T-C): Result stays T-C; SIP CODE shows real reply (503 CONGESTION) for failover.
-            if ($capCode === 'T-C') {
-                $r['sip_code_short'] = $code > 0 ? SipCode::short($code) : 'CONGESTION';
-                $r['sip_code_label'] = ($code > 0 ? SipCode::label($code) : '503 Service Unavailable') . ' — ' . $reason;
-            } else {
-                $r['sip_code_label'] = $capCode . ' — ' . $reason;
-                $r['sip_code_short'] = $capCode;
-            }
+            // RESULT and SIP CODE both show TCAP / UCAP / N-B (failover uses Settings tokens).
+            $r['sip_code_label'] = $capCode . ' — ' . $reason;
+            $r['sip_code_short'] = $capCode;
         } else {
             $r['sip_code_label'] = SipCode::label($code);
             $r['sip_code_short'] = SipCode::short($code);
@@ -368,11 +363,7 @@ final class CdrSearchService
                 $id = (int) ($leg['cdr_id'] ?? 0);
                 $cap = CapBlockNote::code(trim((string) ($leg['sip_reason'] ?? '')));
                 $legCode = (int) ($leg['sip_code'] ?? 0);
-                if ($cap === 'T-C') {
-                    $leg['sip_code_label'] = $legCode > 0 ? SipCode::label($legCode) : '503 Service Unavailable';
-                } else {
-                    $leg['sip_code_label'] = $cap ?? SipCode::label($legCode);
-                }
+                $leg['sip_code_label'] = $cap ?? SipCode::label($legCode);
                 $out[$id][] = $leg;
             }
             return $out;
@@ -442,10 +433,7 @@ final class CdrSearchService
                 $why = trim((string) ($r['failure_reason'] ?? ''));
                 $block = CapBlockNote::code($why);
                 $dispOut = $block ?? (($why === 'CLI restricted' || stripos($why, 'CLI restricted') !== false) ? 'CLI restricted' : (string) ($r['disposition'] ?? ''));
-                if ($block === 'T-C') {
-                    $sipOut = $code > 0 ? SipCode::short($code) : 'CONGESTION 503';
-                    $sipLabel = ($code > 0 ? SipCode::label($code) : '503 Service Unavailable') . ' — ' . $why;
-                } elseif ($block !== null) {
+                if ($block !== null) {
                     $sipOut = $block;
                     $sipLabel = $block . ' — ' . $why;
                 } else {
