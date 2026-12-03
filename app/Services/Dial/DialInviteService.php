@@ -230,10 +230,11 @@ final class DialInviteService
         return $avail;
     }
 
+    /** Prepaid and postpaid: balance - reserved + credit_limit (limit allows going negative). */
     private function computeAvailable(string $balance, string $reserved, string $billingMode, string $creditLimit): string
     {
         $avail = bcsub($balance, $reserved, 6);
-        return $billingMode === 'postpaid' ? bcadd($avail, $creditLimit, 6) : $avail;
+        return bcadd($avail, $creditLimit !== '' ? $creditLimit : '0', 6);
     }
 
     /**

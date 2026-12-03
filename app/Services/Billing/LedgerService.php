@@ -122,8 +122,9 @@ final class LedgerService
     }
 
     /**
-     * Spendable amount: prepaid = balance - reserved; postpaid = credit_limit + balance - reserved
-     * (balance is negative when the customer owes).
+     * Spendable amount for prepaid and postpaid:
+     * available = balance - reserved + credit_limit
+     * (credit_limit lets the wallet go negative up to that amount; balance is negative when the customer owes).
      */
     public function availableCredit(int $customerId, string $billingMode, string $creditLimit): string
     {
@@ -131,7 +132,7 @@ final class LedgerService
         $st->execute([$customerId]);
         $row = $st->fetch(PDO::FETCH_ASSOC) ?: ['balance' => '0', 'reserved' => '0'];
         $avail = bcsub((string) $row['balance'], (string) $row['reserved'], 6);
-        return $billingMode === 'postpaid' ? bcadd($avail, $creditLimit, 6) : $avail;
+        return bcadd($avail, $creditLimit !== '' ? $creditLimit : '0', 6);
     }
 
     public function ensureBalanceRow(int $customerId): void
