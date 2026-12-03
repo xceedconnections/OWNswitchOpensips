@@ -638,6 +638,41 @@
         window.setInterval(tick, interval);
     });
 
+    /* Admin dashboard — load KPI / money / report sections one-by-one (spread CPU). */
+    (function () {
+        var root = document.querySelector('[data-os-dash-lazy]');
+        if (!root) { return; }
+        var base = root.getAttribute('data-url');
+        if (!base) { return; }
+        var nodes = Array.prototype.slice.call(root.querySelectorAll('[data-dash-section]'));
+        if (!nodes.length) { return; }
+        var i = 0;
+        var loadNext = function () {
+            if (i >= nodes.length) { return; }
+            var el = nodes[i++];
+            var name = el.getAttribute('data-dash-section');
+            if (!name) { loadNext(); return; }
+            var sep = base.indexOf('?') >= 0 ? '&' : '?';
+            fetch(base + sep + 'section=' + encodeURIComponent(name), {
+                credentials: 'same-origin',
+                headers: { 'Accept': 'text/html' }
+            })
+                .then(function (r) { return r.ok ? r.text() : Promise.reject(new Error('bad')); })
+                .then(function (html) {
+                    el.innerHTML = html;
+                })
+                .catch(function () {
+                    el.innerHTML = '<div class="alert alert-warning mb-0">Could not load this section. Refresh to retry.</div>';
+                })
+                .then(function () {
+                    // Small gap so MySQL/CPU can breathe between heavy CDR packs.
+                    window.setTimeout(loadNext, 150);
+                });
+        };
+        // Let host metrics request start first, then pull sections sequentially.
+        window.setTimeout(loadNext, 80);
+    })();
+
     /* Admin host resources — poll every 10s */
     document.querySelectorAll('[data-os-host]').forEach(function (root) {
         var url = root.getAttribute('data-url');

@@ -86,6 +86,7 @@ $router->group('', ['csrf'], function (Router $r): void {
 $router->group('', ['auth', 'tenant', 'features', 'csrf'], function (Router $r) use ($crud, $role, $STAFF): void {
     $r->post('/logout', [AuthController::class, 'logout']);
     $r->get('/', [DashboardController::class, 'index']);
+    $r->get('/api/dashboard/section', [DashboardController::class, 'section'], [$STAFF]);
     $r->get('/account/password', [AuthController::class, 'passwordForm']);
     $r->post('/account/password', [AuthController::class, 'passwordChange']);
     $r->get('/account/profile', [AuthController::class, 'profileForm']);

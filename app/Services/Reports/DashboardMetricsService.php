@@ -37,22 +37,115 @@ final class DashboardMetricsService
         ];
     }
 
+    /**
+     * Full pack (customer dashboard). Prefer section builders on admin to spread CPU.
+     *
+     * @return array<string,mixed>
+     */
     public function build(TenantScope $scope, string $tz = 'UTC'): array
     {
         try {
+            return array_merge(
+                self::empty(),
+                $this->buildKpis($scope, $tz),
+                $this->buildMoney($scope, $tz),
+                $this->buildReports($scope, $tz),
+            );
+        } catch (\Throwable $e) {
+            error_log('[ownswitch] dashboard metrics: ' . $e->getMessage());
+            return self::empty();
+        }
+    }
+
+    /**
+     * Attempts / answered / ASR / spend / routing pill (no heavy route CDR scan).
+     *
+     * @return array<string,mixed>
+     */
+    public function buildKpis(TenantScope $scope, string $tz = 'UTC'): array
+    {
+        $out = [
+            'window60' => self::empty()['window60'],
+            'today' => self::empty()['today'],
+            'trunk_groups' => $this->trunkGroupCount($scope),
+        ];
+        try {
             if (!$this->tableExists('cdrs')) {
-                $out = self::empty();
-                $out['routes'] = $this->routeHealth($scope);
-                $out['trunk_groups'] = $this->trunkGroupCount($scope);
                 return $out;
             }
+            [$tw, $tp] = $scope->where('owned', 'c');
+            $tz = \Ownswitch\Support\Timezone::normalize($tz);
+            $since60 = gmdate('Y-m-d H:i:s', time() - 3600);
+            $todayStart = \Ownswitch\Support\Timezone::localMidnightUtc(\Ownswitch\Support\Timezone::today($tz), $tz);
+            $window60 = $this->aggregate($tw, $tp, $since60);
+            $window60['last_min'] = $this->countAttempts($tw, $tp, gmdate('Y-m-d H:i:s', time() - 60));
+            $out['window60'] = $window60;
+            $out['today'] = $this->aggregate($tw, $tp, $todayStart);
+        } catch (\Throwable $e) {
+            error_log('[ownswitch] dashboard kpis: ' . $e->getMessage());
+        }
+        return $out;
+    }
 
+    /**
+     * Buying / selling / profit for today, week, month.
+     *
+     * @return array<string,mixed>
+     */
+    public function buildMoney(TenantScope $scope, string $tz = 'UTC'): array
+    {
+        $out = [
+            'moneyToday' => ['buy' => '0', 'sell' => '0', 'profit' => '0'],
+            'moneyWeek' => ['buy' => '0', 'sell' => '0', 'profit' => '0'],
+            'moneyMonth' => ['buy' => '0', 'sell' => '0', 'profit' => '0'],
+        ];
+        try {
+            if (!$this->tableExists('cdrs')) {
+                return $out;
+            }
+            [$tw, $tp] = $scope->where('owned', 'c');
+            $tz = \Ownswitch\Support\Timezone::normalize($tz);
+            $todayStart = \Ownswitch\Support\Timezone::localMidnightUtc(\Ownswitch\Support\Timezone::today($tz), $tz);
+            $weekStart = \Ownswitch\Support\Timezone::startOfWeekUtc($tz);
+            $monthStart = \Ownswitch\Support\Timezone::startOfMonthUtc($tz);
+            $out['moneyToday'] = $this->money($tw, $tp, $todayStart);
+            $out['moneyWeek'] = $this->money($tw, $tp, $weekStart);
+            $out['moneyMonth'] = $this->money($tw, $tp, $monthStart);
+        } catch (\Throwable $e) {
+            error_log('[ownswitch] dashboard money pack: ' . $e->getMessage());
+        }
+        return $out;
+    }
+
+    /**
+     * Traffic charts, failures, routing detail, daily usage (heavier CDR work).
+     *
+     * @return array<string,mixed>
+     */
+    public function buildReports(TenantScope $scope, string $tz = 'UTC'): array
+    {
+        $out = [
+            'yesterday_pace' => '0',
+            'asr7' => '0',
+            'spend30' => '0',
+            'peakPerMin' => 0,
+            'lastCdrAt' => null,
+            'traffic60' => [],
+            'daily7' => [],
+            'failed24' => ['total' => 0, 'attempts' => 0, 'pct' => '0', 'reasons' => []],
+            'routes' => [],
+            'today' => self::empty()['today'],
+        ];
+        try {
+            if (!$this->tableExists('cdrs')) {
+                $out['routes'] = $this->routeHealth($scope);
+                return $out;
+            }
             [$tw, $tp] = $scope->where('owned', 'c');
             $tz = \Ownswitch\Support\Timezone::normalize($tz);
             $since60 = gmdate('Y-m-d H:i:s', time() - 3600);
             $since24 = gmdate('Y-m-d H:i:s', time() - 86400);
-            $todayYmd = \Ownswitch\Support\Timezone::today($tz);
-            $todayStart = \Ownswitch\Support\Timezone::localMidnightUtc($todayYmd, $tz);
+            $todayStart = \Ownswitch\Support\Timezone::localMidnightUtc(\Ownswitch\Support\Timezone::today($tz), $tz);
             $yYmd = \Ownswitch\Support\Timezone::daysAgo($tz, 1);
             $yStart = \Ownswitch\Support\Timezone::localMidnightUtc($yYmd, $tz);
             $yNow = (new \DateTimeImmutable('now', new \DateTimeZone($tz)))
@@ -60,40 +153,28 @@ final class DashboardMetricsService
                 ->setTimezone(new \DateTimeZone('UTC'))
                 ->format('Y-m-d H:i:s');
             $since7 = \Ownswitch\Support\Timezone::localMidnightUtc(\Ownswitch\Support\Timezone::daysAgo($tz, 6), $tz);
+            $since30 = \Ownswitch\Support\Timezone::localMidnightUtc(\Ownswitch\Support\Timezone::daysAgo($tz, 29), $tz);
 
-            $window60 = $this->aggregate($tw, $tp, $since60);
-            $window60['last_min'] = $this->countAttempts($tw, $tp, gmdate('Y-m-d H:i:s', time() - 60));
             $traffic60 = $this->trafficBuckets($tw, $tp, $since60);
             $peakPerMin = 0;
             foreach ($traffic60 as $b) {
                 $peakPerMin = max($peakPerMin, (int) $b['answered'] + (int) $b['failed']);
             }
             $agg7 = $this->aggregate($tw, $tp, $since7);
-            $since30 = \Ownswitch\Support\Timezone::localMidnightUtc(\Ownswitch\Support\Timezone::daysAgo($tz, 29), $tz);
-            $monthStart = \Ownswitch\Support\Timezone::startOfMonthUtc($tz);
-            $weekStart = \Ownswitch\Support\Timezone::startOfWeekUtc($tz);
-
-            return [
-                'window60' => $window60,
-                'today' => $this->aggregate($tw, $tp, $todayStart),
-                'yesterday_pace' => $this->aggregate($tw, $tp, $yStart, $yNow)['spend'],
-                'asr7' => (string) ($agg7['asr'] ?? '0'),
-                'spend30' => $this->aggregate($tw, $tp, $since30)['spend'],
-                'peakPerMin' => $peakPerMin,
-                'lastCdrAt' => $this->lastCdrAt($tw, $tp),
-                'traffic60' => $traffic60,
-                'daily7' => $this->dailyUsage($tw, $tp, $since7, $tz),
-                'failed24' => $this->failedBreakdown($tw, $tp, $since24),
-                'routes' => $this->routeHealth($scope),
-                'trunk_groups' => $this->trunkGroupCount($scope),
-                'moneyToday' => $this->money($tw, $tp, $todayStart),
-                'moneyWeek' => $this->money($tw, $tp, $weekStart),
-                'moneyMonth' => $this->money($tw, $tp, $monthStart),
-            ];
+            $out['yesterday_pace'] = $this->aggregate($tw, $tp, $yStart, $yNow)['spend'];
+            $out['asr7'] = (string) ($agg7['asr'] ?? '0');
+            $out['spend30'] = $this->aggregate($tw, $tp, $since30)['spend'];
+            $out['peakPerMin'] = $peakPerMin;
+            $out['lastCdrAt'] = $this->lastCdrAt($tw, $tp);
+            $out['traffic60'] = $traffic60;
+            $out['daily7'] = $this->dailyUsage($tw, $tp, $since7, $tz);
+            $out['failed24'] = $this->failedBreakdown($tw, $tp, $since24);
+            $out['routes'] = $this->routeHealth($scope);
+            $out['today'] = $this->aggregate($tw, $tp, $todayStart);
         } catch (\Throwable $e) {
-            error_log('[ownswitch] dashboard metrics: ' . $e->getMessage());
-            return self::empty();
+            error_log('[ownswitch] dashboard reports: ' . $e->getMessage());
         }
+        return $out;
     }
 
     /** @return array{attempts:int,answered:int,seconds:int,spend:string,asr:string,acd:string} */

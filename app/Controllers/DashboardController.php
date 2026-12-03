@@ -9,6 +9,7 @@ use Ownswitch\Http\Response;
 use Ownswitch\Services\Billing\LedgerService;
 use Ownswitch\Services\Reports\ConcurrentCallsService;
 use Ownswitch\Services\Reports\DashboardMetricsService;
+use Ownswitch\Support\View;
 
 /** Real, tenant-scoped dashboard KPIs (Xceed-style). */
 final class DashboardController extends BaseController
@@ -17,12 +18,18 @@ final class DashboardController extends BaseController
     {
         $scope = $this->scope($r);
         $pdo = $this->db();
+        $tz = \Ownswitch\Support\Timezone::fromUser($this->user($r));
 
-        try {
-            $metrics = (new DashboardMetricsService($pdo))->build($scope, \Ownswitch\Support\Timezone::fromUser($this->user($r)));
-        } catch (\Throwable $e) {
-            error_log('[ownswitch] dashboard build: ' . $e->getMessage());
-            $metrics = DashboardMetricsService::empty();
+        // Admin shell loads empty metrics — sections fetch 1-by-1 to avoid CPU spikes.
+        // Customer still needs a full pack for Mission Control (lighter CDR scope).
+        $metrics = DashboardMetricsService::empty();
+        if ($scope->isCustomerRole()) {
+            try {
+                $metrics = (new DashboardMetricsService($pdo))->build($scope, $tz);
+            } catch (\Throwable $e) {
+                error_log('[ownswitch] dashboard build: ' . $e->getMessage());
+                $metrics = DashboardMetricsService::empty();
+            }
         }
 
         $hasDemo = false;
@@ -195,5 +202,74 @@ final class DashboardController extends BaseController
         }
 
         return $this->view('dashboard/admin', $data);
+    }
+
+    /**
+     * Staged admin dashboard HTML fragments (kpis → money → reports).
+     * Keeps initial / paint cheap; spreads CDR scans across separate requests.
+     */
+    public function section(Request $r, array $p = []): Response
+    {
+        $scope = $this->scope($r);
+        if ($scope->isCustomerRole()) {
+            return Response::html('Forbidden', 403);
+        }
+        if (session_status() === PHP_SESSION_ACTIVE) {
+            session_write_close();
+        }
+        $section = strtolower(trim((string) $r->query('section', '')));
+        if (!in_array($section, ['kpis', 'money', 'reports'], true)) {
+            return Response::html('Unknown section', 400);
+        }
+
+        $pdo = $this->db();
+        $tz = \Ownswitch\Support\Timezone::fromUser($this->user($r));
+        $svc = new DashboardMetricsService($pdo);
+        $metrics = DashboardMetricsService::empty();
+        try {
+            $pack = match ($section) {
+                'kpis' => $svc->buildKpis($scope, $tz),
+                'money' => $svc->buildMoney($scope, $tz),
+                default => $svc->buildReports($scope, $tz),
+            };
+            $metrics = array_merge($metrics, $pack);
+        } catch (\Throwable $e) {
+            error_log('[ownswitch] dashboard section ' . $section . ': ' . $e->getMessage());
+        }
+
+        $counts = [
+            'customers' => 0,
+            'sip' => 0,
+            'resellers' => null,
+            'carriers' => null,
+            'openFraud' => 0,
+        ];
+        if ($section === 'kpis' || $section === 'reports') {
+            $count = static function (\PDO $pdo, string $sql, array $params = []): int {
+                try {
+                    $s = $pdo->prepare($sql);
+                    $s->execute($params);
+                    return (int) $s->fetchColumn();
+                } catch (\Throwable) {
+                    return 0;
+                }
+            };
+            [$cuw, $cup] = $scope->where('customer');
+            [$sw, $sp] = $scope->where('owned');
+            $counts = [
+                'customers' => $count($pdo, "SELECT COUNT(*) FROM customers WHERE ({$cuw})", $cup),
+                'sip' => $count($pdo, "SELECT COUNT(*) FROM sip_accounts WHERE status = 'active' AND ({$sw})", $sp),
+                'resellers' => $scope->isStaff() ? $count($pdo, 'SELECT COUNT(*) FROM resellers') : null,
+                'carriers' => $scope->isGlobal() ? $count($pdo, "SELECT COUNT(*) FROM carriers WHERE status = 'active'") : null,
+                'openFraud' => $count($pdo, "SELECT COUNT(*) FROM fraud_events WHERE status = 'open' AND ({$sw})", $sp),
+            ];
+        }
+
+        return Response::html(View::render('dashboard/partials/' . $section, [
+            'metrics' => $metrics,
+            'counts' => $counts,
+            'isGlobal' => $scope->isGlobal(),
+            'isStaff' => $scope->isStaff(),
+        ], null));
     }
 }
