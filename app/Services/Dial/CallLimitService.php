@@ -342,9 +342,8 @@ final class CallLimitService
             } catch (\Throwable) {
             }
         }
-        $dir = is_dir('/dev/shm') ? '/dev/shm/ownswitch-cps' : sys_get_temp_dir() . '/ownswitch-cps';
-        $file = $dir . '/' . preg_replace('/[^A-Za-z0-9_.:-]/', '_', $bucket) . '.cnt';
-        if (!is_file($file)) {
+        $file = $this->cpsFile($bucket);
+        if ($file === null || !is_file($file)) {
             return 0;
         }
         $raw = @file_get_contents($file);
@@ -367,12 +366,11 @@ final class CallLimitService
             }
         }
 
-        // File fallback (per-second counters under /dev/shm or temp)
-        $dir = is_dir('/dev/shm') ? '/dev/shm/ownswitch-cps' : sys_get_temp_dir() . '/ownswitch-cps';
-        if (!is_dir($dir)) {
-            @mkdir($dir, 0770, true);
+        // File fallback — prefer /run/ownswitch (writable by diald + php-fpm ownswitch).
+        $file = $this->cpsFile($bucket, true);
+        if ($file === null) {
+            return 1;
         }
-        $file = $dir . '/' . preg_replace('/[^A-Za-z0-9_.:-]/', '_', $bucket) . '.cnt';
         $fp = @fopen($file, 'c+');
         if ($fp === false) {
             return 1;
@@ -390,6 +388,29 @@ final class CallLimitService
         } finally {
             fclose($fp);
         }
+    }
+
+    /** Shared CPS counter directory for diald + portal (same user ownswitch). */
+    private function cpsDir(bool $create = false): ?string
+    {
+        foreach (['/run/ownswitch/cps', '/var/lib/ownswitch/cps', '/dev/shm/ownswitch-cps', sys_get_temp_dir() . '/ownswitch-cps'] as $dir) {
+            if (is_dir($dir)) {
+                return $dir;
+            }
+            if ($create && @mkdir($dir, 0770, true)) {
+                return $dir;
+            }
+        }
+        return null;
+    }
+
+    private function cpsFile(string $bucket, bool $createDir = false): ?string
+    {
+        $dir = $this->cpsDir($createDir);
+        if ($dir === null) {
+            return null;
+        }
+        return $dir . '/' . preg_replace('/[^A-Za-z0-9_.:-]/', '_', $bucket) . '.cnt';
     }
 
     private function opensips(): ?PDO
@@ -423,8 +444,15 @@ final class CallLimitService
         }
     }
 
+    private static ?\Redis $redis = null;
+    private static bool $redisTried = false;
+
     private function redis(): ?\Redis
     {
+        if (self::$redisTried) {
+            return self::$redis;
+        }
+        self::$redisTried = true;
         if (!class_exists(\Redis::class)) {
             return null;
         }
@@ -439,8 +467,15 @@ final class CallLimitService
             if ($pass !== '') {
                 $r->auth($pass);
             }
-            return $r;
+            // Same DB as DialHotCache so diald + portal share CPS keys.
+            try {
+                $r->select(2);
+            } catch (\Throwable) {
+            }
+            self::$redis = $r;
+            return self::$redis;
         } catch (\Throwable) {
+            self::$redis = null;
             return null;
         }
     }
