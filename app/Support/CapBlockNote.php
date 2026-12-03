@@ -106,7 +106,8 @@ final class CapBlockNote
         return str_contains($r, 'no balance')
             || str_contains($r, 'payment required')
             || $r === 'n-b'
-            || str_starts_with($r, '402 no balance');
+            || $r === '402'
+            || str_starts_with($r, '402 ');
     }
 
     public static function isTrunk(string $reason): bool

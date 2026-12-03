@@ -172,16 +172,28 @@ foreach ($result['rows'] as $tmpRow) {
         <?php foreach ($result['rows'] as $c):
             $disp = (string) ($c['disposition'] ?? '');
             $why = trim((string) ($c['failure_reason'] ?? ''));
+            $sipCode = (int) ($c['sip_response'] ?? 0);
             $blockCode = \Ownswitch\Support\CapBlockNote::code($why);
-            $resultText = $blockCode !== null
-                ? $blockCode
-                : (($why === 'CLI restricted' || stripos($why, 'CLI restricted') !== false) ? 'CLI restricted' : ($disp !== '' ? $disp : '—'));
+            if ($blockCode === null && $sipCode === 402) {
+                $blockCode = 'N-B';
+            }
+            if ($blockCode !== null) {
+                $resultText = $blockCode;
+            } elseif ($why === 'CLI restricted' || stripos($why, 'CLI restricted') !== false) {
+                $resultText = 'CLI restricted';
+            } elseif (stripos($why, 'Congestion') !== false) {
+                $resultText = 'Congestion';
+            } elseif (stripos($why, 'Unrated Destination') !== false) {
+                $resultText = 'Unrated Destination';
+            } else {
+                $resultText = $disp !== '' ? $disp : '—';
+            }
             $dispCls = match ($resultText) {
                 'ANSWERED' => 'success',
                 'BUSY' => 'warning',
                 'NO_ANSWER' => 'info',
                 'CANCELLED' => 'secondary',
-                'N-B', 'U-C', 'T-C', 'CLI restricted' => 'danger',
+                'N-B', 'U-C', 'T-C', 'CLI restricted', 'Congestion', 'Unrated Destination' => 'danger',
                 default => 'danger',
             };
             $rowCls = $disp === 'ANSWERED' ? 'os-cdr-row--answered' : (in_array($disp, ['FAILED', 'BUSY', 'NO_ANSWER', 'CANCELLED'], true) ? 'os-cdr-row--failed' : '');

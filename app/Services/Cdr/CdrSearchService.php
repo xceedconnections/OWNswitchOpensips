@@ -34,6 +34,8 @@ final class CdrSearchService
         'U-C' => 'User CAP',
         'T-C' => 'Trunk CAP',
         'CLI' => 'CLI restricted',
+        'CONGESTION' => 'Congestion',
+        'UNRATED' => 'Unrated Destination',
     ];
 
     public function __construct(private PDO $pdo)
@@ -131,7 +133,7 @@ final class CdrSearchService
         $fr = 'COALESCE(c.failure_reason, \'\')';
         return match ($code) {
             'N-B' => [
-                "({$fr} LIKE ? OR {$fr} LIKE ? OR {$fr} LIKE ? OR {$fr} = ? OR {$fr} LIKE ?)",
+                "(c.sip_response = 402 OR {$fr} LIKE ? OR {$fr} LIKE ? OR {$fr} LIKE ? OR {$fr} = ? OR {$fr} LIKE ?)",
                 ['%No Balance%', '%no balance%', '%Payment Required%', 'N-B', '402%'],
             ],
             'U-C' => [
@@ -145,6 +147,14 @@ final class CdrSearchService
             'CLI' => [
                 "({$fr} LIKE ? OR {$fr} = ?)",
                 ['%CLI restricted%', 'CLI restricted'],
+            ],
+            'CONGESTION' => [
+                "({$fr} LIKE ? OR {$fr} = ? OR (c.sip_response = 503 AND {$fr} LIKE ?))",
+                ['%Congestion%', 'Congestion', '%Congestion%'],
+            ],
+            'UNRATED' => [
+                "({$fr} LIKE ? OR {$fr} = ?)",
+                ['%Unrated Destination%', 'Unrated Destination'],
             ],
             default => [null, []],
         };

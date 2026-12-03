@@ -101,9 +101,9 @@ final class OpensipsAccImporter
                 error_log('[ownswitch] opensips acc skip id=' . $id . ' table=' . $table);
                 break;
             }
-            // Disabled SIP / Payment Required: consume ACC row but do not create portal CDR / reports
-            $codeSkip = (int) ($payload['sip_response'] ?? 0);
-            if ($codeSkip === 402 || $this->isDisabledSipPayload($payload)) {
+            // Disabled SIP: consume ACC row but do not create portal CDR / reports.
+            // Keep 402 No Balance (and CAP/CLI) so Result filters can show N-B / U-C / T-C.
+            if ($this->isDisabledSipPayload($payload)) {
                 if ($id > $maxId) {
                     $maxId = $id;
                 }
