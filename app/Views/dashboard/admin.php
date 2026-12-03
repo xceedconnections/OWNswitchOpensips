@@ -2,7 +2,6 @@
 /** @var array $metrics @var bool $showDemo @var bool $isGlobal @var bool $isStaff @var array $counts */
 $showMoney = !empty($isStaff) && feature_on('dash.admin.money');
 $showKpis = feature_on('dash.admin.kpis');
-$showCharts = feature_on('dash.admin.traffic');
 $showReports = feature_on('dash.admin.traffic') || feature_on('dash.admin.routing') || feature_on('dash.admin.shortcuts');
 $spinner = static function (string $label): string {
     return '<div class="os-dash-loading text-center text-muted py-4">'
@@ -73,11 +72,7 @@ $spinner = static function (string $label): string {
 <div class="mb-3" data-dash-section="money"><?= $spinner('Loading buying / selling / profit…') ?></div>
 <?php endif; ?>
 
-<?php if ($showCharts): ?>
-<div class="mb-3" data-dash-section="charts"><?= $spinner('Loading traffic chart…') ?></div>
-<?php endif; ?>
-
 <?php if ($showReports): ?>
-<div data-dash-section="reports"><?= $spinner('Loading routing and daily reports…') ?></div>
+<div data-dash-section="reports"><?= $spinner('Loading failed calls, routing and daily reports…') ?></div>
 <?php endif; ?>
 </div>

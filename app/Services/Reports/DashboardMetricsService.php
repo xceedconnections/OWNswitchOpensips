@@ -164,6 +164,7 @@ final class DashboardMetricsService
             'spend30' => '0',
             'lastCdrAt' => null,
             'daily7' => [],
+            'failed24' => ['total' => 0, 'attempts' => 0, 'pct' => '0', 'reasons' => []],
             'routes' => [],
             'today' => self::empty()['today'],
             'window60' => self::empty()['window60'],
@@ -176,6 +177,7 @@ final class DashboardMetricsService
             [$tw, $tp] = $scope->where('owned', 'c');
             $tz = \Ownswitch\Support\Timezone::normalize($tz);
             $since60 = gmdate('Y-m-d H:i:s', time() - 3600);
+            $since24 = gmdate('Y-m-d H:i:s', time() - 86400);
             $todayStart = \Ownswitch\Support\Timezone::localMidnightUtc(\Ownswitch\Support\Timezone::today($tz), $tz);
             $yYmd = \Ownswitch\Support\Timezone::daysAgo($tz, 1);
             $yStart = \Ownswitch\Support\Timezone::localMidnightUtc($yYmd, $tz);
@@ -192,6 +194,7 @@ final class DashboardMetricsService
             $out['spend30'] = $this->aggregate($tw, $tp, $since30)['spend'];
             $out['lastCdrAt'] = $this->lastCdrAt($tw, $tp);
             $out['daily7'] = $this->dailyUsage($tw, $tp, $since7, $tz);
+            $out['failed24'] = $this->failedBreakdown($tw, $tp, $since24);
             $out['routes'] = $this->routeHealth($scope);
             $out['today'] = $this->aggregate($tw, $tp, $todayStart);
             $out['window60'] = $this->aggregate($tw, $tp, $since60);

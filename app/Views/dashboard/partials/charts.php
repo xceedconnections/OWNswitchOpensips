@@ -1,44 +1,9 @@
 <?php
-/** Lightweight traffic + failed (no route CDR scan). @var array $metrics */
+/** Failed calls panel (60-min traffic bars removed). @var array $metrics */
 $failed = $metrics['failed24'] ?? ['total' => 0, 'attempts' => 0, 'pct' => '0', 'reasons' => []];
-$traffic = $metrics['traffic60'] ?? [];
-$maxBar = 1;
-foreach ($traffic as $b) {
-    $maxBar = max($maxBar, (int) ($b['answered'] ?? 0) + (int) ($b['failed'] ?? 0));
-}
-$stackPx = 140;
 ?>
 <?php if (feature_on('dash.admin.traffic')): ?>
 <div class="os-dash-grid os-dash-mid mb-3">
-    <div class="os-widget">
-        <div class="os-widget-h">
-            <h2 class="os-widget-title">Traffic · completed calls, last 60 minutes</h2>
-        </div>
-        <?php if (!$traffic): ?>
-            <div class="os-empty py-4"><div class="os-empty-title">No traffic yet</div><div>Bars appear as CDRs arrive.</div></div>
-        <?php else: ?>
-            <div class="os-bars" aria-hidden="true">
-                <?php foreach ($traffic as $b):
-                    $ans = (int) ($b['answered'] ?? 0);
-                    $fail = (int) ($b['failed'] ?? 0);
-                    $tot = $ans + $fail;
-                    $hPx = $tot > 0 ? max(3, (int) round($stackPx * $tot / $maxBar)) : 0;
-                    $aPx = $tot > 0 ? max(0, (int) round($hPx * $ans / $tot)) : 0;
-                    $fPx = max(0, $hPx - $aPx);
-                    ?>
-                    <div class="os-bar-stack" title="<?= e(($b['minute'] ?? '') . ': ' . $ans . ' ans / ' . $fail . ' fail') ?>">
-                        <div class="os-bar-f" style="height:<?= (int) $fPx ?>px;background:#c5ced8"></div>
-                        <div class="os-bar-a" style="height:<?= (int) $aPx ?>px;background:#1a73e8"></div>
-                    </div>
-                <?php endforeach; ?>
-            </div>
-            <div class="os-legend">
-                <span><i style="background:#1a73e8"></i>Answered</span>
-                <span><i style="background:#c5ced8"></i>Not answered</span>
-            </div>
-        <?php endif; ?>
-    </div>
-
     <div class="os-widget">
         <div class="os-widget-h">
             <h2 class="os-widget-title">Failed calls · 24 h</h2>

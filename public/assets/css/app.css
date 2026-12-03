@@ -632,16 +632,42 @@ html:not(.os-sidebar-hidden) .os-nav-burger { display: none; }
 .os-cc-pill .os-cc-k { font-size: .72rem; letter-spacing: .06em; text-transform: uppercase; opacity: .8; }
 .os-cc-pill .os-cc-v { font-size: 1.05rem; font-family: var(--os-mono); }
 
-/* Dashboard widgets */
-.os-dash-grid { display: grid; gap: 1rem; }
-@media (min-width: 1100px) {
-  .os-dash-kpis { grid-template-columns: repeat(6, 1fr); }
-  .os-dash-mid { grid-template-columns: 1.2fr 1fr 1fr; }
-  .os-dash-bottom { grid-template-columns: 1.5fr 1fr; }
+/* Dashboard widgets — equal columns that fit the page width */
+.os-dash-grid {
+  display: grid;
+  gap: 1rem;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
 }
-@media (max-width: 1099.98px) {
-  .os-dash-kpis { grid-template-columns: repeat(2, 1fr); }
-  .os-dash-mid, .os-dash-bottom { grid-template-columns: 1fr; }
+.os-dash-grid > .os-widget,
+.os-dash-grid > .os-kpi {
+  min-width: 0;
+  max-width: 100%;
+}
+.os-dash-kpis-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .75rem; }
+@media (min-width: 1100px) {
+  .os-dash-kpis { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .os-dash-money { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .os-dash-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .os-dash-mid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .os-dash-bottom { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 1099.98px) and (min-width: 700px) {
+  .os-dash-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .os-dash-money,
+  .os-dash-pair,
+  .os-dash-bottom { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .os-dash-mid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .os-dash-kpis-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 699.98px) {
+  .os-dash-kpis,
+  .os-dash-money,
+  .os-dash-pair,
+  .os-dash-mid,
+  .os-dash-bottom,
+  .os-dash-kpis-3 { grid-template-columns: minmax(0, 1fr); }
 }
 .os-kpi {
   background: var(--os-card);
