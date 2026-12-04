@@ -61,6 +61,22 @@ if (!function_exists('switch_logo_url')) {
     }
 }
 
+if (!function_exists('portal_appearance')) {
+    /**
+     * Portal theme + font size from system_settings (Settings → Font setting).
+     *
+     * @return array{theme:string,font_size:string}
+     */
+    function portal_appearance(): array
+    {
+        try {
+            return (new \Ownswitch\Services\Settings\SettingsService(\Ownswitch\App::db()))->appearance();
+        } catch (\Throwable) {
+            return ['theme' => 'light', 'font_size' => 'small'];
+        }
+    }
+}
+
 if (!function_exists('csrf_token')) {
     function csrf_token(): string
     {

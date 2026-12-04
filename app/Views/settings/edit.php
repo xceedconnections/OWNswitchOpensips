@@ -94,7 +94,7 @@ $renderField = static function (string $key, array $meta, array $values, array $
 <div class="os-page-head">
     <div>
         <h1 class="os-page-title">Settings</h1>
-        <p class="os-page-sub">Branding, billing, codecs, capacity, failover, and outbound email (SMTP)</p>
+        <p class="os-page-sub">Branding, billing, codecs, capacity, failover, outbound email (SMTP), and portal appearance</p>
     </div>
 </div>
 <form method="post" action="<?= e(url('/settings')) ?>" enctype="multipart/form-data" class="os-panel col-12" id="settings-form">
@@ -150,30 +150,46 @@ $renderField = static function (string $key, array $meta, array $values, array $
             </div>
 
             <div class="tab-pane fade<?= $activeTab === 'font' ? ' show active' : '' ?>" id="pane-font" role="tabpanel" aria-labelledby="tab-font">
-                <p class="text-muted small mb-3">Appearance preferences apply to the whole portal in this browser. Changes take effect immediately (no Save needed).</p>
+                <?php
+                $fontSize = in_array((string) ($values['ui_font_size'] ?? 'small'), ['small', 'large'], true)
+                    ? (string) $values['ui_font_size'] : 'small';
+                $theme = in_array((string) ($values['ui_theme'] ?? 'light'), ['light', 'dark'], true)
+                    ? (string) $values['ui_theme'] : 'light';
+                ?>
+                <p class="text-muted small mb-3">Portal-wide appearance from system settings. Click Save settings to store the choice for this account across browsers.</p>
                 <div class="os-font-setting-grid" data-os-appearance>
                     <div class="os-pref-card">
-                        <h2>Font size</h2>
-                        <p>Small is the compact default. Large restores the previous, bigger portal scale.</p>
-                        <div class="os-pref-choices" role="group" aria-label="Font size">
-                            <button type="button" class="os-pref-choice" data-os-font-size="small">Small</button>
-                            <button type="button" class="os-pref-choice" data-os-font-size="large">Large</button>
+                        <h2>Font size <?= field_help('Small is the compact default. Large restores the previous, bigger portal scale.') ?></h2>
+                        <p>Applies to the whole portal after save.</p>
+                        <div class="os-pref-choices" role="radiogroup" aria-label="Font size">
+                            <?php foreach (['small' => 'Small', 'large' => 'Large'] as $opt => $label): ?>
+                                <label class="os-pref-choice<?= $fontSize === $opt ? ' is-active' : '' ?><?= isset($errors['ui_font_size']) ? ' is-invalid' : '' ?>">
+                                    <input class="visually-hidden" type="radio" name="ui_font_size" value="<?= e($opt) ?>"<?= $fontSize === $opt ? ' checked' : '' ?>>
+                                    <?= e($label) ?>
+                                </label>
+                            <?php endforeach; ?>
                         </div>
+                        <?php if (isset($errors['ui_font_size'])): ?><div class="invalid-feedback d-block"><?= e($errors['ui_font_size']) ?></div><?php endif; ?>
                     </div>
                     <div class="os-pref-card">
-                        <h2>Theme</h2>
-                        <p>Bluish light or dark palette across navigation, pages, cards, forms, and tables.</p>
-                        <div class="os-pref-choices" role="group" aria-label="Theme">
-                            <button type="button" class="os-pref-choice" data-os-theme="light">Light</button>
-                            <button type="button" class="os-pref-choice" data-os-theme="dark">Dark</button>
+                        <h2>Theme <?= field_help('Bluish light or dark palette for navigation, pages, cards, forms, and tables.') ?></h2>
+                        <p>Light or dark bluish palette for the whole portal.</p>
+                        <div class="os-pref-choices" role="radiogroup" aria-label="Theme">
+                            <?php foreach (['light' => 'Light', 'dark' => 'Dark'] as $opt => $label): ?>
+                                <label class="os-pref-choice<?= $theme === $opt ? ' is-active' : '' ?><?= isset($errors['ui_theme']) ? ' is-invalid' : '' ?>">
+                                    <input class="visually-hidden" type="radio" name="ui_theme" value="<?= e($opt) ?>"<?= $theme === $opt ? ' checked' : '' ?>>
+                                    <?= e($label) ?>
+                                </label>
+                            <?php endforeach; ?>
                         </div>
+                        <?php if (isset($errors['ui_theme'])): ?><div class="invalid-feedback d-block"><?= e($errors['ui_theme']) ?></div><?php endif; ?>
                     </div>
                 </div>
-                <p class="os-pref-note mb-0">Stored in this browser only. Other devices keep their own choice.</p>
+                <p class="os-pref-note mb-0">Stored in system settings (same store as General / Email). Preview updates on this page; other sessions pick it up after reload.</p>
             </div>
         </div>
     </div>
-    <div class="border-top px-3 px-md-4 py-3 bg-light rounded-bottom" id="settings-save-bar"<?= $activeTab === 'font' ? ' hidden' : '' ?>>
+    <div class="border-top px-3 px-md-4 py-3 bg-light rounded-bottom" id="settings-save-bar">
         <button class="btn btn-primary" type="submit" data-once><i class="bi bi-check2 me-1"></i>Save settings</button>
     </div>
 </form>
@@ -182,17 +198,10 @@ $renderField = static function (string $key, array $meta, array $values, array $
     var form = document.getElementById('settings-form');
     if (!form) return;
     var tabInput = document.getElementById('active_tab');
-    var saveBar = document.getElementById('settings-save-bar');
-    form.addEventListener('submit', function (ev) {
-        if (tabInput && tabInput.value === 'font') {
-            ev.preventDefault();
-        }
-    });
     form.querySelectorAll('[data-tab]').forEach(function (btn) {
         btn.addEventListener('shown.bs.tab', function () {
             var tab = btn.getAttribute('data-tab') || 'general';
             if (tabInput) tabInput.value = tab;
-            if (saveBar) saveBar.hidden = tab === 'font';
             try {
                 var url = new URL(window.location.href);
                 if (tab === 'general') { url.searchParams.delete('tab'); }

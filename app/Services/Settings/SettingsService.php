@@ -13,7 +13,6 @@ final class SettingsService
     /**
      * key => [label, type, help, group].
      * Groups: general | email | font. Only SCHEMA keys are editable server-side.
-     * The font group is a client-side appearance pane (theme + font size).
      */
     public const SCHEMA = [
         'default_currency'            => ['Default currency', 'text', '3-letter ISO code', 'general'],
@@ -61,6 +60,18 @@ final class SettingsService
         'smtp_from_email'             => ['From email', 'email', 'Envelope / From address shown to users', 'email'],
         'smtp_from_name'              => ['From name', 'text', 'Display name (e.g. your switch brand)', 'email'],
         'email_on_refill_enabled'     => ['Allow refill emails', 'bool', 'Master switch. When on, admins can tick “Send email” on each refill. Users can still opt out on My profile.', 'email'],
+        'ui_font_size'                => [
+            'Font size',
+            'font_size',
+            'Portal-wide type scale. Small is the compact default; large matches the previous bigger UI.',
+            'font',
+        ],
+        'ui_theme'                    => [
+            'Theme',
+            'theme',
+            'Bluish light or dark palette for the whole portal (nav, pages, cards, forms, tables).',
+            'font',
+        ],
     ];
 
     /** @return array<string,string> */
@@ -71,6 +82,20 @@ final class SettingsService
             'email' => 'Email',
             'font' => 'Font setting',
         ];
+    }
+
+    /** Normalised portal appearance from system_settings. @return array{theme:string,font_size:string} */
+    public function appearance(): array
+    {
+        $theme = strtolower(trim((string) ($this->get('ui_theme', 'light') ?? 'light')));
+        $font = strtolower(trim((string) ($this->get('ui_font_size', 'small') ?? 'small')));
+        if ($theme !== 'dark' && $theme !== 'light') {
+            $theme = 'light';
+        }
+        if ($font !== 'large' && $font !== 'small') {
+            $font = 'small';
+        }
+        return ['theme' => $theme, 'font_size' => $font];
     }
 
     /** @var array<string,string>|null */
@@ -201,6 +226,16 @@ final class SettingsService
                 } catch (\Throwable) {
                     return [null, "{$label} must be a timezone such as New York, London, or Karachi."];
                 }
+            case 'theme':
+                $theme = strtolower($v);
+                return in_array($theme, ['light', 'dark'], true)
+                    ? [$theme, null]
+                    : [null, "{$label} must be light or dark."];
+            case 'font_size':
+                $size = strtolower($v);
+                return in_array($size, ['small', 'large'], true)
+                    ? [$size, null]
+                    : [null, "{$label} must be small or large."];
             case 'logo':
                 // Path set by controller after upload; empty keeps existing.
                 return [$v, null];
