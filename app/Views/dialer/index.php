@@ -14,7 +14,7 @@
     <?php if (empty($webrtc['enabled']) || empty($webrtc['listening'])): ?>
         <div class="alert alert-warning os-dialer-alert">WebRTC is not ready on this server yet. An administrator should open Settings → WebRTC and click Enable WebRTC.</div>
     <?php endif; ?>
-    <div class="os-dialer-wrap">
+    <div class="os-dialer-wrap" id="os-dialer-wrap">
         <div class="os-phone" id="os-dialer"
              data-cred="<?= e(url('/web-dialer/credentials')) ?>"
              data-history="<?= e(url('/web-dialer/history')) ?>"
@@ -47,17 +47,8 @@
                 <div class="os-phone-number-row">
                     <input id="os-dialer-number" class="os-mono os-phone-number" inputmode="tel" autocomplete="off" placeholder="Type, paste, or use the pad">
                     <button type="button" class="os-phone-icon-btn os-phone-history-btn" id="os-dialer-history" title="Last dialed numbers" aria-expanded="false" aria-controls="os-dialer-history-panel">
-                        <i class="bi bi-chevron-down" aria-hidden="true"></i>
+                        <i class="bi bi-chevron-right" aria-hidden="true"></i>
                     </button>
-                </div>
-            </div>
-            <div class="os-phone-history" id="os-dialer-history-panel" hidden>
-                <div class="os-phone-history-head">
-                    <span>Last dialed</span>
-                    <button type="button" class="os-phone-history-close" id="os-dialer-history-close" title="Close">&times;</button>
-                </div>
-                <div class="os-phone-history-list" id="os-dialer-history-list">
-                    <div class="os-phone-history-empty">No recent dials</div>
                 </div>
             </div>
 
@@ -109,5 +100,14 @@
             <p class="os-phone-powered">Powered by <a href="https://xceedconnections.com" target="_blank" rel="noopener noreferrer">Xceed Connections</a></p>
             <audio id="os-dialer-remote" autoplay playsinline></audio>
         </div>
+        <aside class="os-phone-history" id="os-dialer-history-panel" hidden>
+            <div class="os-phone-history-head">
+                <span>Last dialed</span>
+                <button type="button" class="os-phone-history-close" id="os-dialer-history-close" title="Close">&times;</button>
+            </div>
+            <div class="os-phone-history-list" id="os-dialer-history-list">
+                <div class="os-phone-history-empty">No recent dials</div>
+            </div>
+        </aside>
     </div>
 <?php endif; ?>

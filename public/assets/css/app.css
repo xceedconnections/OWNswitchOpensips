@@ -1387,10 +1387,14 @@ body.os-app > .os-shell > .os-main-top { flex: 1 0 auto; }
 .os-dialer-wrap {
   display: flex;
   justify-content: center;
+  align-items: stretch;
+  flex-wrap: wrap;
+  gap: .75rem;
   padding: .15rem 0 1rem;
 }
 .os-phone {
   width: min(100%, 20.5rem);
+  flex: 0 0 auto;
   padding: .85rem .9rem .7rem;
   border-radius: 1.35rem;
   background:
@@ -1511,23 +1515,45 @@ body.os-app > .os-shell > .os-main-top { flex: 1 0 auto; }
   color: #7dd3fc;
   border-color: rgba(56, 189, 248, .55);
 }
+.os-phone-history-btn[aria-expanded="true"] .bi-chevron-right {
+  transform: rotate(180deg);
+}
+.os-phone-history-btn .bi-chevron-right {
+  display: inline-block;
+  transition: transform .15s ease;
+}
 .os-phone-history {
-  margin: .15rem 0 .55rem;
-  border-radius: .75rem;
-  background: rgba(15, 23, 42, .72);
-  border: 1px solid rgba(148, 163, 184, .22);
+  width: min(100%, 18.5rem);
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  border-radius: 1.35rem;
+  background:
+    radial-gradient(120% 80% at 50% -10%, rgba(56, 189, 248, .14), transparent 55%),
+    linear-gradient(165deg, #0f172a 0%, #1e293b 55%, #0b1220 100%);
+  color: #e2e8f0;
+  border: 0;
+  box-shadow:
+    0 0 0 1px rgba(148, 163, 184, .18),
+    0 18px 36px rgba(15, 23, 42, .42);
   overflow: hidden;
+  align-self: stretch;
+  min-height: 100%;
+}
+.os-phone-history[hidden] {
+  display: none !important;
 }
 .os-phone-history-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: .35rem .55rem;
+  padding: .55rem .75rem;
   font-size: .68rem;
   letter-spacing: .06em;
   text-transform: uppercase;
   color: #94a3b8;
   border-bottom: 1px solid rgba(148, 163, 184, .16);
+  flex: 0 0 auto;
 }
 .os-phone-history-close {
   border: 0;
@@ -1539,8 +1565,10 @@ body.os-app > .os-shell > .os-main-top { flex: 1 0 auto; }
   cursor: pointer;
 }
 .os-phone-history-list {
-  max-height: 11.5rem;
+  flex: 1 1 auto;
+  max-height: none;
   overflow: auto;
+  min-height: 12rem;
 }
 .os-phone-history-empty {
   padding: .7rem .65rem;
