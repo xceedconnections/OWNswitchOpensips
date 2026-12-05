@@ -1507,6 +1507,40 @@ body.os-app > .os-shell > .os-main-top { flex: 1 0 auto; }
 .os-phone-number-row .os-phone-number {
   min-width: 0;
 }
+.os-phone-suggest {
+  display: block;
+  width: 100%;
+  margin-top: .35rem;
+  border: 1px solid rgba(251, 146, 60, .45);
+  background: rgba(251, 146, 60, .16);
+  color: #ffedd5;
+  border-radius: .55rem;
+  padding: .35rem .5rem;
+  text-align: center;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 1.05rem;
+  letter-spacing: .05em;
+  cursor: pointer;
+  line-height: 1.25;
+}
+.os-phone-suggest[hidden] {
+  display: none !important;
+}
+.os-phone-suggest:hover {
+  background: rgba(251, 146, 60, .26);
+  border-color: rgba(251, 191, 36, .65);
+}
+.os-phone-suggest-match {
+  background: rgba(251, 146, 60, .55);
+  color: #fff7ed;
+  border-radius: .25rem;
+  padding: 0 .05em;
+  box-shadow: inset 0 0 0 1px rgba(251, 146, 60, .35);
+}
+.os-phone-suggest-rest {
+  color: #fdba74;
+  opacity: .95;
+}
 .os-phone-history-btn {
   width: 2.35rem;
   align-self: stretch;

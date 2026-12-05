@@ -50,6 +50,7 @@
                         <i class="bi bi-chevron-right" aria-hidden="true"></i>
                     </button>
                 </div>
+                <button type="button" class="os-phone-suggest" id="os-dialer-suggest" hidden title="Use matched CDR number"></button>
             </div>
 
             <div class="os-phone-meters">

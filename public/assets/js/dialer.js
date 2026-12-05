@@ -29,6 +29,7 @@
     var historyPanel = document.getElementById('os-dialer-history-panel');
     var historyList = document.getElementById('os-dialer-history-list');
     var historyClose = document.getElementById('os-dialer-history-close');
+    var suggestEl = document.getElementById('os-dialer-suggest');
 
     var ua = null;
     var session = null;
@@ -42,6 +43,10 @@
     var vuRaf = 0;
     var callStartedAt = 0;
     var timerIv = 0;
+    /** @type {string[]} recent CDR dial digits (newest first, unique) */
+    var dialMemory = [];
+    var suggestNumber = '';
+    var historyCache = null;
 
     function setStatus(text) {
         if (statusEl) {
@@ -346,11 +351,99 @@
                     return;
                 }
                 startUa(data);
+                loadDialMemory(true);
             })
             .catch(function () {
                 stopUa();
                 setStatus('Could not load the SIP user');
             });
+    }
+
+    function rememberDial(num) {
+        var digits = dialDigits(num);
+        if (!digits) { return; }
+        dialMemory = [digits].concat(dialMemory.filter(function (n) { return n !== digits; })).slice(0, 500);
+    }
+
+    function hideSuggest() {
+        suggestNumber = '';
+        if (suggestEl) {
+            suggestEl.hidden = true;
+            suggestEl.innerHTML = '';
+        }
+    }
+
+    function findSuggest(typed) {
+        typed = dialDigits(typed);
+        if (typed.length < 1) {
+            return '';
+        }
+        for (var i = 0; i < dialMemory.length; i++) {
+            var n = dialMemory[i];
+            if (n.indexOf(typed) === 0 && n.length > typed.length) {
+                return n;
+            }
+        }
+        return '';
+    }
+
+    function refreshSuggest() {
+        if (!numberEl || callActive()) {
+            hideSuggest();
+            return;
+        }
+        var typed = dialDigits(numberEl.value);
+        var match = findSuggest(typed);
+        if (!match || !suggestEl) {
+            hideSuggest();
+            return;
+        }
+        suggestNumber = match;
+        var prefix = match.slice(0, typed.length);
+        var rest = match.slice(typed.length);
+        suggestEl.innerHTML =
+            '<span class="os-phone-suggest-match"></span><span class="os-phone-suggest-rest"></span>';
+        suggestEl.querySelector('.os-phone-suggest-match').textContent = prefix;
+        suggestEl.querySelector('.os-phone-suggest-rest').textContent = rest;
+        suggestEl.hidden = false;
+    }
+
+    function acceptSuggest() {
+        if (!suggestNumber || !numberEl) { return false; }
+        numberEl.value = dialDigits(suggestNumber).slice(0, 32);
+        hideSuggest();
+        numberEl.focus();
+        return true;
+    }
+
+    function loadDialMemory(force) {
+        if (!accountEl || !csrfEl || !historyUrl) { return; }
+        if (!force && historyCache && historyCache.id === accountEl.value) {
+            dialMemory = historyCache.nums.slice();
+            refreshSuggest();
+            return;
+        }
+        var body = new FormData();
+        body.append('_csrf', csrfEl.value);
+        body.append('sip_account_id', accountEl.value);
+        fetch(historyUrl, { method: 'POST', body: body, credentials: 'same-origin' })
+            .then(function (res) { return res.json(); })
+            .then(function (data) {
+                var nums = [];
+                var seen = {};
+                if (data && data.ok && data.rows) {
+                    data.rows.forEach(function (row) {
+                        var n = dialDigits(row.number || '');
+                        if (!n || seen[n]) { return; }
+                        seen[n] = true;
+                        nums.push(n);
+                    });
+                }
+                dialMemory = nums;
+                historyCache = { id: accountEl.value, nums: nums.slice() };
+                refreshSuggest();
+            })
+            .catch(function () { /* keep existing memory */ });
     }
 
     function appendKey(key) {
@@ -361,6 +454,7 @@
         if (!numberEl) { return; }
         if (numberEl.value.length >= 32) { return; }
         numberEl.value += key;
+        refreshSuggest();
     }
 
     function placeCall() {
@@ -377,6 +471,8 @@
             return;
         }
         numberEl.value = dest;
+        rememberDial(dest);
+        hideSuggest();
         var headers = [];
         var cli = cliDigits(cliEl ? cliEl.value : '');
         if (cli !== '') {
@@ -453,6 +549,12 @@
             if (callActive()) { return; }
             numberEl.value = numberEl.value.slice(0, -1);
             numberEl.focus();
+            refreshSuggest();
+        });
+    }
+    if (suggestEl) {
+        suggestEl.addEventListener('click', function () {
+            acceptSuggest();
         });
     }
     if (callBtn) { callBtn.addEventListener('click', placeCall); }
@@ -504,6 +606,8 @@
                 if (numberEl) {
                     numberEl.value = dialDigits(row.number || '').slice(0, 32);
                     numberEl.focus();
+                    rememberDial(numberEl.value);
+                    hideSuggest();
                 }
                 closeHistory();
             });
@@ -532,6 +636,16 @@
                     }
                     return;
                 }
+                var nums = [];
+                var seen = {};
+                (data.rows || []).forEach(function (row) {
+                    var n = dialDigits(row.number || '');
+                    if (!n || seen[n]) { return; }
+                    seen[n] = true;
+                    nums.push(n);
+                });
+                dialMemory = nums;
+                historyCache = { id: accountEl.value, nums: nums.slice() };
                 renderHistory(data.rows || []);
             })
             .catch(function () {
@@ -554,7 +668,12 @@
         historyClose.addEventListener('click', closeHistory);
     }
     if (accountEl) {
-        accountEl.addEventListener('change', closeHistory);
+        accountEl.addEventListener('change', function () {
+            closeHistory();
+            hideSuggest();
+            dialMemory = [];
+            historyCache = null;
+        });
     }
 
     if (numberEl) {
@@ -570,6 +689,7 @@
             var end = numberEl.selectionEnd || 0;
             var next = (numberEl.value.slice(0, start) + cleaned + numberEl.value.slice(end)).slice(0, 32);
             numberEl.value = dialDigits(next);
+            refreshSuggest();
         });
         numberEl.addEventListener('input', function () {
             var pos = numberEl.selectionStart || numberEl.value.length;
@@ -578,6 +698,7 @@
             numberEl.value = cleaned.slice(0, 32);
             var newPos = dialDigits(before).length;
             numberEl.setSelectionRange(newPos, newPos);
+            refreshSuggest();
         });
     }
 
@@ -587,8 +708,20 @@
             if (callActive()) {
                 ev.preventDefault();
                 endCall();
+                return;
+            }
+            if (suggestNumber) {
+                ev.preventDefault();
+                hideSuggest();
             }
             return;
+        }
+        if ((ev.key === 'Tab' || ev.key === 'ArrowRight') && suggestNumber && !callActive()) {
+            if (tag === 'INPUT' || tag === 'SELECT' || !tag) {
+                ev.preventDefault();
+                acceptSuggest();
+                return;
+            }
         }
         if (ev.key === 'Enter') {
             if (tag === 'TEXTAREA') { return; }
