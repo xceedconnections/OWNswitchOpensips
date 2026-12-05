@@ -117,6 +117,15 @@ final class DialerController extends BaseController
         $webrtc = (new WebrtcService())->status();
         $clientIp = $this->browserIp($r);
         $this->rememberWebIp((int) $row['id'], $clientIp);
+        $cidMode = strtolower(trim((string) ($row['caller_id_mode'] ?? 'passthrough')));
+        $cid = preg_replace('/[^0-9+]/', '', (string) ($row['caller_id'] ?? '')) ?? '';
+        if ($cidMode === '' || $cidMode === 'auto') {
+            $cidMode = $cid !== '' ? 'fixed' : 'passthrough';
+        }
+        if (!in_array($cidMode, ['passthrough', 'fixed', 'display_name'], true)) {
+            $cidMode = 'passthrough';
+        }
+        $cliForced = $cidMode === 'fixed' && $cid !== '' && preg_match('/^[+0-9]{3,30}$/', $cid) === 1;
         return $this->json([
             'ok' => true,
             'username' => (string) $row['username'],
@@ -125,6 +134,9 @@ final class DialerController extends BaseController
             'ws_url' => 'wss://' . $domain . '/sip-ws',
             'client_ip' => $clientIp,
             'webrtc_enabled' => !empty($webrtc['enabled']) && !empty($webrtc['listening']),
+            'caller_id_mode' => $cidMode,
+            'caller_id' => $cliForced ? $cid : '',
+            'cli_forced' => $cliForced,
         ]);
     }
 

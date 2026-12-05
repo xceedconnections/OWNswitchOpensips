@@ -1477,6 +1477,28 @@ body.os-app > .os-shell > .os-main-top { flex: 1 0 auto; }
   color: #94a3b8;
   margin-bottom: .15rem;
 }
+.os-phone-cli-forced {
+  display: inline-block;
+  margin-left: .35rem;
+  padding: .05rem .4rem;
+  border-radius: 999px;
+  font-size: .58rem;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  color: #ffedd5;
+  background: rgba(251, 146, 60, .35);
+  border: 1px solid rgba(251, 146, 60, .45);
+  vertical-align: middle;
+}
+.os-phone-cli-forced[hidden] {
+  display: none !important;
+}
+.os-phone-field input.is-forced {
+  color: #ffedd5;
+  border-color: rgba(251, 146, 60, .55);
+  background: rgba(251, 146, 60, .12);
+  cursor: default;
+}
 .os-phone-field input,
 .os-phone-field select {
   width: 100%;

@@ -39,7 +39,7 @@
                 </select>
             </div>
             <div class="os-phone-field">
-                <label for="os-dialer-cli">Caller ID</label>
+                <label for="os-dialer-cli">Caller ID <span class="os-phone-cli-forced" id="os-dialer-cli-forced" hidden>Forced</span></label>
                 <input id="os-dialer-cli" class="os-mono" inputmode="numeric" autocomplete="off" placeholder="Optional — blank uses the SIP user default">
             </div>
             <div class="os-phone-field">

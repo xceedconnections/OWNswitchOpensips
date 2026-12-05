@@ -13,6 +13,7 @@
     var timerEl = document.getElementById('os-dialer-timer');
     var accountEl = document.getElementById('os-dialer-account');
     var cliEl = document.getElementById('os-dialer-cli');
+    var cliForcedBadge = document.getElementById('os-dialer-cli-forced');
     var numberEl = document.getElementById('os-dialer-number');
     var callBtn = document.getElementById('os-dialer-call');
     var hangBtn = document.getElementById('os-dialer-hangup');
@@ -47,6 +48,7 @@
     var dialMemory = [];
     var suggestNumber = '';
     var historyCache = null;
+    var forcedCli = '';
 
     function setStatus(text) {
         if (statusEl) {
@@ -262,11 +264,44 @@
         if (hangBtn) { hangBtn.disabled = true; }
         if (callBtn) { callBtn.disabled = false; }
         setLink('offline', 'Disconnected');
+        // Keep forced CLI visible while switching accounts; cleared in applyForcedCli on next load
+    }
+
+    function applyForcedCli(cred) {
+        forcedCli = '';
+        var mode = String(cred && cred.caller_id_mode ? cred.caller_id_mode : '').toLowerCase();
+        var cid = cliDigits(cred && cred.caller_id ? cred.caller_id : '');
+        var isForced = !!(cred && cred.cli_forced) || (mode === 'fixed' && cid.length >= 3);
+        if (isForced && cid.length >= 3) {
+            forcedCli = cid;
+            if (cliEl) {
+                cliEl.value = cid;
+                cliEl.readOnly = true;
+                cliEl.classList.add('is-forced');
+                cliEl.placeholder = 'Portal forced CallerID';
+                cliEl.title = 'CallerID mode is Portal forced — this number is set on the SIP user';
+            }
+            if (cliForcedBadge) {
+                cliForcedBadge.hidden = false;
+            }
+            return;
+        }
+        if (cliEl) {
+            cliEl.value = '';
+            cliEl.readOnly = false;
+            cliEl.classList.remove('is-forced');
+            cliEl.placeholder = 'Optional — blank uses the SIP user default';
+            cliEl.title = '';
+        }
+        if (cliForcedBadge) {
+            cliForcedBadge.hidden = true;
+        }
     }
 
     function startUa(cred) {
         stopUa();
         sipDomain = cred.domain || sipDomain || '';
+        applyForcedCli(cred || {});
         if (!cred.webrtc_enabled) {
             setStatus('WebRTC is not ready. Ask an administrator to Enable WebRTC under Settings.');
             setLink('offline', 'Disconnected');
@@ -283,12 +318,13 @@
         // (not WSS) or Sofia drops replies: "invalid transport SIP/2.0/WSS".
         var socket = new JsSIP.WebSocketInterface(cred.ws_url);
         socket.via_transport = 'WS';
+        var displayName = forcedCli !== '' ? forcedCli : cred.username;
         ua = new JsSIP.UA({
             sockets: [socket],
             uri: 'sip:' + cred.username + '@' + sipDomain,
             password: cred.password,
             authorization_user: cred.username,
-            display_name: cred.username,
+            display_name: displayName,
             register: true,
             register_expires: 300,
             session_timers: false,
@@ -474,7 +510,11 @@
         rememberDial(dest);
         hideSuggest();
         var headers = [];
-        var cli = cliDigits(cliEl ? cliEl.value : '');
+        // Portal Forced CallerID always wins for this SIP user; otherwise optional field.
+        var cli = forcedCli !== '' ? forcedCli : cliDigits(cliEl ? cliEl.value : '');
+        if (forcedCli !== '' && cliEl) {
+            cliEl.value = forcedCli;
+        }
         if (cli !== '') {
             // OpenSIPS apply_sip_cid reads X-Ownswitch-Cli first (webphone CallerID field)
             headers.push('X-Ownswitch-Cli: ' + cli);
