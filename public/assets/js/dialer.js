@@ -24,6 +24,11 @@
     var vuEl = document.getElementById('os-dialer-vu');
     var csrfEl = root.querySelector('input[name="_csrf"]');
     var credUrl = root.getAttribute('data-cred') || '';
+    var historyUrl = root.getAttribute('data-history') || '';
+    var historyBtn = document.getElementById('os-dialer-history');
+    var historyPanel = document.getElementById('os-dialer-history-panel');
+    var historyList = document.getElementById('os-dialer-history-list');
+    var historyClose = document.getElementById('os-dialer-history-close');
 
     var ua = null;
     var session = null;
@@ -463,6 +468,94 @@
         applyVolume();
     }
     if (accountEl) { accountEl.addEventListener('change', loadAccount); }
+
+    function closeHistory() {
+        if (historyPanel) { historyPanel.hidden = true; }
+        if (historyBtn) { historyBtn.setAttribute('aria-expanded', 'false'); }
+    }
+
+    function formatDur(sec) {
+        sec = Math.max(0, parseInt(sec, 10) || 0);
+        var m = Math.floor(sec / 60);
+        var s = sec % 60;
+        return (m < 10 ? '0' : '') + m + ':' + (s < 10 ? '0' : '') + s;
+    }
+
+    function renderHistory(rows) {
+        if (!historyList) { return; }
+        historyList.innerHTML = '';
+        if (!rows || !rows.length) {
+            historyList.innerHTML = '<div class="os-phone-history-empty">No recent dials</div>';
+            return;
+        }
+        rows.forEach(function (row) {
+            var btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'os-phone-history-item ' + (row.connected ? 'is-ok' : 'is-miss');
+            var flag = row.connected ? ('Answered ' + formatDur(row.duration)) : (row.disposition || 'No answer');
+            btn.innerHTML =
+                '<span class="os-phone-history-num"></span>' +
+                '<span class="os-phone-history-flag"></span>' +
+                '<span class="os-phone-history-meta"><span class="os-phone-history-at"></span><span></span></span>';
+            btn.querySelector('.os-phone-history-num').textContent = row.number || '';
+            btn.querySelector('.os-phone-history-flag').textContent = flag;
+            btn.querySelector('.os-phone-history-at').textContent = row.at || '';
+            btn.addEventListener('click', function () {
+                if (numberEl) {
+                    numberEl.value = dialDigits(row.number || '').slice(0, 32);
+                    numberEl.focus();
+                }
+                closeHistory();
+            });
+            historyList.appendChild(btn);
+        });
+    }
+
+    function openHistory() {
+        if (!historyPanel || !accountEl || !csrfEl || !historyUrl) { return; }
+        historyPanel.hidden = false;
+        if (historyBtn) { historyBtn.setAttribute('aria-expanded', 'true'); }
+        if (historyList) {
+            historyList.innerHTML = '<div class="os-phone-history-empty">Loading…</div>';
+        }
+        var body = new FormData();
+        body.append('_csrf', csrfEl.value);
+        body.append('sip_account_id', accountEl.value);
+        fetch(historyUrl, { method: 'POST', body: body, credentials: 'same-origin' })
+            .then(function (res) { return res.json(); })
+            .then(function (data) {
+                if (!data || !data.ok) {
+                    renderHistory([]);
+                    if (historyList && data && data.error) {
+                        historyList.innerHTML = '<div class="os-phone-history-empty"></div>';
+                        historyList.firstChild.textContent = data.error;
+                    }
+                    return;
+                }
+                renderHistory(data.rows || []);
+            })
+            .catch(function () {
+                if (historyList) {
+                    historyList.innerHTML = '<div class="os-phone-history-empty">Could not load history</div>';
+                }
+            });
+    }
+
+    if (historyBtn) {
+        historyBtn.addEventListener('click', function () {
+            if (historyPanel && !historyPanel.hidden) {
+                closeHistory();
+                return;
+            }
+            openHistory();
+        });
+    }
+    if (historyClose) {
+        historyClose.addEventListener('click', closeHistory);
+    }
+    if (accountEl) {
+        accountEl.addEventListener('change', closeHistory);
+    }
 
     if (numberEl) {
         numberEl.addEventListener('paste', function (ev) {

@@ -1494,6 +1494,92 @@ body.os-app > .os-shell > .os-main-top { flex: 1 0 auto; }
   letter-spacing: .06em;
   text-align: center;
 }
+.os-phone-number-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: .35rem;
+  align-items: stretch;
+}
+.os-phone-number-row .os-phone-number {
+  min-width: 0;
+}
+.os-phone-history-btn {
+  width: 2.35rem;
+  align-self: stretch;
+}
+.os-phone-history-btn[aria-expanded="true"] {
+  color: #7dd3fc;
+  border-color: rgba(56, 189, 248, .55);
+}
+.os-phone-history {
+  margin: .15rem 0 .55rem;
+  border-radius: .75rem;
+  background: rgba(15, 23, 42, .72);
+  border: 1px solid rgba(148, 163, 184, .22);
+  overflow: hidden;
+}
+.os-phone-history-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: .35rem .55rem;
+  font-size: .68rem;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  color: #94a3b8;
+  border-bottom: 1px solid rgba(148, 163, 184, .16);
+}
+.os-phone-history-close {
+  border: 0;
+  background: transparent;
+  color: #94a3b8;
+  font-size: 1.1rem;
+  line-height: 1;
+  padding: 0 .15rem;
+  cursor: pointer;
+}
+.os-phone-history-list {
+  max-height: 11.5rem;
+  overflow: auto;
+}
+.os-phone-history-empty {
+  padding: .7rem .65rem;
+  text-align: center;
+  color: #64748b;
+  font-size: .78rem;
+}
+.os-phone-history-item {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: .25rem .55rem;
+  align-items: center;
+  border: 0;
+  border-bottom: 1px solid rgba(148, 163, 184, .1);
+  background: transparent;
+  color: #e2e8f0;
+  text-align: left;
+  padding: .42rem .55rem;
+  cursor: pointer;
+}
+.os-phone-history-item:hover {
+  background: rgba(56, 189, 248, .1);
+}
+.os-phone-history-num {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: .92rem;
+  letter-spacing: .03em;
+}
+.os-phone-history-meta {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: space-between;
+  gap: .5rem;
+  font-size: .65rem;
+  color: #94a3b8;
+}
+.os-phone-history-item.is-ok .os-phone-history-flag { color: #86efac; }
+.os-phone-history-item.is-miss .os-phone-history-flag { color: #fca5a5; }
 .os-phone-meters {
   display: grid;
   grid-template-columns: 1fr auto;

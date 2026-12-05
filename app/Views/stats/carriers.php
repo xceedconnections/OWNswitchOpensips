@@ -67,7 +67,7 @@ $acdFmt = static function (string $acd): string {
             </tbody>
         </table>
     </div>
-    <p class="small text-muted px-3 py-2 mb-0">Live trunk attribution uses the dialog callee contact host matched to trunk host. Early legs without a trunk host appear under Unattributed. ASR/ACD are from today's CDRs.</p>
+    <p class="small text-muted px-3 py-2 mb-0">Live trunk attribution uses the dialog trunk id (tid) from OpenSIPS, then callee contact host. Legs with no trunk id appear under Unattributed. ASR/ACD are from today's CDRs.</p>
 <?php endif; ?>
 </div>
 <meta http-equiv="refresh" content="5;url=<?= e(url('/stats/carriers')) ?>">

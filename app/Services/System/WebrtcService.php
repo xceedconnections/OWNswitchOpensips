@@ -28,4 +28,11 @@ final class WebrtcService
         $res = SudoHelper::run(self::BIN, ['enable']);
         return ['ok' => $res['ok'], 'detail' => $res['detail']];
     }
+
+    /** @return array{ok:bool,detail:string} */
+    public function disable(): array
+    {
+        $res = SudoHelper::run(self::BIN, ['disable']);
+        return ['ok' => $res['ok'], 'detail' => $res['detail']];
+    }
 }

@@ -16,13 +16,22 @@ ws_listening() {
   ss -H -ltn 'sport = :5066' 2>/dev/null | grep -q .
 }
 
+cfg_has_ws_module() {
+  [[ -f "$CFG" ]] && grep -qE 'loadmodule\s+"proto_ws\.so"' "$CFG"
+}
+
+cfg_has_ws_socket() {
+  [[ -f "$CFG" ]] && grep -qE 'socket=ws:' "$CFG"
+}
+
 cfg_has_ws() {
-  [[ -f "$CFG" ]] && grep -qE 'loadmodule\s+"proto_ws\.so"|socket=ws:' "$CFG"
+  cfg_has_ws_module || cfg_has_ws_socket
 }
 
 status() {
   local enabled=0 listening=0
-  cfg_has_ws && enabled=1
+  # "Enabled" means the ws socket is present in cfg (module alone is not enough after Stop).
+  cfg_has_ws_socket && enabled=1
   ws_listening && listening=1
   echo "enabled=${enabled}"
   echo "listening=${listening}"
@@ -32,6 +41,10 @@ status() {
   fi
   if ! have_ws_so; then
     echo "message=proto_ws.so missing. Try: apt-get install -y opensips-wss-module"
+    return 1
+  fi
+  if (( listening && ! enabled )); then
+    echo "message=Port 5066 is listening but ws socket is missing from opensips.cfg. Use Enable or restart OpenSIPS."
     return 1
   fi
   echo "message=WebSocket SIP is not active yet. Use Enable in the portal or: sudo ownswitch-webrtc enable"
@@ -90,8 +103,41 @@ enable() {
   return 1
 }
 
+disable() {
+  export DEBIAN_FRONTEND=noninteractive
+  [[ -f "$CFG" ]] || { echo "message=Missing ${CFG}"; return 1; }
+  if ! cfg_has_ws && ! ws_listening; then
+    echo "enabled=0"
+    echo "listening=0"
+    echo "message=WebRTC is already stopped."
+    return 0
+  fi
+  cp -a "$CFG" "/var/backups/ownswitch-config/opensips.cfg.webrtc-stop.$(date -u +%Y%m%dT%H%M%SZ)" 2>/dev/null || true
+  # Remove ws socket line(s); leave proto_ws.so loaded so Enable can re-add the socket quickly.
+  sed -i -E '/^[[:space:]]*socket=ws:/d' "$CFG" || true
+  if ! opensips -c -f "$CFG" >/tmp/opensips-ws-check.out 2>&1; then
+    echo "enabled=1"
+    echo "listening=1"
+    echo "message=opensips -c failed after WebRTC stop — see /tmp/opensips-ws-check.out"
+    return 1
+  fi
+  systemctl restart opensips
+  sleep 1
+  if ws_listening; then
+    echo "enabled=0"
+    echo "listening=1"
+    echo "message=Removed ws socket from config but :5066 is still listening. Check journalctl -u opensips."
+    return 1
+  fi
+  echo "enabled=0"
+  echo "listening=0"
+  echo "message=WebRTC stopped (ws:127.0.0.1:5066 removed). Dialer WebSocket is offline until Enable."
+  return 0
+}
+
 case "$CMD" in
   status) status; exit $? ;;
   enable) enable; exit $? ;;
-  *) echo "message=Usage: $0 status|enable"; exit 2 ;;
+  disable|stop) disable; exit $? ;;
+  *) echo "message=Usage: $0 status|enable|disable"; exit 2 ;;
 esac

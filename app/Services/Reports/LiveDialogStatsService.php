@@ -214,8 +214,13 @@ final class LiveDialogStatsService
     /** @param array<string,int> $sipMap */
     private function customerIdForDialog(array $d, array $sipMap): ?int
     {
-        foreach ([(string) ($d['from_user'] ?? ''), (string) ($d['to_user'] ?? '')] as $u) {
-            $u = strtolower($u);
+        // Prefer dlg_val(os_src) — From/os_cli is often CallerID digits (ViciDial), not the SIP user.
+        foreach ([
+            (string) ($d['sip_user'] ?? ''),
+            (string) ($d['from_user'] ?? ''),
+            (string) ($d['to_user'] ?? ''),
+        ] as $u) {
+            $u = strtolower(trim($u));
             if ($u !== '' && isset($sipMap[$u])) {
                 return $sipMap[$u];
             }
@@ -266,10 +271,22 @@ final class LiveDialogStatsService
     /** @param array{by_id:array,by_host:array<string,int>} $trunks */
     private function trunkIdForDialog(array $d, array $trunks): ?int
     {
+        // Prefer dlg_val(tid) set at trunk gate — callee_contact is often still our local IP on early/ringing.
+        $tid = (int) ($d['trunk_id'] ?? 0);
+        if ($tid > 0 && isset($trunks['by_id'][$tid])) {
+            return $tid;
+        }
         foreach (['callee_host', 'caller_host', 'to_host'] as $k) {
             $h = strtolower((string) ($d[$k] ?? ''));
-            if ($h !== '' && isset($trunks['by_host'][$h])) {
+            if ($h === '') {
+                continue;
+            }
+            if (isset($trunks['by_host'][$h])) {
                 return $trunks['by_host'][$h];
+            }
+            $bare = explode(':', $h, 2)[0];
+            if ($bare !== $h && isset($trunks['by_host'][$bare])) {
+                return $trunks['by_host'][$bare];
             }
         }
         return null;
@@ -364,20 +381,49 @@ final class LiveDialogStatsService
         $to = (string) ($d['to_uri'] ?? $d['callee'] ?? $d['To'] ?? $d['to'] ?? $d['callee_uri'] ?? '');
         $stateRaw = $d['state'] ?? $d['State'] ?? $d['dialog_state'] ?? $d['dlg_state'] ?? $d['status'] ?? '';
         $start = (int) ($d['start_time'] ?? $d['timestart'] ?? $d['start'] ?? $d['start_ts'] ?? 0);
-        $dur = (int) ($d['duration'] ?? $d['calltime'] ?? $d['Lifetime'] ?? 0);
+        $dur = (int) ($d['duration'] ?? $d['calltime'] ?? $d['Duration'] ?? 0);
         if ($dur <= 0 && $start > 0) {
             $dur = $start > 1_000_000_000 ? max(0, time() - $start) : max(0, $start);
         }
         [$bucket, $stateLabel] = self::classifyState($stateRaw, $dur);
         $fromUser = self::userPart($from);
         $toUser = self::userPart($to);
+        $osSrc = self::dlgVal($d, 'os_src');
+        $osDst = self::dlgVal($d, 'os_dst');
+        if ($osDst === '') {
+            $osDst = self::dlgVal($d, 'os_dst_raw');
+        }
+        $sipUser = $osSrc !== '' ? $osSrc : $fromUser;
+        $trunkId = 0;
+        foreach (['tid', 'os_tid'] as $tk) {
+            $rawTid = self::dlgVal($d, $tk);
+            if ($rawTid !== '' && ctype_digit($rawTid)) {
+                $trunkId = (int) $rawTid;
+                break;
+            }
+        }
         $calleeContact = (string) ($d['callee_contact'] ?? $d['to_contact'] ?? $d['callee'] ?? '');
+        if ($calleeContact === '' && isset($d['CALLEES']) && is_array($d['CALLEES'])) {
+            foreach ($d['CALLEES'] as $leg) {
+                if (!is_array($leg)) {
+                    continue;
+                }
+                $c = (string) ($leg['callee_contact'] ?? $leg['contact'] ?? $leg['uri'] ?? '');
+                if ($c !== '') {
+                    $calleeContact = $c;
+                    break;
+                }
+            }
+        }
         $callerContact = (string) ($d['caller_contact'] ?? $d['from_contact'] ?? '');
+        $dstUser = $osDst !== '' ? $osDst : $toUser;
         return [
             'from' => $from !== '' ? $from : $fromUser,
             'to' => $to !== '' ? $to : $toUser,
             'from_user' => $fromUser,
-            'to_user' => $toUser,
+            'to_user' => $dstUser !== '' ? $dstUser : $toUser,
+            'sip_user' => $sipUser,
+            'trunk_id' => $trunkId,
             'state' => $stateLabel,
             'bucket' => $bucket,
             'duration' => $dur,
@@ -386,6 +432,52 @@ final class LiveDialogStatsService
             'caller_host' => self::hostPart($callerContact !== '' ? $callerContact : $from),
             'to_host' => self::hostPart($to),
         ];
+    }
+
+    /**
+     * Read dlg_list_ctx values (os_src / os_dst / tid).
+     * OpenSIPS 3.x: context.values = [{"tid":"4"},{"os_src":"test2"}, ...]
+     */
+    private static function dlgVal(array $d, string $key): string
+    {
+        $bags = [];
+        foreach (['values', 'Values', 'dlg_vals', 'context', 'vars'] as $bag) {
+            if (!isset($d[$bag]) || !is_array($d[$bag])) {
+                continue;
+            }
+            $bags[] = $d[$bag];
+            if ($bag === 'context') {
+                foreach (['values', 'Values'] as $inner) {
+                    if (isset($d[$bag][$inner]) && is_array($d[$bag][$inner])) {
+                        $bags[] = $d[$bag][$inner];
+                    }
+                }
+            }
+        }
+        foreach ($bags as $vals) {
+            if (isset($vals[$key]) && (is_string($vals[$key]) || is_numeric($vals[$key]))) {
+                return trim((string) $vals[$key]);
+            }
+            if (!array_is_list($vals)) {
+                continue;
+            }
+            foreach ($vals as $row) {
+                if (!is_array($row)) {
+                    continue;
+                }
+                $n = (string) ($row['name'] ?? $row['Name'] ?? $row['key'] ?? '');
+                if ($n === $key) {
+                    return trim((string) ($row['value'] ?? $row['Value'] ?? ''));
+                }
+                if (array_key_exists($key, $row) && (is_string($row[$key]) || is_numeric($row[$key]))) {
+                    return trim((string) $row[$key]);
+                }
+            }
+        }
+        if (isset($d[$key]) && (is_string($d[$key]) || is_numeric($d[$key]))) {
+            return trim((string) $d[$key]);
+        }
+        return '';
     }
 
     /** @return array{0:string,1:string} */

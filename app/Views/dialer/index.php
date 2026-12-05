@@ -17,6 +17,7 @@
     <div class="os-dialer-wrap">
         <div class="os-phone" id="os-dialer"
              data-cred="<?= e(url('/web-dialer/credentials')) ?>"
+             data-history="<?= e(url('/web-dialer/history')) ?>"
              data-domain="<?= e((string) ($sipDomain ?? '')) ?>">
             <?= csrf_field() ?>
             <div class="os-phone-top">
@@ -43,7 +44,21 @@
             </div>
             <div class="os-phone-field">
                 <label for="os-dialer-number">Number</label>
-                <input id="os-dialer-number" class="os-mono os-phone-number" inputmode="tel" autocomplete="off" placeholder="Type, paste, or use the pad">
+                <div class="os-phone-number-row">
+                    <input id="os-dialer-number" class="os-mono os-phone-number" inputmode="tel" autocomplete="off" placeholder="Type, paste, or use the pad">
+                    <button type="button" class="os-phone-icon-btn os-phone-history-btn" id="os-dialer-history" title="Last dialed numbers" aria-expanded="false" aria-controls="os-dialer-history-panel">
+                        <i class="bi bi-chevron-down" aria-hidden="true"></i>
+                    </button>
+                </div>
+            </div>
+            <div class="os-phone-history" id="os-dialer-history-panel" hidden>
+                <div class="os-phone-history-head">
+                    <span>Last dialed</span>
+                    <button type="button" class="os-phone-history-close" id="os-dialer-history-close" title="Close">&times;</button>
+                </div>
+                <div class="os-phone-history-list" id="os-dialer-history-list">
+                    <div class="os-phone-history-empty">No recent dials</div>
+                </div>
             </div>
 
             <div class="os-phone-meters">

@@ -24,4 +24,11 @@ final class WebrtcSettingsController extends BaseController
         $this->audit($r, 'webrtc_enable', 'system', null, null, ['ok' => $res['ok']]);
         return $this->redirect($r, '/settings/webrtc', $res['detail'], $res['ok'] ? 'success' : 'danger');
     }
+
+    public function disable(Request $r, array $p = []): Response
+    {
+        $res = (new WebrtcService())->disable();
+        $this->audit($r, 'webrtc_disable', 'system', null, null, ['ok' => $res['ok']]);
+        return $this->redirect($r, '/settings/webrtc', $res['detail'], $res['ok'] ? 'success' : 'danger');
+    }
 }

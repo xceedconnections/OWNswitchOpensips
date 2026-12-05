@@ -34,6 +34,50 @@ final class DialerController extends BaseController
         ]);
     }
 
+    /** Last 500 dialed numbers for the selected SIP account (from CDRs). */
+    public function history(Request $r, array $p = []): Response
+    {
+        $id = (int) $r->input('sip_account_id', 0);
+        $row = $id > 0 ? $this->account($r, $id) : null;
+        if ($row === null) {
+            return $this->json(['ok' => false, 'error' => self::NO_ACCOUNT, 'rows' => []], 403);
+        }
+        $tz = \Ownswitch\Support\Timezone::fromUser($this->user($r));
+        try {
+            $st = $this->db()->prepare(
+                "SELECT dst_raw, dst_normalized, disposition, setup_at, duration_actual, sip_response
+                 FROM cdrs
+                 WHERE sip_account_id = ?
+                 ORDER BY setup_at DESC
+                 LIMIT 500"
+            );
+            $st->execute([(int) $row['id']]);
+            $rows = [];
+            foreach ($st->fetchAll(\PDO::FETCH_ASSOC) ?: [] as $c) {
+                $dst = preg_replace('/\D+/', '', (string) ($c['dst_raw'] ?? '')) ?: '';
+                if ($dst === '') {
+                    $dst = preg_replace('/\D+/', '', (string) ($c['dst_normalized'] ?? '')) ?: '';
+                }
+                if ($dst === '') {
+                    continue;
+                }
+                $disp = strtoupper((string) ($c['disposition'] ?? 'FAILED'));
+                $connected = $disp === 'ANSWERED' && (int) ($c['duration_actual'] ?? 0) > 0;
+                $rows[] = [
+                    'number' => $dst,
+                    'disposition' => $disp,
+                    'connected' => $connected,
+                    'duration' => (int) ($c['duration_actual'] ?? 0),
+                    'sip' => (int) ($c['sip_response'] ?? 0),
+                    'at' => \Ownswitch\Support\Timezone::format((string) ($c['setup_at'] ?? ''), $tz),
+                ];
+            }
+            return $this->json(['ok' => true, 'rows' => $rows]);
+        } catch (\Throwable $e) {
+            return $this->json(['ok' => false, 'error' => 'Could not load dial history', 'rows' => []], 500);
+        }
+    }
+
     public function credentials(Request $r, array $p = []): Response
     {
         $id = (int) $r->input('sip_account_id', 0);

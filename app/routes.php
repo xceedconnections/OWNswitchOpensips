@@ -112,6 +112,7 @@ $router->group('', ['auth', 'tenant', 'features', 'csrf'], function (Router $r) 
     $dialer = new DialerController();
     $r->get('/web-dialer', [$dialer, 'index'], [$role(Menu::SIP_USERS)]);
     $r->post('/web-dialer/credentials', [$dialer, 'credentials'], [$role(Menu::SIP_USERS)]);
+    $r->post('/web-dialer/history', [$dialer, 'history'], [$role(Menu::SIP_USERS)]);
     $r->get('/dialer', static fn () => Response::redirect(url('/web-dialer')));
     $r->post('/dialer/credentials', static fn () => Response::redirect(url('/web-dialer')));
     $callsOnline = new CallsOnlineController();
@@ -362,6 +363,7 @@ $router->group('', ['auth', 'tenant', 'features', 'csrf'], function (Router $r) 
     $webrtc = new WebrtcSettingsController();
     $r->get('/settings/webrtc', [$webrtc, 'index'], [$STAFF]);
     $r->post('/settings/webrtc', [$webrtc, 'enable'], [$STAFF]);
+    $r->post('/settings/webrtc/stop', [$webrtc, 'disable'], [$STAFF]);
     $fw = new FirewallController();
     $r->get('/settings/firewall', [$fw, 'index'], [$STAFF]);
     $r->get('/settings/firewall/export', [$fw, 'export'], [$STAFF]);
