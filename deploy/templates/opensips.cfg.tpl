@@ -1090,7 +1090,9 @@ failure_route[carrier_failover] {
 	if (t_was_cancelled()) {
 		exit;
 	}
-	# Vendor digest challenge on INVITE (Register / Invite trunks) — answer once then re-relay
+	# Vendor digest challenge on INVITE (Register / Invite trunks) — answer once then re-relay.
+	# IP peers have no au=/ap=: a 401 means the vendor did not accept our signalling IP
+	# (allow-list miss). Do not leave the caller stuck in 100 Trying — failover or 503.
 	if (t_check_status("401|407")) {
 		if ($avp(os_uac_authed) == NULL) {
 			$avp(os_uac_authed) = 1;
@@ -1104,15 +1106,37 @@ failure_route[carrier_failover] {
 				$avp(auth_realm) = $(var(ch){re.subst,/.*realm=([^,\s]+).*/\1/});
 			}
 			xlog("L_INFO", "vendor challenge $T_reply_code realm=$avp(auth_realm) user=$avp(auth_username)\n");
-			if (uac_auth()) {
+			if ($avp(auth_username) != NULL && $(avp(auth_username){s.len}) > 0
+				&& $avp(auth_password) != NULL && $(avp(auth_password){s.len}) > 0
+				&& uac_auth()) {
 				xlog("L_INFO", "uac_auth() after vendor challenge $T_reply_code\n");
 				t_on_failure("carrier_failover");
 				t_relay();
 				exit;
 			}
-			xlog("L_WARN", "uac_auth() failed after $T_reply_code (missing au=/ap= or realm)\n");
+			xlog("L_WARN", "uac_auth() failed after $T_reply_code (missing au=/ap= or realm) — try next trunk\n");
+		}
+		# IP trunk / missing digest: try next gateway, else clear answer to caller
+		if (use_next_gw()) {
+			xlog("L_WARN", "failover after vendor $T_reply_code (no digest) trying next trunk\n");
+			route(check_dnc);
+			route(apply_ruri_strip);
+			route(restore_user_cli);
+			route(apply_sip_cid);
+			route(apply_callerid_group);
+			route(check_cid_len);
+			route(apply_trunk_attrs);
+			route(check_trunk_gate);
+			route(check_trunk_cid_len);
+			route(check_cli_restriction);
+			route(apply_sip_dst_format);
+			route(apply_trunk_dst_format);
+			t_on_failure("carrier_failover");
+			route(relay);
+			exit;
 		}
 		rtpengine_delete();
+		send_reply(503, "Vendor rejected — IP peer or digest");
 		exit;
 	}
 	# Only fail over on codes from Settings → Failover SIP codes (synced below)
