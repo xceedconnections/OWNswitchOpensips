@@ -20,7 +20,7 @@ use Ownswitch\Services\Dial\IpSipUserResolver;
 $ip = isset($argv[1]) ? trim((string) $argv[1]) : '';
 $dst = isset($argv[2]) ? trim((string) $argv[2]) : '';
 
-$empty = 'user=;reason=none;candidates=0;prefix=';
+$empty = 'reason=none;candidates=0';
 try {
     $hit = (new IpSipUserResolver(App::db()))->resolve($ip, $dst);
 } catch (\Throwable) {
@@ -35,5 +35,12 @@ $user = preg_replace('/[^A-Za-z0-9_.\-]/', '', (string) ($hit['user'] ?? '')) ??
 $reason = preg_replace('/[^A-Za-z0-9_.\-]/', '', (string) ($hit['reason'] ?? 'none')) ?? 'none';
 $pfx = preg_replace('/\D+/', '', (string) ($hit['prefix'] ?? '')) ?? '';
 $n = (int) ($hit['candidates'] ?? 0);
-fwrite(STDOUT, sprintf("user=%s;reason=%s;candidates=%d;prefix=%s\n", $user, $reason, $n, $pfx));
+$chunks = ['reason=' . $reason, 'candidates=' . $n];
+if ($user !== '') {
+    array_unshift($chunks, 'user=' . $user);
+}
+if ($pfx !== '') {
+    $chunks[] = 'prefix=' . $pfx;
+}
+fwrite(STDOUT, implode(';', $chunks) . "\n");
 exit(0);

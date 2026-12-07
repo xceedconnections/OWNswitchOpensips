@@ -533,7 +533,7 @@ route[delayed_bye_resume] {
 route[resolve_shared_ip_user] {
 	$var(ip_out) = NULL;
 	if (!exec("/usr/local/sbin/os-dial-ask IPRESOLVE $si $rU", , $var(ip_out))) {
-		xlog("L_WARN", "IPRESOLVE exec failed from=$si rU=$rU — keeping ctx user=$avp(os_auth_user)\n");
+		xlog("L_WARN", "IPRESOLVE exec failed from=$si rU=$rU - keeping ctx user=$avp(os_auth_user)\n");
 		return;
 	}
 	if ($var(ip_out) == NULL || $(var(ip_out){s.len}) < 5) {
@@ -541,14 +541,14 @@ route[resolve_shared_ip_user] {
 	}
 	$var(ip_user) = $(var(ip_out){param.value,user});
 	$var(ip_reason) = $(var(ip_out){param.value,reason});
-	if ($var(ip_user) != NULL && $(var(ip_user){s.len}) > 0) {
+	if ($var(ip_user) != NULL && $(var(ip_user){s.len}) > 0 && !($var(ip_user) =~ "^;")) {
 		$avp(os_auth_user) = $var(ip_user);
 		xlog("L_INFO", "IPRESOLVE from=$si rU=$rU user=$var(ip_user) reason=$var(ip_reason)\n");
 		return;
 	}
 	if ($var(ip_reason) == "ambiguous") {
-		xlog("L_WARN", "IPRESOLVE ambiguous from=$si rU=$rU — dial a plan prefix that matches one shared-IP account\n");
-		send_reply(403, "Ambiguous IP peer — dial plan prefix");
+		xlog("L_WARN", "IPRESOLVE ambiguous from=$si rU=$rU - dial a plan prefix that matches one shared-IP account\n");
+		send_reply(403, "Ambiguous IP peer - dial plan prefix");
 		exit;
 	}
 }

@@ -101,8 +101,10 @@ function diald_build_handler(): callable
             }
             $payload = implode(';', $partsOut);
             if (!$res['ok']) {
-                $deny = (string) ($res['deny'] ?? 'deny');
-                return ['DENY ' . $deny . ($payload !== '' ? ' ' . $payload : ''), 0];
+                // Keep a single DENY token (no "DENY reason key=val" soup) so OpenSIPS
+                // failure matching stays reliable if exec exit-code is ignored.
+                $deny = preg_replace('/[^A-Za-z0-9_.\-]/', '_', (string) ($res['deny'] ?? 'deny')) ?: 'deny';
+                return ['DENY ' . $deny, 0];
             }
             return [$payload, 1];
         }
@@ -110,7 +112,8 @@ function diald_build_handler(): callable
         if ($cmd === 'IPRESOLVE') {
             $ip = trim((string) ($parts[1] ?? ''));
             $dst = trim((string) ($parts[2] ?? ''));
-            $empty = 'user=;reason=none;candidates=0;prefix=';
+            // Never emit empty name= values — OpenSIPS param.value parse fails on "prefix=" / "user=".
+            $empty = 'reason=none;candidates=0';
             try {
                 $hit = (new IpSipUserResolver($pdo))->resolve($ip, $dst);
             } catch (\Throwable) {
@@ -122,13 +125,17 @@ function diald_build_handler(): callable
             $user = preg_replace('/[^A-Za-z0-9_.\-]/', '', (string) ($hit['user'] ?? '')) ?? '';
             $reason = preg_replace('/[^A-Za-z0-9_.\-]/', '', (string) ($hit['reason'] ?? 'none')) ?? 'none';
             $pfx = preg_replace('/\D+/', '', (string) ($hit['prefix'] ?? '')) ?? '';
-            return [sprintf(
-                'user=%s;reason=%s;candidates=%d;prefix=%s',
-                $user,
-                $reason,
-                (int) ($hit['candidates'] ?? 0),
-                $pfx
-            ), 1];
+            $chunks = [
+                'reason=' . $reason,
+                'candidates=' . (int) ($hit['candidates'] ?? 0),
+            ];
+            if ($user !== '') {
+                array_unshift($chunks, 'user=' . $user);
+            }
+            if ($pfx !== '') {
+                $chunks[] = 'prefix=' . $pfx;
+            }
+            return [implode(';', $chunks), 1];
         }
 
         if ($cmd === 'GATE') {

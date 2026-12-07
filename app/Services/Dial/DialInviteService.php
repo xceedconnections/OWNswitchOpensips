@@ -279,7 +279,8 @@ final class DialInviteService
         return [
             'dncid' => (string) max(0, (int) ($acct['dnc_group_id'] ?? 0)),
             'cid_mode' => $mode,
-            'cid' => $cidDigits,
+            // Wire as fixcid (not cid) — OpenSIPS param.value,cid prefix-matches cid_mode/cidmin.
+            'fixcid' => $cidDigits,
             'media' => $media,
             'dtmf' => (string) $dtmfBit,
             'allow' => (string) $allow,

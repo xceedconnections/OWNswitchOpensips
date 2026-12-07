@@ -70,6 +70,28 @@ if [[ -z "${OPENSIPS_PREPARE_DIAL_ROUTE:-}" ]]; then
 		send_reply(403, "Unrated Destination");
 		exit;
 	}
+	# Some exec builds ignore exit codes — never treat DENY* as a successful prepare.
+	if ($var(prep_out) != NULL && $(var(prep_out){s.len}) >= 4 && $var(prep_out) =~ "^DENY") {
+		if ($var(prep_out) =~ "payment_required" || $var(prep_out) =~ "no_balance") {
+			xlog("L_WARN", "No Balance user=$var(prep_user) out=$var(prep_out)\n");
+			$acc_extra(talk) = 0;
+			acc_db_request("402 No Balance", "acc");
+			send_reply(402, "No Balance");
+			exit;
+		}
+		if ($var(prep_out) =~ "congestion") {
+			xlog("L_WARN", "SIP Congestion user=$var(prep_user) from=$si\n");
+			$acc_extra(talk) = 0;
+			acc_db_request("503 Congestion", "acc");
+			send_reply(503, "Congestion");
+			exit;
+		}
+		xlog("L_WARN", "Dial DENY user=$var(prep_user) dst=$rU out=$var(prep_out)\n");
+		$acc_extra(talk) = 0;
+		acc_db_request("403 Unrated Destination", "acc");
+		send_reply(403, "Unrated Destination");
+		exit;
+	}
 	if ($var(prep_out) == NULL || $(var(prep_out){s.len}) < 5) {
 		$acc_extra(talk) = 0;
 		acc_db_request("403 Unrated Destination", "acc");
@@ -85,7 +107,7 @@ if [[ -z "${OPENSIPS_PREPARE_DIAL_ROUTE:-}" ]]; then
 	if (($avp(os_cid_mode) == NULL || $(avp(os_cid_mode){s.len}) == 0) && $var(p_mode) != NULL) {
 		$avp(os_cid_mode) = $var(p_mode);
 	}
-	$var(p_cid) = $(var(prep_out){param.value,cid});
+	$var(p_cid) = $(var(prep_out){param.value,fixcid});
 	if (($avp(os_cid) == NULL || $(avp(os_cid){s.len}) == 0) && $var(p_cid) != NULL) {
 		$avp(os_cid) = $var(p_cid);
 	}
