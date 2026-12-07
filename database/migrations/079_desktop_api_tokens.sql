@@ -1,7 +1,7 @@
 -- Tokens for Ownswitch Windows Softphone / Desktop API
 CREATE TABLE IF NOT EXISTS desktop_api_tokens (
     id            BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
-    user_id       INT UNSIGNED NOT NULL,
+    user_id       BIGINT UNSIGNED NOT NULL,
     token_hash    CHAR(64) NOT NULL,
     domain        VARCHAR(190) NOT NULL DEFAULT '',
     label         VARCHAR(64) NULL,

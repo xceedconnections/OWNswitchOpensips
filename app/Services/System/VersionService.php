@@ -17,7 +17,7 @@ final class VersionService
     private const CURRENT = '/opt/ownswitch/current';
     private const REFRESH = '/opt/ownswitch-src/deploy/refresh-ui.sh';
 
-    /** @return array{ok:bool,current_sha:string,current_short:string,current_date:string,remote_sha:string,remote_short:string,remote_date:string,remote_message:string,update_available:bool,detail:string,helper:bool,can_update:bool} */
+    /** @return array{ok:bool,current_sha:string,current_short:string,current_date:string,remote_sha:string,remote_short:string,remote_date:string,remote_message:string,update_available:bool,detail:string,helper:bool,can_update:bool,update_running:bool,last_update_ok:?bool,last_update_detail:string} */
     public function status(): array
     {
         $cur = $this->localHead();
@@ -27,6 +27,7 @@ final class VersionService
             $update = true;
         }
         $can = $this->canUpdate();
+        $last = $this->lastUpdateResult();
         return [
             'ok' => $cur['sha'] !== '' || $remote['sha'] !== '',
             'current_sha' => $cur['sha'],
@@ -42,6 +43,9 @@ final class VersionService
             'can_update' => $can,
             'repo' => self::REPO,
             'branch' => 'main',
+            'update_running' => $last['running'],
+            'last_update_ok' => $last['ok'],
+            'last_update_detail' => $last['detail'],
         ];
     }
 
@@ -100,6 +104,55 @@ final class VersionService
     public function canUpdate(): bool
     {
         return $this->updateCommand() !== null;
+    }
+
+    /** @return array{running:bool,ok:?bool,detail:string} */
+    private function lastUpdateResult(): array
+    {
+        $log = '/var/lib/ownswitch/storage/update.log';
+        $lock = '/var/lib/ownswitch/storage/update.lock';
+        if (is_file($lock)) {
+            $age = time() - (int) @filemtime($lock);
+            if ($age >= 0 && $age < 300) {
+                return ['running' => true, 'ok' => null, 'detail' => 'Update is running…'];
+            }
+        }
+        if (!is_file($log) || !is_readable($log)) {
+            return ['running' => false, 'ok' => null, 'detail' => ''];
+        }
+        $raw = @file_get_contents($log);
+        if (!is_string($raw) || $raw === '') {
+            return ['running' => false, 'ok' => null, 'detail' => ''];
+        }
+        $lines = preg_split('/\R/', trim($raw)) ?: [];
+        $done = null;
+        foreach (array_reverse($lines) as $line) {
+            if (preg_match('/\[done rc=(\-?\d+)\]/', $line, $m)) {
+                $done = (int) $m[1];
+                break;
+            }
+        }
+        if ($done === null) {
+            return ['running' => false, 'ok' => null, 'detail' => ''];
+        }
+        if ($done === 0) {
+            return ['running' => false, 'ok' => true, 'detail' => 'Last update finished successfully.'];
+        }
+        $snip = '';
+        foreach (array_reverse($lines) as $line) {
+            $t = trim($line);
+            if ($t === '' || str_starts_with($t, '[done ') || str_starts_with($t, '[20')) {
+                continue;
+            }
+            if (stripos($t, 'fatal') !== false || stripos($t, 'failed') !== false || stripos($t, 'error') !== false) {
+                $snip = $t;
+                break;
+            }
+        }
+        if ($snip === '') {
+            $snip = 'Update exited with code ' . $done;
+        }
+        return ['running' => false, 'ok' => false, 'detail' => $snip];
     }
 
     /** Shell fragment after `sudo -n` (already escaped), or null. */

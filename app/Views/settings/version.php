@@ -15,8 +15,19 @@ $can = !empty($s['can_update']) || !empty($s['helper']);
     </div>
     <a class="btn btn-outline-secondary btn-sm" href="<?= e(url('/settings')) ?>"><i class="bi bi-gear me-1"></i>Settings</a>
 </div>
-<?php if ($justUpdated): ?>
-    <div class="alert alert-info">Deploy is running in the background. This page refreshes automatically; use <strong>Check again</strong> if the installed SHA has not moved after a couple of minutes.</div>
+<?php if (!empty($s['update_running'])): ?>
+    <div class="alert alert-info">Deploy is running in the background. This page refreshes automatically; use <strong>Check again</strong> in a minute.</div>
+<?php elseif ($justUpdated): ?>
+    <div class="alert alert-info">Deploy was started in the background. This page refreshes automatically; use <strong>Check again</strong> if the installed SHA has not moved after a couple of minutes.</div>
+<?php endif; ?>
+
+<?php if (array_key_exists('last_update_ok', $s) && $s['last_update_ok'] === false && ($s['last_update_detail'] ?? '') !== ''): ?>
+    <div class="alert alert-danger">
+        <strong>Last update failed.</strong> <?= e((string) $s['last_update_detail']) ?>
+        <div class="small mt-1 mb-0">Fix the error, then click Update now again. Full log: <code>/var/lib/ownswitch/storage/update.log</code></div>
+    </div>
+<?php elseif (array_key_exists('last_update_ok', $s) && $s['last_update_ok'] === true && !$upd && ($s['last_update_detail'] ?? '') !== ''): ?>
+    <div class="alert alert-success"><?= e((string) $s['last_update_detail']) ?></div>
 <?php endif; ?>
 
 <?php if (($s['detail'] ?? '') !== '' && ($s['detail'] ?? '') !== 'ok'): ?>
