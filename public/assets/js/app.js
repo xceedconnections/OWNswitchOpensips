@@ -137,49 +137,29 @@
         sync();
     })();
 
-    // Appearance: bluish light/dark theme + font size (localStorage; Settings → Font setting).
+    // Appearance preview on Settings → Font setting (persisted via system_settings on Save).
     (function () {
-        var themeKey = 'osTheme';
-        var fontKey = 'osFontSize';
         var root = document.documentElement;
-        var readTheme = function () {
-            var t = null;
-            try { t = localStorage.getItem(themeKey); } catch (e) {}
-            return (t === 'dark' || t === 'light') ? t : 'light';
-        };
-        var readFont = function () {
-            var f = null;
-            try { f = localStorage.getItem(fontKey); } catch (e) {}
-            return (f === 'large' || f === 'small') ? f : 'small';
-        };
-        var applyTheme = function (theme) {
+        var paint = function () {
+            var themeInput = document.querySelector('input[name="ui_theme"]:checked');
+            var fontInput = document.querySelector('input[name="ui_font_size"]:checked');
+            var theme = themeInput ? themeInput.value : root.getAttribute('data-theme');
+            var font = fontInput ? fontInput.value : root.getAttribute('data-font-size');
             if (theme !== 'dark' && theme !== 'light') { theme = 'light'; }
+            if (font !== 'large' && font !== 'small') { font = 'small'; }
             root.setAttribute('data-theme', theme);
-            try { localStorage.setItem(themeKey, theme); } catch (e) {}
-            document.querySelectorAll('[data-os-theme]').forEach(function (btn) {
-                btn.classList.toggle('is-active', btn.getAttribute('data-os-theme') === theme);
+            root.setAttribute('data-font-size', font);
+            document.querySelectorAll('label.os-pref-choice').forEach(function (label) {
+                var input = label.querySelector('input[type="radio"]');
+                label.classList.toggle('is-active', !!(input && input.checked));
             });
         };
-        var applyFont = function (size) {
-            if (size !== 'large' && size !== 'small') { size = 'small'; }
-            root.setAttribute('data-font-size', size);
-            try { localStorage.setItem(fontKey, size); } catch (e) {}
-            document.querySelectorAll('[data-os-font-size]').forEach(function (btn) {
-                btn.classList.toggle('is-active', btn.getAttribute('data-os-font-size') === size);
-            });
-        };
-        applyTheme(readTheme());
-        applyFont(readFont());
-        document.querySelectorAll('[data-os-theme]').forEach(function (btn) {
-            btn.addEventListener('click', function () {
-                applyTheme(btn.getAttribute('data-os-theme') || 'light');
-            });
+        document.querySelectorAll('input[name="ui_theme"], input[name="ui_font_size"]').forEach(function (input) {
+            input.addEventListener('change', paint);
         });
-        document.querySelectorAll('[data-os-font-size]').forEach(function (btn) {
-            btn.addEventListener('click', function () {
-                applyFont(btn.getAttribute('data-os-font-size') || 'small');
-            });
-        });
+        if (document.querySelector('[data-os-appearance]')) {
+            paint();
+        }
     })();
 
     // Left menu: pin keeps it docked; unpin hides it (WordPress-style). Overlay until pinned again.
