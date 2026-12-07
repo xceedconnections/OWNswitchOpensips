@@ -1,21 +1,25 @@
 <?php
-/** @var list<array> $calls @var ?string $error @var int $count @var array $stats @var array $users @var string $filterUser @var bool $canHangup @var bool $canMonitor @var string $monitorExt @var int $refresh */
+/** @var list<array> $calls @var ?string $error @var int $count @var array $stats @var array $users @var array $trunks @var string $filterUser @var string $filterTrunk @var bool $canHangup @var bool $canMonitor @var string $monitorExt @var int $refresh */
 $canMonitor = !empty($canMonitor);
 $monitorExt = (string) ($monitorExt ?? '');
 $canHangup = !empty($canHangup);
+$filterTrunk = (string) ($filterTrunk ?? '');
+$trunks = is_array($trunks ?? null) ? $trunks : [];
 $cu = function_exists('current_user') ? current_user() : null;
 $isAdmin = is_array($cu) && in_array((string) ($cu['role'] ?? ''), ['super_admin', 'admin'], true);
 $refreshOpts = $isAdmin ? [4, 10, 15, 30] : [10, 15, 30];
 $refresh = in_array((int) ($refresh ?? 10), $refreshOpts, true) ? (int) $refresh : 10;
+$hasFilter = $filterUser !== '' || $filterTrunk !== '';
 $filterQs = http_build_query(array_filter([
     'user' => $filterUser !== '' ? $filterUser : null,
+    'trunk' => $filterTrunk !== '' ? $filterTrunk : null,
     'refresh' => (string) $refresh,
 ]));
 ?>
 <div class="os-page-head">
     <div>
         <h1 class="os-page-title">Calls Online <span class="os-count"><?= e((string) $count) ?></span></h1>
-        <p class="os-page-sub">Live dialogs · talk time starts when the call is answered · auto-refresh <?= e((string) $refresh) ?>s<?= $filterUser !== '' ? ' · filtered' : '' ?></p>
+        <p class="os-page-sub">Live dialogs · talk time starts when the call is answered · auto-refresh <?= e((string) $refresh) ?>s<?= $hasFilter ? ' · filtered' : '' ?></p>
     </div>
     <div class="d-flex gap-2 align-items-center flex-wrap">
         <?php if ($isAdmin): ?>
@@ -23,6 +27,7 @@ $filterQs = http_build_query(array_filter([
         <?php endif; ?>
         <form method="get" action="<?= e(url('/calls-online')) ?>" class="d-flex gap-2 align-items-center">
             <?php if ($filterUser !== ''): ?><input type="hidden" name="user" value="<?= e($filterUser) ?>"><?php endif; ?>
+            <?php if ($filterTrunk !== ''): ?><input type="hidden" name="trunk" value="<?= e($filterTrunk) ?>"><?php endif; ?>
             <label class="small text-muted mb-0" for="refresh">Refresh</label>
             <select class="form-select form-select-sm" id="refresh" name="refresh" style="width:7rem" onchange="this.form.submit()" title="<?= $isAdmin ? 'Admin can use 4 sec; default 10 sec' : 'Default 10 sec' ?>">
                 <?php foreach ($refreshOpts as $sec): ?>
@@ -60,11 +65,12 @@ $filterQs = http_build_query(array_filter([
     <div class="os-kpi"><div class="lbl">Live CPS</div><div class="val"><?= e((string) ($stats['cps'] ?? 0)) ?></div><div class="sub">calls this second</div></div>
 </div>
 
-<?php if ($users !== []): ?>
+<?php if ($users !== [] || $trunks !== []): ?>
 <form method="get" action="<?= e(url('/calls-online')) ?>" class="os-toolbar mb-3">
     <input type="hidden" name="refresh" value="<?= e((string) $refresh) ?>">
     <div class="row g-2 align-items-end">
-        <div class="col-md-5 col-lg-4">
+        <?php if ($users !== []): ?>
+        <div class="col-md-4 col-lg-3">
             <label class="form-label small mb-0" for="user">Filter by user / SIP</label>
             <select class="form-select form-select-sm" id="user" name="user">
                 <option value="">All users</option>
@@ -73,9 +79,21 @@ $filterQs = http_build_query(array_filter([
                 <?php endforeach; ?>
             </select>
         </div>
+        <?php endif; ?>
+        <?php if ($trunks !== []): ?>
+        <div class="col-md-4 col-lg-3">
+            <label class="form-label small mb-0" for="trunk">Filter by trunk</label>
+            <select class="form-select form-select-sm" id="trunk" name="trunk">
+                <option value="">All trunks</option>
+                <?php foreach ($trunks as $id => $label): ?>
+                    <option value="<?= e((string) $id) ?>"<?= (string) $filterTrunk === (string) $id ? ' selected' : '' ?>><?= e($label) ?></option>
+                <?php endforeach; ?>
+            </select>
+        </div>
+        <?php endif; ?>
         <div class="col-auto"><button class="btn btn-primary btn-sm" type="submit">Show calls</button></div>
-        <?php if ($filterUser !== ''): ?>
-            <div class="col-auto"><a class="btn btn-outline-secondary btn-sm" href="<?= e(url('/calls-online?refresh=' . $refresh)) ?>">Clear filter</a></div>
+        <?php if ($hasFilter): ?>
+            <div class="col-auto"><a class="btn btn-outline-secondary btn-sm" href="<?= e(url('/calls-online?refresh=' . $refresh)) ?>">Clear filters</a></div>
         <?php endif; ?>
     </div>
 </form>
@@ -93,20 +111,21 @@ $filterQs = http_build_query(array_filter([
 
 <div class="os-table-wrap">
 <?php if ($calls === []): ?>
-    <div class="os-empty"><div class="os-empty-title">No active calls</div><div><?= $filterUser !== '' ? 'No live calls for this user / SIP filter.' : 'Trying, ringing (180/183) and connected dialogs appear here.' ?></div></div>
+    <div class="os-empty"><div class="os-empty-title">No active calls</div><div><?= $hasFilter ? 'No live calls for this user / trunk filter.' : 'Trying, ringing (180/183) and connected dialogs appear here.' ?></div></div>
 <?php else: ?>
     <?php if ($canHangup): ?>
     <form method="post" action="<?= e(url('/calls-online/hangup-bulk')) ?>" id="os-calls-bulk" data-os-hangup data-submitter-confirm>
         <?= csrf_field() ?>
         <input type="hidden" name="user" value="<?= e($filterUser) ?>">
+        <input type="hidden" name="trunk" value="<?= e($filterTrunk) ?>">
         <input type="hidden" name="refresh" value="<?= e((string) $refresh) ?>">
         <input type="hidden" name="scope" id="os-hangup-scope" value="selected">
         <div class="d-flex flex-wrap gap-2 align-items-center px-2 py-2 border-bottom bg-light">
             <button type="submit" class="btn btn-outline-danger btn-sm" data-confirm="Hang up the selected calls? OpenSIPS will send BYE on both legs." onclick="document.getElementById('os-hangup-scope').value='selected'">
                 <i class="bi bi-telephone-x me-1"></i>Hang up selected
             </button>
-            <?php if ($filterUser !== ''): ?>
-            <button type="submit" class="btn btn-outline-danger btn-sm" data-confirm="Hang up ALL <?= e((string) $count) ?> live calls for this filtered user/SIP? This cannot be undone." onclick="document.getElementById('os-hangup-scope').value='filtered'">
+            <?php if ($hasFilter): ?>
+            <button type="submit" class="btn btn-outline-danger btn-sm" data-confirm="Hang up ALL <?= e((string) $count) ?> live calls for this filter? This cannot be undone." onclick="document.getElementById('os-hangup-scope').value='filtered'">
                 <i class="bi bi-funnel me-1"></i>Hang up filtered (<?= e((string) $count) ?>)
             </button>
             <?php else: ?>
@@ -183,7 +202,8 @@ $filterQs = http_build_query(array_filter([
 </div>
 <?php
 $refreshUrl = url('/calls-online?' . http_build_query(array_filter([
-    'user' => $filterUser,
+    'user' => $filterUser !== '' ? $filterUser : null,
+    'trunk' => $filterTrunk !== '' ? $filterTrunk : null,
     'refresh' => (string) $refresh,
 ])));
 ?>

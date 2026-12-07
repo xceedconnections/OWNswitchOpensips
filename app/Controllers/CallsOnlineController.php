@@ -17,7 +17,13 @@ final class CallsOnlineController extends BaseController
     public function index(Request $r, array $p = []): Response
     {
         $filterUser = trim((string) $r->query('user', ''));
-        [$calls, $error] = $this->loadCalls($r, $filterUser !== '' ? $filterUser : null);
+        $filterTrunk = trim((string) $r->query('trunk', ''));
+        $filterTrunkId = ctype_digit($filterTrunk) ? (int) $filterTrunk : 0;
+        [$calls, $error] = $this->loadCalls(
+            $r,
+            $filterUser !== '' ? $filterUser : null,
+            $filterTrunkId > 0 ? $filterTrunkId : null
+        );
         $stats = [
             'total' => count($calls),
             'trying' => 0,
@@ -46,6 +52,7 @@ final class CallsOnlineController extends BaseController
             $stats['cps'] = 0;
         }
         $users = [];
+        $trunks = [];
         if ($this->scope($r)->isGlobal() || $this->scope($r)->isStaff()) {
             foreach ((new CustomerRepository($this->db()))->all($this->scope($r), [], 500, 'name') as $c) {
                 $users[(string) $c['id']] = (string) $c['name'];
@@ -57,6 +64,10 @@ final class CallsOnlineController extends BaseController
                 }
             } catch (\Throwable) {
             }
+            $trunks = $this->trunkOptions();
+        } else {
+            // Customers/resellers: still allow trunk filter on their visible calls
+            $trunks = $this->trunkOptions();
         }
         $role = (string) ($this->user($r)['role'] ?? '');
         $isAdmin = in_array($role, ['super_admin', 'admin'], true);
@@ -80,7 +91,9 @@ final class CallsOnlineController extends BaseController
             'count' => count($calls),
             'stats' => $stats,
             'users' => $users,
+            'trunks' => $trunks,
             'filterUser' => $filterUser,
+            'filterTrunk' => $filterTrunkId > 0 ? (string) $filterTrunkId : '',
             'canHangup' => true,
             'canMonitor' => $canMonitor,
             'monitorExt' => $monitorExt,
@@ -236,6 +249,8 @@ final class CallsOnlineController extends BaseController
             $scope = 'selected';
         }
         $filterUser = trim((string) $r->input('user', $r->query('user', '')));
+        $filterTrunk = trim((string) $r->input('trunk', $r->query('trunk', '')));
+        $filterTrunkId = ctype_digit($filterTrunk) ? (int) $filterTrunk : 0;
         $role = (string) ($this->user($r)['role'] ?? '');
         $isAdmin = in_array($role, ['super_admin', 'admin'], true);
         $refresh = (int) $r->input('refresh', $r->query('refresh', 10));
@@ -245,6 +260,7 @@ final class CallsOnlineController extends BaseController
         }
         $redirectQs = http_build_query(array_filter([
             'user' => $filterUser !== '' ? $filterUser : null,
+            'trunk' => $filterTrunkId > 0 ? (string) $filterTrunkId : null,
             'refresh' => (string) $refresh,
         ]));
         $redirectTo = '/calls-online' . ($redirectQs !== '' ? '?' . $redirectQs : '');
@@ -255,7 +271,8 @@ final class CallsOnlineController extends BaseController
         }
 
         $loadFilter = $scope === 'all' ? null : ($filterUser !== '' ? $filterUser : null);
-        [$calls] = $this->loadCalls($r, $loadFilter);
+        $loadTrunk = $scope === 'all' ? null : ($filterTrunkId > 0 ? $filterTrunkId : null);
+        [$calls] = $this->loadCalls($r, $loadFilter, $loadTrunk);
 
         if ($scope === 'selected') {
             $wantCallIds = [];
@@ -329,7 +346,7 @@ final class CallsOnlineController extends BaseController
         $who = $scope === 'all'
             ? 'all calls'
             : ($scope === 'filtered'
-                ? ($filterUser !== '' ? 'filtered user calls' : 'all listed calls')
+                ? (($filterUser !== '' || $filterTrunkId > 0) ? 'filtered calls' : 'all listed calls')
                 : 'selected calls');
         $msg = "Hung up {$ok} {$who}.";
         if ($fail > 0) {
@@ -339,7 +356,7 @@ final class CallsOnlineController extends BaseController
     }
 
     /** @return array{0:list<array<string,mixed>>,1:?string} */
-    private function loadCalls(Request $r, ?string $filterUser): array
+    private function loadCalls(Request $r, ?string $filterUser, ?int $filterTrunkId = null): array
     {
         $prov = OpensipsProvisioner::fromConfig();
         $error = null;
@@ -405,13 +422,52 @@ final class CallsOnlineController extends BaseController
                 if ($filterTokens !== null && !$this->matchesUsers($n, $filterTokens)) {
                     continue;
                 }
+                // Lab rows have no carrier trunk — hide when a trunk filter is active
+                if ($filterTrunkId !== null && $filterTrunkId > 0) {
+                    continue;
+                }
                 $calls[] = $n;
             }
         } catch (\Throwable) {
         }
         $calls = $this->attachTrunkNames($calls);
+        if ($filterTrunkId !== null && $filterTrunkId > 0) {
+            $calls = array_values(array_filter(
+                $calls,
+                static fn (array $c): bool => (int) ($c['trunk_id'] ?? 0) === $filterTrunkId
+            ));
+        }
         usort($calls, static fn ($a, $b) => ($b['duration'] ?? 0) <=> ($a['duration'] ?? 0));
         return [$calls, $error];
+    }
+
+    /** @return array<string,string> id => label */
+    private function trunkOptions(): array
+    {
+        try {
+            $rows = $this->db()->query(
+                "SELECT id, name, status FROM carrier_trunks ORDER BY name ASC, id ASC LIMIT 500"
+            )->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+        } catch (\Throwable) {
+            return [];
+        }
+        $out = [];
+        foreach ($rows as $row) {
+            $id = (int) ($row['id'] ?? 0);
+            if ($id <= 0) {
+                continue;
+            }
+            $name = trim((string) ($row['name'] ?? ''));
+            if ($name === '') {
+                $name = 'Trunk #' . $id;
+            }
+            $status = strtolower(trim((string) ($row['status'] ?? '')));
+            if ($status !== '' && $status !== 'active') {
+                $name .= ' (' . $status . ')';
+            }
+            $out[(string) $id] = $name;
+        }
+        return $out;
     }
 
     /**
