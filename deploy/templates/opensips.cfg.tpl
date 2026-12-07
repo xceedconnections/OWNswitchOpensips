@@ -230,7 +230,8 @@ route {
 			if (is_method("BYE")) {
 				route(delayed_bye_hold);
 			}
-			if (is_method("INVITE|ACK|BYE|UPDATE|PRACK") && $avp(os_media) != "direct") {
+			# Webphone is always direct — never run rtpengine mid-dialog (keeps agent media IP).
+			if (is_method("INVITE|ACK|BYE|UPDATE|PRACK") && $dlg_val(os_webrtc) != "1" && $avp(os_media) != "direct") {
 				if ($avp(os_media) == "record") {
 					rtpengine_manage("replace-session-connection replace-origin ICE=remove record-call=yes recording-label=$ci");
 				} else {
@@ -515,7 +516,7 @@ route[delayed_bye_hold] {
 
 route[delayed_bye_resume] {
 	xlog("L_INFO", "delayed_bye resume relaying BYE ci=$ci\n");
-	if (is_method("BYE") && $avp(os_media) != "direct") {
+	if (is_method("BYE") && $dlg_val(os_webrtc) != "1" && $avp(os_media) != "direct") {
 		rtpengine_manage();
 	}
 	route(relay);
@@ -560,19 +561,19 @@ route[inbound_from_carrier_deliver] {
 # Direct = skip RTPengine; Relay = rtpengine_manage(); Record = rtpengine + recording
 # dtmf_pass=0/no → strip telephone-event so RFC2833 DTMF is not negotiated
 route[apply_media] {
-	# WebRTC (ws/wss): bridge browser SAVPF/DTLS ↔ PSTN RTP/AVP via RTPengine.
-	# Direct is impossible on WS — use Settings default when empty/direct (never stay on direct),
-	# and keep an explicit "record" so WebRTC still records.
+	# Webphone (ws/wss in or out): ALWAYS direct.
+	# Keep browser/agent ICE + media IPs -- never rewrite SDP through switch/rtpengine.
+	$var(is_webphone) = 0;
 	if ($socket_in(proto) == "ws" || $socket_in(proto) == "wss") {
-		if ($avp(os_media) == NULL || $(avp(os_media){s.len}) == 0 || $avp(os_media) == "direct") {
-			# OWN_DEFAULT_MEDIA
-			$avp(os_media) = "@@DEFAULT_MEDIA_POLICY@@";
-			if ($avp(os_media) == "direct" || $avp(os_media) == NULL || $(avp(os_media){s.len}) == 0) {
-				$avp(os_media) = "relay";
-			}
-		}
+		$var(is_webphone) = 1;
+	} else if ($(ru{uri.transport}) == "ws" || $(ru{uri.transport}) == "wss") {
+		$var(is_webphone) = 1;
+	}
+	if ($var(is_webphone) == 1) {
+		$avp(os_media) = "direct";
 		$dlg_val(os_webrtc) = "1";
-		xlog("L_INFO", "media WebRTC bridge proto=$socket_in(proto) user=$fU media=$avp(os_media)\n");
+		xlog("L_INFO", "media WebRTC direct proto_in=$socket_in(proto) ru=$ru user=$fU (agent media IP, no rtpengine)\n");
+		return;
 	}
 	$var(dtmf_flags) = "";
 	if ($avp(os_dtmf) == "no" || $avp(os_dtmf) == "0") {
@@ -580,18 +581,6 @@ route[apply_media] {
 	}
 	if ($avp(os_media) == "direct") {
 		xlog("L_INFO", "media=direct for $fU (no rtpengine)\n");
-		return;
-	}
-	# Offer toward PSTN: use rtpengine_offer() so DTLS stays on the WebRTC leg.
-	# record-call=yes is required — recording-label alone does not start a recording.
-	if ($dlg_val(os_webrtc) == "1") {
-		if ($avp(os_media) == "record") {
-			xlog("L_INFO", "rtpengine_offer WebRTC→PSTN + record user=$fU\n");
-			rtpengine_offer("replace-session-connection replace-origin ICE=remove RTP/AVP DTLS=off SDES=off rtcp-mux-demux record-call=yes recording-label=$ci$var(dtmf_flags)");
-		} else {
-			xlog("L_INFO", "rtpengine_offer WebRTC→PSTN user=$fU\n");
-			rtpengine_offer("replace-session-connection replace-origin ICE=remove RTP/AVP DTLS=off SDES=off rtcp-mux-demux$var(dtmf_flags)");
-		}
 		return;
 	}
 	if ($avp(os_media) == "record") {
@@ -1039,14 +1028,9 @@ route[relay] {
 }
 
 onreply_route[handle_reply] {
-	if (has_body("application/sdp") && $avp(os_media) != "direct") {
-		# Answer toward WebRTC: DTLS-SRTP + ICE (fixes JsSIP "Bad Media Description")
-		if ($dlg_val(os_webrtc) == "1") {
-			xlog("L_INFO", "rtpengine_answer PSTN→WebRTC code=$rs\n");
-			rtpengine_answer("replace-session-connection replace-origin ICE=force RTP/SAVPF DTLS=passive SDES=off rtcp-mux-offer");
-		} else {
-			rtpengine_manage("replace-session-connection replace-origin ICE=remove");
-		}
+	# Webphone direct: leave SDP untouched (agent media IP stays; no switch/rtpengine IP).
+	if (has_body("application/sdp") && $dlg_val(os_webrtc) != "1" && $avp(os_media) != "direct") {
+		rtpengine_manage("replace-session-connection replace-origin ICE=remove");
 	}
 }
 

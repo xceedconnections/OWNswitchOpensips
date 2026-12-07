@@ -526,10 +526,14 @@
         }
         setStatus('Calling ' + dest + '…');
         setLink('calling', 'Calling');
+        // Direct media: STUN only (agent host/srflx IP). No TURN — switch must never be media relay.
         session = ua.call('sip:' + dest + '@' + sipDomain, {
             extraHeaders: headers,
             mediaConstraints: { audio: true, video: false },
-            pcConfig: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] },
+            pcConfig: {
+                iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
+                iceTransportPolicy: 'all'
+            },
             rtcOfferConstraints: { offerToReceiveAudio: true, offerToReceiveVideo: false }
         });
         if (callBtn) { callBtn.disabled = true; }
