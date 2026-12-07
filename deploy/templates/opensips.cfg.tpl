@@ -917,6 +917,16 @@ route[apply_trunk_attrs] {
 			remove_hf("P-Asserted-Identity");
 			append_hf("P-Asserted-Identity: <sip:$var(user)@$var(dom)>\r\n");
 		}
+		# IP peers: do not advertise the customer's Contact IP toward the vendor
+		# (some allow-lists key off Contact / top Via host, not only UDP src).
+		if ($var(fd) != NULL && $(var(fd){s.len}) > 0) {
+			$var(ct_user) = $var(cli_out);
+			if ($(var(ct_user){s.len}) < 3) {
+				$var(ct_user) = $var(user);
+			}
+			remove_hf("Contact");
+			append_hf("Contact: <sip:$var(ct_user)@$var(dom):5060>\r\n");
+		}
 		xlog("L_INFO", "trunk From=sip:$var(user)@$var(dom) presented_cli=$dlg_val(os_cli)\n");
 	}
 }
@@ -1116,7 +1126,9 @@ failure_route[carrier_failover] {
 			}
 			xlog("L_WARN", "uac_auth() failed after $T_reply_code (missing au=/ap= or realm) — try next trunk\n");
 		}
-		# IP trunk / missing digest: try next gateway, else clear answer to caller
+		# IP trunk / missing digest: try next gateway if any (e.g. Peer→UNO).
+		# Do not t_reply/send_reply here — that tore dialogs down before Live Calls
+		# could show Trying. Caller stays in early/Trying until fr timer / CANCEL.
 		if (use_next_gw()) {
 			xlog("L_WARN", "failover after vendor $T_reply_code (no digest) trying next trunk\n");
 			route(check_dnc);
@@ -1135,8 +1147,8 @@ failure_route[carrier_failover] {
 			route(relay);
 			exit;
 		}
+		xlog("L_WARN", "vendor $T_reply_code with no digest and no next trunk — leaving caller in Trying\n");
 		rtpengine_delete();
-		send_reply(503, "Vendor rejected — IP peer or digest");
 		exit;
 	}
 	# Only fail over on codes from Settings → Failover SIP codes (synced below)
