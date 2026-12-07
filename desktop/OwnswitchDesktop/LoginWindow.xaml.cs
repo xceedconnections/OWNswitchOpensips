@@ -1,3 +1,4 @@
+using System.Net.Http;
 using System.Windows;
 using Application = System.Windows.Application;
 
@@ -52,7 +53,7 @@ public partial class LoginWindow : Window
             return;
         }
 
-        IsEnabled = false;
+        LoginButton.IsEnabled = false;
         ErrorText.Text = "Signing in…";
         try
         {
@@ -72,13 +73,17 @@ public partial class LoginWindow : Window
 
             OpenMain(res.Menus, res.SipAccounts, res.User);
         }
+        catch (HttpRequestException ex)
+        {
+            ErrorText.Text = "Could not reach " + domain + " — check internet / domain. " + ex.Message;
+        }
         catch (Exception ex)
         {
-            ErrorText.Text = "Could not reach " + domain + " — " + ex.Message;
+            ErrorText.Text = "Login error: " + ex.Message;
         }
         finally
         {
-            IsEnabled = true;
+            LoginButton.IsEnabled = true;
         }
     }
 

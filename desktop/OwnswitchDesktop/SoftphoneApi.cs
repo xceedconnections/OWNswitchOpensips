@@ -37,7 +37,13 @@ public sealed class SoftphoneApi
     {
         Domain = SettingsStore.NormalizeDomain(domain);
         var url = SettingsStore.ApiBase(Domain) + "/api/desktop/login";
-        var payload = JsonSerializer.Serialize(new { domain = Domain, login, password });
+        // Keep payload keys exactly as the PHP API expects (no rename surprises).
+        var payload = JsonSerializer.Serialize(new Dictionary<string, string>
+        {
+            ["domain"] = Domain,
+            ["login"] = login,
+            ["password"] = password,
+        });
         using var req = new HttpRequestMessage(HttpMethod.Post, url)
         {
             Content = new StringContent(payload, Encoding.UTF8, "application/json"),
@@ -45,13 +51,41 @@ public sealed class SoftphoneApi
         req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
         using var resp = await _http.SendAsync(req, ct);
         var body = await resp.Content.ReadAsStringAsync(ct);
-        var doc = JsonSerializer.Deserialize<LoginResult>(body, JsonOpts)
-                  ?? new LoginResult { Ok = false, Error = "Invalid response" };
+        var doc = TryParse<LoginResult>(body);
+        if (doc is null)
+        {
+            var snip = body.Length > 180 ? body[..180] : body;
+            return new LoginResult
+            {
+                Ok = false,
+                Error = $"Server returned HTTP {(int)resp.StatusCode} (not JSON). {snip}",
+            };
+        }
+        if (!resp.IsSuccessStatusCode && string.IsNullOrWhiteSpace(doc.Error))
+        {
+            doc.Ok = false;
+            doc.Error ??= $"Login failed (HTTP {(int)resp.StatusCode}).";
+        }
         if (doc.Ok && !string.IsNullOrWhiteSpace(doc.Token))
         {
             Configure(Domain, doc.Token);
         }
         return doc;
+    }
+
+    private static T? TryParse<T>(string body) where T : class
+    {
+        if (string.IsNullOrWhiteSpace(body)) return null;
+        var trim = body.TrimStart();
+        if (trim.Length == 0 || (trim[0] != '{' && trim[0] != '[')) return null;
+        try
+        {
+            return JsonSerializer.Deserialize<T>(body, JsonOpts);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     public Task<ApiResult> LogoutAsync(CancellationToken ct = default)
@@ -82,7 +116,7 @@ public sealed class SoftphoneApi
             req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token);
         using var resp = await _http.SendAsync(req, ct);
         var body = await resp.Content.ReadAsStringAsync(ct);
-        return JsonSerializer.Deserialize<T>(body, JsonOpts) ?? new T { Ok = false, Error = "Invalid response" };
+        return TryParse<T>(body) ?? new T { Ok = false, Error = $"Invalid response (HTTP {(int)resp.StatusCode})" };
     }
 
     private async Task<T> PostAsync<T>(string path, object payload, CancellationToken ct) where T : ApiResult, new()
@@ -96,7 +130,7 @@ public sealed class SoftphoneApi
             req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token);
         using var resp = await _http.SendAsync(req, ct);
         var body = await resp.Content.ReadAsStringAsync(ct);
-        return JsonSerializer.Deserialize<T>(body, JsonOpts) ?? new T { Ok = false, Error = "Invalid response" };
+        return TryParse<T>(body) ?? new T { Ok = false, Error = $"Invalid response (HTTP {(int)resp.StatusCode})" };
     }
 }
 
