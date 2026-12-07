@@ -820,6 +820,13 @@ route[acc_cli_gw] {
 			$var(gw) = "T" + $var(tid);
 		}
 	}
+	# Keep Live Calls trunk column in sync after failover (attrs tid=)
+	if ($avp(dr_gw_attrs) != NULL) {
+		$var(tid_live) = $(avp(dr_gw_attrs){param.value,tid});
+		if ($var(tid_live) != NULL && $(var(tid_live){s.len}) > 0) {
+			$dlg_val(tid) = $var(tid_live);
+		}
+	}
 	$acc_extra(gw) = $var(gw);
 	xlog("L_INFO", "ACC cli=$acc_extra(cli) sip=$dlg_val(os_src) gw=$var(gw)\n");
 }
@@ -899,6 +906,11 @@ route[apply_trunk_attrs] {
 	if ($var(fd) != NULL && $(var(fd){s.len}) > 0) {
 		$var(dom) = $(var(fd){s.unescape.param});
 	}
+	# Keep Live Calls trunk id aligned with the gateway we are about to INVITE
+	$var(tid_now) = $(var(attrs){param.value,tid});
+	if ($var(tid_now) != NULL && $(var(tid_now){s.len}) > 0) {
+		$dlg_val(tid) = $var(tid_now);
+	}
 	if (($var(fu) != NULL && $(var(fu){s.len}) > 0) || ($var(fd) != NULL && $(var(fd){s.len}) > 0)
 		|| ($var(cidadd) != NULL && $(var(cidadd){s.len}) > 0) || ($var(cidrem) != NULL && $(var(cidrem){s.len}) > 0)) {
 		# Keep CDR CallerID as presented number (webphone / display_name), not trunk auth user
@@ -927,7 +939,9 @@ route[apply_trunk_attrs] {
 			remove_hf("Contact");
 			append_hf("Contact: <sip:$var(ct_user)@$var(dom):5060>\r\n");
 		}
-		xlog("L_INFO", "trunk From=sip:$var(user)@$var(dom) presented_cli=$dlg_val(os_cli)\n");
+		xlog("L_INFO", "trunk From=sip:$var(user)@$var(dom) presented_cli=$dlg_val(os_cli) tid=$dlg_val(tid)\n");
+	} else if ($var(tid_now) != NULL && $(var(tid_now){s.len}) > 0) {
+		xlog("L_INFO", "trunk attrs tid=$dlg_val(tid) (no From rewrite)\n");
 	}
 }
 
@@ -1129,8 +1143,11 @@ failure_route[carrier_failover] {
 		# IP trunk / missing digest: try next gateway if any (e.g. Peer→UNO).
 		# Do not t_reply/send_reply here — that tore dialogs down before Live Calls
 		# could show Trying. Caller stays in early/Trying until fr timer / CANCEL.
-		if (use_next_gw()) {
-			xlog("L_WARN", "failover after vendor $T_reply_code (no digest) trying next trunk\n");
+		# MUST pass gw_attrs pvar (2nd arg) so $avp(dr_gw_attrs) / tid / fd= refresh —
+		# otherwise failover keeps the previous trunk's attrs (wrong Contact / Live Calls trunk).
+		if (use_next_gw(, $avp(dr_gw_attrs))) {
+			$avp(os_uac_authed) = NULL;
+			xlog("L_WARN", "failover after vendor $T_reply_code (no digest) trying next trunk attrs=$avp(dr_gw_attrs)\n");
 			route(check_dnc);
 			route(apply_ruri_strip);
 			route(restore_user_cli);
@@ -1143,12 +1160,19 @@ failure_route[carrier_failover] {
 			route(check_cli_restriction);
 			route(apply_sip_dst_format);
 			route(apply_trunk_dst_format);
+			route(store_delayed_bye);
+			route(acc_cli_gw);
 			t_on_failure("carrier_failover");
 			route(relay);
 			exit;
 		}
-		xlog("L_WARN", "vendor $T_reply_code with no digest and no next trunk — leaving caller in Trying\n");
+		# Swallow the vendor 401/407. A bare exit forwards the failure to the caller and
+		# deletes the dialog — Live Calls then never shows Trying for the last trunk (UNO).
+		# 183 keeps an early dialog until fr timer / CANCEL; os_try marks it as Trying in the UI.
+		$dlg_val(os_try) = "1";
+		xlog("L_WARN", "vendor $T_reply_code with no digest and no next trunk — holding caller in Trying tid=$dlg_val(tid)\n");
 		rtpengine_delete();
+		t_reply(183, "Session Progress");
 		exit;
 	}
 	# Only fail over on codes from Settings → Failover SIP codes (synced below)
@@ -1159,8 +1183,9 @@ failure_route[carrier_failover] {
 		exit;
 	}
 	xlog("L_WARN", "failover after code=$T_reply_code trying next trunk\n");
-	# try next gateway of the selected route
-	if (use_next_gw()) {
+	# try next gateway of the selected route (refresh gw attrs for tid / From / Contact)
+	if (use_next_gw(, $avp(dr_gw_attrs))) {
+		$avp(os_uac_authed) = NULL;
 		route(check_dnc);
 		route(apply_ruri_strip);
 		route(restore_user_cli);

@@ -344,7 +344,8 @@ if [[ -z "${OPENSIPS_TRUNK_GATE_ROUTE:-}" ]]; then
 			$var(ucap_tries) = 0;
 		}
 		$var(ucap_tries) = $(var(ucap_tries){s.int}) + 1;
-		if ($(var(ucap_tries){s.int}) < 8 && use_next_gw()) {
+		if ($(var(ucap_tries){s.int}) < 8 && use_next_gw(, $avp(dr_gw_attrs))) {
+			$avp(os_uac_authed) = NULL;
 			route(check_dnc);
 			route(apply_ruri_strip);
 			route(restore_user_cli);
@@ -366,7 +367,8 @@ if [[ -z "${OPENSIPS_TRUNK_GATE_ROUTE:-}" ]]; then
 			$var(trk_lim_tries) = 0;
 		}
 		$var(trk_lim_tries) = $(var(trk_lim_tries){s.int}) + 1;
-		if ($(var(trk_lim_tries){s.int}) < 8 && use_next_gw()) {
+		if ($(var(trk_lim_tries){s.int}) < 8 && use_next_gw(, $avp(dr_gw_attrs))) {
+			$avp(os_uac_authed) = NULL;
 			route(check_dnc);
 			route(apply_ruri_strip);
 			route(restore_user_cli);
@@ -397,7 +399,8 @@ if [[ -z "${OPENSIPS_TRUNK_GATE_ROUTE:-}" ]]; then
 			$var(cap_tries) = 0;
 		}
 		$var(cap_tries) = $(var(cap_tries){s.int}) + 1;
-		if ($(var(cap_tries){s.int}) < 8 && use_next_gw()) {
+		if ($(var(cap_tries){s.int}) < 8 && use_next_gw(, $avp(dr_gw_attrs))) {
+			$avp(os_uac_authed) = NULL;
 			route(check_dnc);
 			route(apply_ruri_strip);
 			route(restore_user_cli);

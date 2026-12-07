@@ -284,7 +284,19 @@ $ownerFilter = $ownerFilter ?? null;
                             <td><input type="checkbox" class="form-check-input os-bulk-id" name="ids[]" value="<?= e((string) $row['id']) ?>" form="os-bulk-form" aria-label="Select <?= e((string) $row['id']) ?>"></td>
                         <?php endif; ?>
                         <?php if (!$hideIdColumn): ?><td class="os-mono os-col-id"><?= e($row['id']) ?></td><?php endif; ?>
-                        <?php foreach ($cols as $c): ?><td><?= $cell($c, $row[$c['name']] ?? null) ?></td><?php endforeach; ?>
+                        <?php foreach ($cols as $c): ?>
+                            <?php
+                            $cellVal = $row[$c['name']] ?? null;
+                            // CAP rate type only applies when a CAP is set
+                            if (($c['name'] ?? '') === 'rate_cap_type') {
+                                $capRaw = $row['rate_cap'] ?? null;
+                                if ($capRaw === null || $capRaw === '' || (is_numeric($capRaw) && (float) $capRaw <= 0)) {
+                                    $cellVal = null;
+                                }
+                            }
+                            ?>
+                            <td><?= $cell($c, $cellVal) ?></td>
+                        <?php endforeach; ?>
                         <td class="os-col-actions">
                             <div class="os-actions-inner">
                                 <a class="btn btn-outline-secondary btn-sm" href="<?= e(url($base . '/' . (int) $row['id'] . '/edit')) ?>">

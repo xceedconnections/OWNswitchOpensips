@@ -117,10 +117,11 @@ final class CarrierController extends CrudController
                 'label' => 'CAP rate type',
                 'type' => 'select',
                 'options' => [
+                    '' => '—',
                     'intra' => 'Intra-R1 (initial / rate 1)',
                     'inter' => 'Inter-R2 (later / rate 2)',
                 ],
-                'default' => 'intra',
+                'default' => '',
                 'list' => true,
                 'help' => 'Which buy rate CAP compares before inviting this trunk. Only used when CAP is set.',
                 'section' => 'Limits',
@@ -346,7 +347,12 @@ final class CarrierController extends CrudController
                 $cap = (float) $data['rate_cap'];
                 $data['rate_cap'] = $cap > 0 ? number_format($cap, 8, '.', '') : null;
             }
-            $data['rate_cap_type'] = \Ownswitch\Services\Billing\RateCapService::normalizeType($data['rate_cap_type'] ?? 'intra');
+            // No CAP → CAP rate type blank (list shows "—"); column is NOT NULL so use ''.
+            if ($data['rate_cap'] === null) {
+                $data['rate_cap_type'] = '';
+            } else {
+                $data['rate_cap_type'] = \Ownswitch\Services\Billing\RateCapService::normalizeType($data['rate_cap_type'] ?? 'intra');
+            }
             if (array_key_exists('max_channels', $data)) {
                 $ch = (int) $data['max_channels'];
                 if ($ch < -1) {

@@ -610,6 +610,12 @@ final class CallsOnlineController extends BaseController
             }
         }
         [$bucket, $stateLabel] = self::classifyState($stateRaw, $dur);
+        // OpenSIPS final-trunk 401 hold sets os_try + 183 so the dialog stays early;
+        // surface that as Trying (not Ringing) on Live Calls.
+        if (self::dlgVal($d, 'os_try') === '1' && $bucket !== 'connected') {
+            $bucket = 'trying';
+            $stateLabel = 'Trying';
+        }
         $color = self::vicidialColor($bucket, $bucket === 'connected' ? $dur : $age);
         $fromUser = self::userPart($from);
         $toUser = self::userPart($to);
