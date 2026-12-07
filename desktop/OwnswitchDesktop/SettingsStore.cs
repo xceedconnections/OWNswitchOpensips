@@ -1,10 +1,16 @@
+using System.IO;
 using System.Text.Json;
 
 namespace OwnswitchDesktop;
 
 public sealed class AppSettings
 {
-    public string PortalUrl { get; set; } = "https://opensips.vcdialler.com";
+    public string Domain { get; set; } = "opensips.vcdialler.com";
+    public string Login { get; set; } = "";
+    public string Token { get; set; } = "";
+    public bool RememberMe { get; set; } = true;
+    public bool StartWithWindows { get; set; }
+    public bool NotificationsEnabled { get; set; } = true;
 }
 
 public static class SettingsStore
@@ -21,14 +27,13 @@ public static class SettingsStore
         {
             var dir = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                "OwnswitchDesktop");
+                "OwnswitchSoftphone");
             Directory.CreateDirectory(dir);
             return dir;
         }
     }
 
     public static string SettingsPath => Path.Combine(AppDataDir, "settings.json");
-
     public static string WebViewUserDataFolder => Path.Combine(AppDataDir, "WebView2");
 
     public static AppSettings Load()
@@ -37,51 +42,65 @@ public static class SettingsStore
         {
             if (File.Exists(SettingsPath))
             {
-                var json = File.ReadAllText(SettingsPath);
-                var s = JsonSerializer.Deserialize<AppSettings>(json, JsonOpts);
+                var s = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(SettingsPath), JsonOpts);
                 if (s != null)
                 {
-                    s.PortalUrl = NormalizePortalUrl(s.PortalUrl);
+                    s.Domain = NormalizeDomain(s.Domain);
                     return s;
                 }
             }
         }
         catch
         {
-            // fall through to defaults
+            // defaults
         }
-
         return new AppSettings();
     }
 
     public static void Save(AppSettings settings)
     {
-        settings.PortalUrl = NormalizePortalUrl(settings.PortalUrl);
-        Directory.CreateDirectory(AppDataDir);
+        settings.Domain = NormalizeDomain(settings.Domain);
+        if (!settings.RememberMe)
+        {
+            settings.Token = "";
+            settings.Login = "";
+        }
         File.WriteAllText(SettingsPath, JsonSerializer.Serialize(settings, JsonOpts));
+        ApplyStartup(settings.StartWithWindows);
     }
 
-    public static string NormalizePortalUrl(string? url)
+    public static string NormalizeDomain(string? domain)
     {
-        var u = (url ?? "").Trim().TrimEnd('/');
-        if (string.IsNullOrWhiteSpace(u))
-        {
-            return "https://opensips.vcdialler.com";
-        }
-
-        if (!u.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
-            && !u.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
-        {
-            u = "https://" + u;
-        }
-
-        return u.TrimEnd('/');
+        var d = (domain ?? "").Trim().ToLowerInvariant();
+        d = d.Replace("https://", "").Replace("http://", "");
+        d = d.Split('/')[0];
+        d = d.Split(':')[0];
+        return string.IsNullOrWhiteSpace(d) ? "opensips.vcdialler.com" : d;
     }
 
-    public static Uri Combine(string portalUrl, string path)
+    public static string ApiBase(string domain) => "https://" + NormalizeDomain(domain);
+
+    private static void ApplyStartup(bool enable)
     {
-        var baseUrl = NormalizePortalUrl(portalUrl) + "/";
-        var p = path.StartsWith('/') ? path[1..] : path;
-        return new Uri(new Uri(baseUrl), p);
+        try
+        {
+            using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(
+                @"Software\Microsoft\Windows\CurrentVersion\Run", true);
+            if (key is null) return;
+            const string name = "OwnswitchSoftphone";
+            if (enable)
+            {
+                var exe = Environment.ProcessPath ?? "";
+                if (exe != "") key.SetValue(name, "\"" + exe + "\"");
+            }
+            else if (key.GetValue(name) != null)
+            {
+                key.DeleteValue(name, false);
+            }
+        }
+        catch
+        {
+            // ignore registry failures
+        }
     }
 }

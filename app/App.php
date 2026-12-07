@@ -7,6 +7,8 @@ namespace Ownswitch;
 use Ownswitch\Database\Connection;
 use Ownswitch\Http\Request;
 use Ownswitch\Middleware\AuthMiddleware;
+use Ownswitch\Middleware\DesktopAuthMiddleware;
+use Ownswitch\Services\Desktop\DesktopTokenService;
 use Ownswitch\Middleware\CsrfMiddleware;
 use Ownswitch\Middleware\FeatureVisibilityMiddleware;
 use Ownswitch\Middleware\MiddlewareInterface;
@@ -103,6 +105,10 @@ final class App
         [$name, $arg] = array_pad(explode(':', $spec, 2), 2, '');
         return match ($name) {
             'auth'   => new AuthMiddleware(self::session(), new UserRepository(self::db())),
+            'desktop_auth' => new DesktopAuthMiddleware(
+                new DesktopTokenService(self::db()),
+                new UserRepository(self::db())
+            ),
             'csrf'   => new CsrfMiddleware(self::session()),
             'tenant' => new TenantMiddleware(),
             'features' => new FeatureVisibilityMiddleware(new FeatureVisibilityService(self::db())),

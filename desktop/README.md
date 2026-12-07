@@ -1,44 +1,58 @@
-# Ownswitch Desktop (Windows)
+# Ownswitch Softphone (Windows)
 
-Native Windows client for the Ownswitch portal. Embeds Dialer, CDR, Reports, and Billing in a desktop shell using Microsoft Edge WebView2.
+Installable Windows softphone for Ownswitch — **not a browser wrapper**.
+
+## What users get
+
+1. Install on their PC (`OwnswitchSetup.exe` or PowerShell installer)
+2. **Sign-in screen**: Domain + Username/Email + Password
+3. Native menus after login: **Dialer**, **CDR**, **Reports**, **Billing**, **Settings**
+4. Softphone dial pad with WebRTC calling (same OpenSIPS/WSS stack as the webphone)
+5. System tray, minimize-to-tray, Windows balloon notifications (incoming / registration)
 
 ## Requirements
 
 - Windows 10/11 x64
-- [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0) (to build)
-- [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) (usually already installed with Edge)
+- [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0) (developers)
+- [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) (usually preinstalled)
+- Optional: [Inno Setup 6](https://jrsoftware.org/isinfo.php) to build `OwnswitchSetup.exe`
 
-## Run (dev)
+## Portal APIs (server)
 
-```powershell
-cd desktop\OwnswitchDesktop
-dotnet restore
-dotnet run
-```
+The softphone talks to:
 
-Default portal URL: `https://opensips.vcdialler.com`  
-Change it under **Settings** in the left rail (saved to `%AppData%\OwnswitchDesktop\settings.json`).
+| Method | Path |
+|--------|------|
+| POST | `/api/desktop/login` |
+| POST | `/api/desktop/logout` |
+| GET  | `/api/desktop/me` |
+| GET  | `/api/desktop/cdrs` |
+| GET  | `/api/desktop/reports/summary` |
+| GET  | `/api/desktop/billing` |
+| POST | `/api/desktop/dialer/credentials` |
+| GET  | `/api/desktop/dialer/engine` |
 
-## Publish Release (self-contained)
+Auth: `Authorization: Bearer <token>` (issued at login). Migration: `database/migrations/079_desktop_api_tokens.sql`.
+
+## Build / publish
 
 ```powershell
 cd desktop
 .\publish.ps1
 ```
 
-Output folder: `desktop\dist\OwnswitchDesktop\`  
-Zip (if created): `desktop\dist\OwnswitchDesktop-win-x64.zip`
+Outputs under `desktop/dist/`:
 
-Distribute the folder (or zip). Users run `OwnswitchDesktop.exe`, log in with their portal account, then use **Dialer** to place calls.
+- `OwnswitchSoftphone\` — runnable app folder (`OwnswitchSoftphone.exe`)
+- `OwnswitchSoftphone-win-x64.zip` — portable zip
+- `OwnswitchSetup.exe` — if Inno Setup is installed
+- otherwise `Install-OwnswitchSoftphone.ps1` — run as Administrator next to the extracted folder
 
-## Features
+## Dev run
 
-| Nav item | Portal path |
-|----------|-------------|
-| Dialer   | `/web-dialer` |
-| CDR      | `/cdrs` |
-| Reports  | `/reports/latest-cdr` |
-| Billing  | `/billing/redeem-voucher` |
-| Home     | `/` |
+```powershell
+cd desktop\OwnswitchDesktop
+dotnet run -c Release
+```
 
-Login cookies persist in `%AppData%\OwnswitchDesktop\WebView2`. Microphone access is allowed automatically for the dialer (WebRTC).
+Default domain suggestion: `opensips.vcdialler.com`

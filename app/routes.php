@@ -12,6 +12,7 @@ use Ownswitch\Controllers\CdrController;
 use Ownswitch\Controllers\CustomRateController;
 use Ownswitch\Controllers\CustomerController;
 use Ownswitch\Controllers\DashboardController;
+use Ownswitch\Controllers\DesktopApiController;
 use Ownswitch\Controllers\DialerController;
 use Ownswitch\Controllers\DestinationPolicyController;
 use Ownswitch\Controllers\DncController;
@@ -81,6 +82,23 @@ $router->group('', ['csrf'], function (Router $r): void {
     // STIR/SHAKEN x5u — carriers fetch the public certificate PEM (no session)
     $stirPublic = new StirShakenController();
     $r->get('/stir/cert/{token}', [$stirPublic, 'publicPem']);
+});
+
+// ---- Windows Softphone / Desktop API (Bearer token; no session CSRF) ----
+$router->group('', [], function (Router $r): void {
+    $desk = new DesktopApiController();
+    $r->post('/api/desktop/login', [$desk, 'login']);
+});
+$router->group('', ['desktop_auth'], function (Router $r): void {
+    $desk = new DesktopApiController();
+    $r->post('/api/desktop/logout', [$desk, 'logout']);
+    $r->get('/api/desktop/me', [$desk, 'me']);
+    $r->get('/api/desktop/cdrs', [$desk, 'cdrs']);
+    $r->get('/api/desktop/reports/summary', [$desk, 'reportsSummary']);
+    $r->get('/api/desktop/billing', [$desk, 'billing']);
+    $r->post('/api/desktop/dialer/credentials', [$desk, 'dialerCredentials']);
+    $r->post('/api/desktop/dialer/history', [$desk, 'dialerHistory']);
+    $r->get('/api/desktop/dialer/engine', [$desk, 'dialerEngine']);
 });
 
 // ---- authenticated (session + tenant scope + feature gates + CSRF on all unsafe methods) ----

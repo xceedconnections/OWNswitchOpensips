@@ -27,6 +27,21 @@ final class AuthService
      */
     public function attempt(string $login, string $password, string $ip): array
     {
+        $res = $this->verifyCredentials($login, $password, $ip);
+        if (!$res['ok'] || !isset($res['user'])) {
+            return $res;
+        }
+        $this->session->login((int) $res['user']['id']);   // regenerates session id
+        return $res;
+    }
+
+    /**
+     * Validate portal credentials without creating a web session (Desktop Softphone API).
+     *
+     * @return array{ok:bool,error?:string,user?:array<string,mixed>}
+     */
+    public function verifyCredentials(string $login, string $password, string $ip): array
+    {
         $cfg = (array) App::config('security.auth', []);
         $login = trim($login);
         $generic = ['ok' => false, 'error' => 'Invalid username/email or password.'];
@@ -61,7 +76,6 @@ final class AuthService
         }
         $this->users->recordSuccess((int) $user['id'], $ip);
         $this->logAttempt($ip, $login, true);
-        $this->session->login((int) $user['id']);   // regenerates session id
         unset($user['password_hash']);
         return ['ok' => true, 'user' => $user];
     }

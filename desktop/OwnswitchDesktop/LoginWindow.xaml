@@ -1,0 +1,37 @@
+<Window x:Class="OwnswitchDesktop.LoginWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Ownswitch Softphone — Sign in"
+        Height="520" Width="440"
+        WindowStartupLocation="CenterScreen"
+        ResizeMode="NoResize"
+        Background="{StaticResource BgBrush}"
+        FontFamily="Segoe UI">
+  <Grid Margin="36">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="*"/>
+      <RowDefinition Height="Auto"/>
+    </Grid.RowDefinitions>
+
+    <StackPanel Grid.Row="0" Margin="0,0,0,24">
+      <TextBlock Text="OWNSWITCH" FontSize="14" FontWeight="Bold" Foreground="{StaticResource AccentBrush}"/>
+      <TextBlock Text="Softphone" FontSize="28" FontWeight="SemiBold" Foreground="{StaticResource TextBrush}" Margin="0,6,0,0"/>
+      <TextBlock Text="Sign in with your portal account" Foreground="{StaticResource MutedBrush}" Margin="0,8,0,0"/>
+    </StackPanel>
+
+    <StackPanel Grid.Row="1">
+      <TextBlock Text="Domain" Foreground="{StaticResource MutedBrush}" Margin="0,0,0,6"/>
+      <TextBox x:Name="DomainBox" Height="36" Padding="8,6" Margin="0,0,0,14"/>
+      <TextBlock Text="Username or email" Foreground="{StaticResource MutedBrush}" Margin="0,0,0,6"/>
+      <TextBox x:Name="LoginBox" Height="36" Padding="8,6" Margin="0,0,0,14"/>
+      <TextBlock Text="Password" Foreground="{StaticResource MutedBrush}" Margin="0,0,0,6"/>
+      <PasswordBox x:Name="PasswordBox" Height="36" Padding="8,6" Margin="0,0,0,14"/>
+      <CheckBox x:Name="RememberBox" Content="Remember me on this PC" Foreground="{StaticResource TextBrush}" Margin="0,0,0,16"/>
+      <TextBlock x:Name="ErrorText" Foreground="#FF7B7B" TextWrapping="Wrap" Margin="0,0,0,12"/>
+      <Button Content="Sign in" Style="{StaticResource PrimaryButton}" Height="42" Click="SignIn_Click"/>
+    </StackPanel>
+
+    <TextBlock Grid.Row="2" Text="v1.0 — Ownswitch Softphone" Foreground="{StaticResource MutedBrush}" HorizontalAlignment="Center" Margin="0,16,0,0"/>
+  </Grid>
+</Window>

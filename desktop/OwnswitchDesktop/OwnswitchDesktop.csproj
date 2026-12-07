@@ -5,15 +5,16 @@
     <TargetFramework>net8.0-windows</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
-    <ApplicationIcon />
-    <AssemblyName>OwnswitchDesktop</AssemblyName>
+    <AssemblyName>OwnswitchSoftphone</AssemblyName>
     <RootNamespace>OwnswitchDesktop</RootNamespace>
-    <Product>Ownswitch Dialer</Product>
+    <Product>Ownswitch Softphone</Product>
     <Company>Ownswitch</Company>
-    <Description>Windows desktop client for Ownswitch portal — dialer, CDR, reports, billing</Description>
+    <Description>Ownswitch Windows Softphone — dialer, CDR, reports, billing</Description>
     <Version>1.0.0</Version>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon />
   </PropertyGroup>
 
   <ItemGroup>

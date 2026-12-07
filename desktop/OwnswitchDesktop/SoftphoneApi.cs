@@ -1,0 +1,212 @@
+using System.IO;
+using System.Net.Http;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json;
+
+namespace OwnswitchDesktop;
+
+public sealed class SoftphoneApi
+{
+    private static readonly JsonSerializerOptions JsonOpts = new()
+    {
+        PropertyNameCaseInsensitive = true,
+        PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
+    };
+
+    private readonly HttpClient _http = new()
+    {
+        Timeout = TimeSpan.FromSeconds(30),
+    };
+
+    public string Domain { get; private set; } = "";
+    public string Token { get; private set; } = "";
+    public string BaseUrl => SettingsStore.ApiBase(Domain);
+
+    public void Configure(string domain, string token)
+    {
+        Domain = SettingsStore.NormalizeDomain(domain);
+        Token = token ?? "";
+        _http.DefaultRequestHeaders.Authorization =
+            string.IsNullOrWhiteSpace(Token)
+                ? null
+                : new AuthenticationHeaderValue("Bearer", Token);
+    }
+
+    public async Task<LoginResult> LoginAsync(string domain, string login, string password, CancellationToken ct = default)
+    {
+        Domain = SettingsStore.NormalizeDomain(domain);
+        var url = SettingsStore.ApiBase(Domain) + "/api/desktop/login";
+        var payload = JsonSerializer.Serialize(new { domain = Domain, login, password });
+        using var req = new HttpRequestMessage(HttpMethod.Post, url)
+        {
+            Content = new StringContent(payload, Encoding.UTF8, "application/json"),
+        };
+        req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        using var resp = await _http.SendAsync(req, ct);
+        var body = await resp.Content.ReadAsStringAsync(ct);
+        var doc = JsonSerializer.Deserialize<LoginResult>(body, JsonOpts)
+                  ?? new LoginResult { Ok = false, Error = "Invalid response" };
+        if (doc.Ok && !string.IsNullOrWhiteSpace(doc.Token))
+        {
+            Configure(Domain, doc.Token);
+        }
+        return doc;
+    }
+
+    public Task<ApiResult> LogoutAsync(CancellationToken ct = default)
+        => PostAsync<ApiResult>("/api/desktop/logout", new { }, ct);
+
+    public Task<MeResult> MeAsync(CancellationToken ct = default)
+        => GetAsync<MeResult>("/api/desktop/me", ct);
+
+    public Task<CdrListResult> CdrsAsync(int page = 1, CancellationToken ct = default)
+        => GetAsync<CdrListResult>($"/api/desktop/cdrs?page={page}&per_page=50", ct);
+
+    public Task<ReportSummaryResult> ReportsAsync(CancellationToken ct = default)
+        => GetAsync<ReportSummaryResult>("/api/desktop/reports/summary", ct);
+
+    public Task<BillingResult> BillingAsync(CancellationToken ct = default)
+        => GetAsync<BillingResult>("/api/desktop/billing", ct);
+
+    public Task<CredentialsResult> DialerCredentialsAsync(int sipAccountId = 0, CancellationToken ct = default)
+        => PostAsync<CredentialsResult>("/api/desktop/dialer/credentials", new { sip_account_id = sipAccountId }, ct);
+
+    public string EngineUrl => BaseUrl + "/api/desktop/dialer/engine?access_token=" + Uri.EscapeDataString(Token);
+
+    private async Task<T> GetAsync<T>(string path, CancellationToken ct) where T : ApiResult, new()
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Get, BaseUrl + path);
+        req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        if (!string.IsNullOrWhiteSpace(Token))
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token);
+        using var resp = await _http.SendAsync(req, ct);
+        var body = await resp.Content.ReadAsStringAsync(ct);
+        return JsonSerializer.Deserialize<T>(body, JsonOpts) ?? new T { Ok = false, Error = "Invalid response" };
+    }
+
+    private async Task<T> PostAsync<T>(string path, object payload, CancellationToken ct) where T : ApiResult, new()
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Post, BaseUrl + path)
+        {
+            Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json"),
+        };
+        req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        if (!string.IsNullOrWhiteSpace(Token))
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token);
+        using var resp = await _http.SendAsync(req, ct);
+        var body = await resp.Content.ReadAsStringAsync(ct);
+        return JsonSerializer.Deserialize<T>(body, JsonOpts) ?? new T { Ok = false, Error = "Invalid response" };
+    }
+}
+
+public class ApiResult
+{
+    public bool Ok { get; set; }
+    public string? Error { get; set; }
+}
+
+public sealed class LoginResult : ApiResult
+{
+    public string? Token { get; set; }
+    public string? Domain { get; set; }
+    public UserDto? User { get; set; }
+    public List<MenuDto>? Menus { get; set; }
+    public List<SipAccountDto>? SipAccounts { get; set; }
+}
+
+public sealed class MeResult : ApiResult
+{
+    public UserDto? User { get; set; }
+    public List<MenuDto>? Menus { get; set; }
+    public List<SipAccountDto>? SipAccounts { get; set; }
+    public BillingBrief? Billing { get; set; }
+}
+
+public sealed class CdrListResult : ApiResult
+{
+    public int Page { get; set; }
+    public int Total { get; set; }
+    public List<CdrRowDto>? Rows { get; set; }
+}
+
+public sealed class ReportSummaryResult : ApiResult
+{
+    public int TotalCalls { get; set; }
+    public int Answered { get; set; }
+    public double AsrPct { get; set; }
+    public int AcdSec { get; set; }
+    public int TalkSec { get; set; }
+    public string? Charge { get; set; }
+}
+
+public sealed class BillingResult : ApiResult
+{
+    public string? Balance { get; set; }
+    public string? CreditLimit { get; set; }
+    public string? Currency { get; set; }
+    public List<PaymentDto>? Payments { get; set; }
+}
+
+public sealed class CredentialsResult : ApiResult
+{
+    public int SipAccountId { get; set; }
+    public string? Username { get; set; }
+    public string? Password { get; set; }
+    public string? Domain { get; set; }
+    public string? WsUrl { get; set; }
+    public string? ClientIp { get; set; }
+    public bool WebrtcEnabled { get; set; }
+    public string? CallerIdMode { get; set; }
+    public string? CallerId { get; set; }
+    public bool CliForced { get; set; }
+}
+
+public sealed class UserDto
+{
+    public int Id { get; set; }
+    public string? Name { get; set; }
+    public string? Email { get; set; }
+    public string? Username { get; set; }
+    public string? Role { get; set; }
+}
+
+public sealed class MenuDto
+{
+    public string? Id { get; set; }
+    public string? Label { get; set; }
+}
+
+public sealed class SipAccountDto
+{
+    public int Id { get; set; }
+    public string? Username { get; set; }
+}
+
+public sealed class CdrRowDto
+{
+    public int Id { get; set; }
+    public string? Src { get; set; }
+    public string? Dst { get; set; }
+    public string? Disposition { get; set; }
+    public int Sip { get; set; }
+    public int Duration { get; set; }
+    public string? Charge { get; set; }
+    public string? SetupAt { get; set; }
+}
+
+public sealed class PaymentDto
+{
+    public int Id { get; set; }
+    public string? Amount { get; set; }
+    public string? Method { get; set; }
+    public string? Note { get; set; }
+    public string? At { get; set; }
+}
+
+public sealed class BillingBrief
+{
+    public string? Balance { get; set; }
+    public string? CreditLimit { get; set; }
+    public string? Currency { get; set; }
+}
