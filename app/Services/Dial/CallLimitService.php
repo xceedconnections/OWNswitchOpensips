@@ -393,10 +393,47 @@ final class CallLimitService
             fwrite($fp, (string) $n);
             flock($fp, LOCK_UN);
             @chmod($file, 0660);
+            $this->gcCpsFiles();
             return $n;
         } finally {
             fclose($fp);
         }
+    }
+
+    /** Drop stale per-second CPS files so /run tmpfs cannot fill (breaks sudo / Update). */
+    private function gcCpsFiles(): void
+    {
+        static $last = 0;
+        $now = time();
+        if ($now - $last < 5) {
+            return;
+        }
+        $last = $now;
+        $dir = $this->cpsDir(false);
+        if ($dir === null) {
+            return;
+        }
+        $dh = @opendir($dir);
+        if ($dh === false) {
+            return;
+        }
+        $cutoff = $now - 5;
+        $n = 0;
+        while (($name = readdir($dh)) !== false) {
+            if ($name === '.' || $name === '..' || !str_ends_with($name, '.cnt')) {
+                continue;
+            }
+            $path = $dir . '/' . $name;
+            $mt = @filemtime($path);
+            if ($mt !== false && $mt < $cutoff) {
+                @unlink($path);
+            }
+            // Bound work per call under heavy traffic.
+            if (++$n >= 400) {
+                break;
+            }
+        }
+        closedir($dh);
     }
 
     /** Shared CPS counter directory for diald + portal (same user ownswitch). */
