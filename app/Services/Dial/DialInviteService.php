@@ -121,11 +121,13 @@ final class DialInviteService
             return ['ok' => false, 'deny' => 'unrated', 'fields' => $fields];
         }
 
+        // Plan-prefix / tariff trunk group wins (e.g. USAplan PP 65 → UNO TG).
+        // SIP-user TG is only a fallback when the matched tariff has no TG set.
         $rplan = 0;
-        if (!empty($acct['routing_plan_id'])) {
-            $rplan = (int) $acct['routing_plan_id'];
-        } elseif (!empty($rate['routing_plan_id'])) {
+        if (!empty($rate['routing_plan_id'])) {
             $rplan = (int) $rate['routing_plan_id'];
+        } elseif (!empty($acct['routing_plan_id'])) {
+            $rplan = (int) $acct['routing_plan_id'];
         }
         $routeDst = $this->rates->destinationAfterPlanPrefix($customerId, $dst);
         if ($routeDst === '' || strlen($routeDst) < 3) {

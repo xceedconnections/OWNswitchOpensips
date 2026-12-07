@@ -7,12 +7,12 @@
  * Install: /usr/local/sbin/os-dial-ask
  *
  * Protocol (one line in / one line out):
- *   request:  INVITE|GATE|PROFILE|SIPLIM|CIDPICK|CLI|PING ...
+ *   request:  INVITE|GATE|PROFILE|IPRESOLVE|SIPLIM|CIDPICK|CLI|PING ...
  *   response: OK <payload>   or   ERR <payload>
  *
  * Exit codes match legacy bash client:
  *   OK  → 0 (print payload)
- *   ERR → 1 for INVITE/SIPLIM/CLI; 0 for GATE/PROFILE/CIDPICK/PING (OpenSIPS reads body)
+ *   ERR → 1 for INVITE/SIPLIM/CLI; 0 for GATE/PROFILE/IPRESOLVE/CIDPICK/PING (OpenSIPS reads body)
  */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -47,6 +47,7 @@ static int soft_err_cmd(const char *cmd)
 {
     return strcmp(cmd, "GATE") == 0
         || strcmp(cmd, "PROFILE") == 0
+        || strcmp(cmd, "IPRESOLVE") == 0
         || strcmp(cmd, "CIDPICK") == 0
         || strcmp(cmd, "PING") == 0;
 }
@@ -157,6 +158,8 @@ static int php_fallback(const char *cmd, int argc, char **argv)
         snprintf(script, sizeof(script), "%s/bin/dial-trunk-gate.php", root);
     } else if (strcmp(cmd, "PROFILE") == 0) {
         snprintf(script, sizeof(script), "%s/bin/dial-sip-profile.php", root);
+    } else if (strcmp(cmd, "IPRESOLVE") == 0) {
+        snprintf(script, sizeof(script), "%s/bin/dial-ip-resolve.php", root);
     } else if (strcmp(cmd, "SIPLIM") == 0) {
         snprintf(script, sizeof(script), "%s/bin/dial-sip-limit-check.php", root);
     } else if (strcmp(cmd, "CIDPICK") == 0) {
@@ -203,7 +206,7 @@ int main(int argc, char **argv)
     int i;
 
     if (argc < 2) {
-        fprintf(stderr, "usage: os-dial-ask INVITE|GATE|PROFILE|SIPLIM|CIDPICK|CLI|PING ...\n");
+        fprintf(stderr, "usage: os-dial-ask INVITE|GATE|PROFILE|IPRESOLVE|SIPLIM|CIDPICK|CLI|PING ...\n");
         return 1;
     }
 

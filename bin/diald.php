@@ -11,6 +11,7 @@ declare(strict_types=1);
  *   INVITE <user> <dst>
  *   GATE <user> <dst> <trunk_id> [cidg]
  *   PROFILE <user>
+ *   IPRESOLVE <source_ip> <dialed>
  *   SIPLIM <user>
  *   CIDPICK <user> <dst>
  *   CLI <user> <cli_digits>
@@ -32,6 +33,7 @@ use Ownswitch\Services\Dial\CallerIdPickerService;
 use Ownswitch\Services\Dial\DialHotCache;
 use Ownswitch\Services\Dial\DialInviteService;
 use Ownswitch\Services\Dial\DialTrunkGateService;
+use Ownswitch\Services\Dial\IpSipUserResolver;
 use Ownswitch\Services\Settings\SettingsService;
 use Ownswitch\Support\DstFormat;
 use Ownswitch\Support\MediaPolicy;
@@ -103,6 +105,30 @@ function diald_build_handler(): callable
                 return ['DENY ' . $deny . ($payload !== '' ? ' ' . $payload : ''), 0];
             }
             return [$payload, 1];
+        }
+
+        if ($cmd === 'IPRESOLVE') {
+            $ip = trim((string) ($parts[1] ?? ''));
+            $dst = trim((string) ($parts[2] ?? ''));
+            $empty = 'user=;reason=none;candidates=0;prefix=';
+            try {
+                $hit = (new IpSipUserResolver($pdo))->resolve($ip, $dst);
+            } catch (\Throwable) {
+                return [$empty, 1];
+            }
+            if ($hit === null) {
+                return [$empty, 1];
+            }
+            $user = preg_replace('/[^A-Za-z0-9_.\-]/', '', (string) ($hit['user'] ?? '')) ?? '';
+            $reason = preg_replace('/[^A-Za-z0-9_.\-]/', '', (string) ($hit['reason'] ?? 'none')) ?? 'none';
+            $pfx = preg_replace('/\D+/', '', (string) ($hit['prefix'] ?? '')) ?? '';
+            return [sprintf(
+                'user=%s;reason=%s;candidates=%d;prefix=%s',
+                $user,
+                $reason,
+                (int) ($hit['candidates'] ?? 0),
+                $pfx
+            ), 1];
         }
 
         if ($cmd === 'GATE') {

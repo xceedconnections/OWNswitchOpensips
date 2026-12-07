@@ -312,7 +312,7 @@ final class SipUserController extends CrudController
                 'type' => 'select',
                 'options' => $routes,
                 'list' => true,
-                'help' => 'Overrides the Tariff trunk group for this SIP user when set.',
+                'help' => 'Fallback only when the matched tariff / plan prefix has no trunk group. Plan-prefix tariffs win (e.g. PP 65 → UNO TG).',
                 'section' => 'Routing & media',
             ],
             [

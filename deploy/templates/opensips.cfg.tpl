@@ -285,7 +285,11 @@ route {
 				$avp(os_auth_user) = $au;
 				consume_credentials();
 			} else {
+				# Digest may use a Vicidial label that is not the portal SIP user.
 				xlog("L_WARN", "IP ACL ok but INVITE digest failed user=$fU from=$si (AVPs may be empty)\n");
+				if ($avp(os_addr_ctx) != NULL && $(avp(os_addr_ctx){s.len}) > 4) {
+					$avp(os_auth_user) = $(avp(os_addr_ctx){s.select,1,:});
+				}
 			}
 		} else {
 			# ViciDial / IP peers: no digest — map address.context_info "sip:user" → billing src.
@@ -293,8 +297,10 @@ route {
 			if ($avp(os_addr_ctx) != NULL && $(avp(os_addr_ctx){s.len}) > 4) {
 				$avp(os_auth_user) = $(avp(os_addr_ctx){s.select,1,:});
 			}
-			xlog("L_INFO", "IP ACL peer (no digest) from=$si user=$fU ctx=$avp(os_addr_ctx)\n");
+			xlog("L_INFO", "IP ACL peer (no digest) from=$si user=$avp(os_auth_user) fU=$fU ctx=$avp(os_addr_ctx)\n");
 		}
+		# Shared peer IP (PP 65 vs 66): always pick account by dialled plan prefix.
+		route(resolve_shared_ip_user);
 	} else {
 		if (check_source_address(2, $avp(os_carrier_ctx))) {
 			@@OPENSIPS_ALIAS_LOOKUP@@
@@ -522,12 +528,37 @@ route[delayed_bye_resume] {
 	route(relay);
 }
 
+# When several IP-based SIP users share one peer IP (Vicidial), pick the account whose
+# customer plan prefix matches the dialled number (longest PP wins: 66 before 6, etc.).
+route[resolve_shared_ip_user] {
+	$var(ip_out) = NULL;
+	if (!exec("/usr/local/sbin/os-dial-ask IPRESOLVE $si $rU", , $var(ip_out))) {
+		xlog("L_WARN", "IPRESOLVE exec failed from=$si rU=$rU — keeping ctx user=$avp(os_auth_user)\n");
+		return;
+	}
+	if ($var(ip_out) == NULL || $(var(ip_out){s.len}) < 5) {
+		return;
+	}
+	$var(ip_user) = $(var(ip_out){param.value,user});
+	$var(ip_reason) = $(var(ip_out){param.value,reason});
+	if ($var(ip_user) != NULL && $(var(ip_user){s.len}) > 0) {
+		$avp(os_auth_user) = $var(ip_user);
+		xlog("L_INFO", "IPRESOLVE from=$si rU=$rU user=$var(ip_user) reason=$var(ip_reason)\n");
+		return;
+	}
+	if ($var(ip_reason) == "ambiguous") {
+		xlog("L_WARN", "IPRESOLVE ambiguous from=$si rU=$rU — dial a plan prefix that matches one shared-IP account\n");
+		send_reply(403, "Ambiguous IP peer — dial plan prefix");
+		exit;
+	}
+}
+
 # Resolve SIP account for Live Calls / ACC src / billing.
-# Priority: digest $au → captured auth AVP → address context sip:user → non-phone $fU → $fU
+# Priority: IPRESOLVE/context os_auth_user → digest $au → address context → $fU
 route[resolve_os_src] {
-	$var(src) = $au;
+	$var(src) = $avp(os_auth_user);
 	if ($var(src) == NULL || $(var(src){s.len}) == 0) {
-		$var(src) = $avp(os_auth_user);
+		$var(src) = $au;
 	}
 	# address.context_info is "sip:username" — use s.select (NOT re.subst with // — // starts a comment!)
 	if (($var(src) == NULL || $(var(src){s.len}) == 0)

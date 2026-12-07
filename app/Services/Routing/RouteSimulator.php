@@ -70,26 +70,28 @@ final class RouteSimulator
             $out['customer_rate'] = $rate + ['sample_seconds' => $sampleSeconds, 'sample_total' => $r['total'], 'sample_billable' => $r['billable_seconds']];
         }
 
-        // SIP user trunk group overrides Tariff; account-level TG is no longer used.
+        // Tariff / plan-prefix TG first; SIP-user TG only when tariff has none.
         $tgId = null;
-        $sipTg = null;
-        try {
-            $sipSt = $this->pdo->prepare(
-                "SELECT routing_plan_id FROM sip_accounts
-                 WHERE customer_id = ? AND status = 'active' AND routing_plan_id IS NOT NULL
-                 ORDER BY id ASC LIMIT 1"
-            );
-            $sipSt->execute([$customerId]);
-            $sipTg = $sipSt->fetchColumn();
-        } catch (\Throwable) {
-            $sipTg = null;
-        }
-        if ($sipTg !== false && $sipTg !== null && (int) $sipTg > 0) {
-            $tgId = (int) $sipTg;
-            $out['notes'][] = 'Using Trunk Group from SIP User (overrides Tariff).';
-        } elseif ($rate !== null && !empty($rate['routing_plan_id'])) {
+        if ($rate !== null && !empty($rate['routing_plan_id'])) {
             $tgId = (int) $rate['routing_plan_id'];
-            $out['notes'][] = 'Using Trunk Group from matched Tariff.';
+            $out['notes'][] = 'Using Trunk Group from matched Tariff / plan prefix.';
+        } else {
+            $sipTg = null;
+            try {
+                $sipSt = $this->pdo->prepare(
+                    "SELECT routing_plan_id FROM sip_accounts
+                     WHERE customer_id = ? AND status = 'active' AND routing_plan_id IS NOT NULL
+                     ORDER BY id ASC LIMIT 1"
+                );
+                $sipSt->execute([$customerId]);
+                $sipTg = $sipSt->fetchColumn();
+            } catch (\Throwable) {
+                $sipTg = null;
+            }
+            if ($sipTg !== false && $sipTg !== null && (int) $sipTg > 0) {
+                $tgId = (int) $sipTg;
+                $out['notes'][] = 'Using Trunk Group from SIP User (tariff has none).';
+            }
         }
         if (!$tgId) {
             $out['notes'][] = 'No Trunk Group on SIP user or tariff — cannot route.';
