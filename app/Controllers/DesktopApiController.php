@@ -7,6 +7,8 @@ namespace Ownswitch\Controllers;
 use Ownswitch\App;
 use Ownswitch\Http\Request;
 use Ownswitch\Http\Response;
+use Ownswitch\Repositories\UserRepository;
+use Ownswitch\Services\Desktop\DesktopApiGate;
 use Ownswitch\Services\Desktop\DesktopTokenService;
 use Ownswitch\Services\System\SslService;
 use Ownswitch\Services\System\WebrtcService;
@@ -21,8 +23,11 @@ final class DesktopApiController extends BaseController
 {
     public function login(Request $r, array $p = []): Response
     {
+        if (!(new DesktopApiGate($this->db()))->isEnabled()) {
+            return $this->fail('Desktop Softphone API is disabled on this server (Settings → API).', 403);
+        }
         $body = $this->jsonBody($r);
-        $login = mb_substr(trim((string) ($body['login'] ?? $body['email'] ?? '')), 0, 190);
+        $login = mb_substr(trim((string) ($body['login'] ?? $body['email'] ?? $body['username'] ?? '')), 0, 190);
         $pass = (string) ($body['password'] ?? '');
         if (strlen($pass) > 256) {
             $pass = substr($pass, 0, 256);
@@ -37,12 +42,31 @@ final class DesktopApiController extends BaseController
 
         $auth = App::auth();
         $res = $auth->verifyCredentials($login, $pass, $r->ip());
-        if (!$res['ok'] || !isset($res['user'])) {
-            return $this->fail((string) ($res['error'] ?? 'Invalid login.'), 401);
+        $user = ($res['ok'] && isset($res['user'])) ? $res['user'] : null;
+        $preferredSipId = 0;
+        if ($user === null) {
+            $sip = $this->authenticateSipUser($login, $pass);
+            if ($sip === null) {
+                return $this->fail((string) ($res['error'] ?? 'Invalid username/email or password.'), 401);
+            }
+            $user = $sip['user'];
+            $preferredSipId = (int) $sip['sip_account_id'];
         }
-        $user = $res['user'];
+
         $tokens = new DesktopTokenService($this->db());
         $token = $tokens->issue((int) $user['id'], $domain, 'softphone');
+        $accounts = $this->sipAccounts(TenantScope::fromUser($user));
+        if ($preferredSipId > 0) {
+            usort($accounts, static function (array $a, array $b) use ($preferredSipId): int {
+                if ((int) $a['id'] === $preferredSipId) {
+                    return -1;
+                }
+                if ((int) $b['id'] === $preferredSipId) {
+                    return 1;
+                }
+                return strcmp((string) $a['username'], (string) $b['username']);
+            });
+        }
 
         return $this->ok([
             'token' => $token,
@@ -50,7 +74,8 @@ final class DesktopApiController extends BaseController
             'domain' => $domain,
             'user' => $this->publicUser($user),
             'menus' => $this->softphoneMenus((string) ($user['role'] ?? '')),
-            'sip_accounts' => $this->sipAccounts(TenantScope::fromUser($user)),
+            'sip_accounts' => $accounts,
+            'preferred_sip_account_id' => $preferredSipId > 0 ? $preferredSipId : null,
         ]);
     }
 
@@ -348,13 +373,141 @@ HTML;
     }
 
     /** @param array<string,mixed> $user */
+    /**
+     * Softphone agents often type SIP username + SIP password (not portal email).
+     * Map a matching active Dynamic SIP account to its portal owner user.
+     *
+     * @return array{user:array<string,mixed>,sip_account_id:int}|null
+     */
+    private function authenticateSipUser(string $login, string $password): ?array
+    {
+        try {
+            $st = $this->db()->prepare(
+                "SELECT s.id, s.username, s.password_enc, s.customer_id, s.reseller_id, s.status,
+                        s.connection_mode, s.sip_host
+                 FROM sip_accounts s
+                 WHERE LOWER(s.username) = LOWER(?)
+                 LIMIT 5"
+            );
+            $st->execute([$login]);
+            $rows = $st->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+        } catch (\Throwable) {
+            return null;
+        }
+        foreach ($rows as $row) {
+            if (strtolower((string) ($row['status'] ?? '')) !== 'active') {
+                continue;
+            }
+            $mode = strtolower(trim((string) ($row['connection_mode'] ?? 'dynamic')));
+            $host = strtolower(trim((string) ($row['sip_host'] ?? 'dynamic')));
+            if ($mode !== 'dynamic' || !in_array($host, ['', 'dynamic'], true)) {
+                continue;
+            }
+            $enc = trim((string) ($row['password_enc'] ?? ''));
+            if ($enc === '') {
+                continue;
+            }
+            try {
+                $plain = Crypto::decrypt($enc);
+            } catch (\Throwable) {
+                $plain = '';
+            }
+            if ($plain === '' || !hash_equals($plain, $password)) {
+                continue;
+            }
+            $portal = $this->portalUserForSip($row);
+            if ($portal === null) {
+                continue;
+            }
+            return [
+                'user' => $portal,
+                'sip_account_id' => (int) $row['id'],
+            ];
+        }
+        return null;
+    }
+
+    /** @param array<string,mixed> $sip */
+    private function portalUserForSip(array $sip): ?array
+    {
+        $users = new UserRepository($this->db());
+        $customerId = (int) ($sip['customer_id'] ?? 0);
+        $resellerId = (int) ($sip['reseller_id'] ?? 0);
+        $sipUser = trim((string) ($sip['username'] ?? ''));
+
+        if ($customerId > 0) {
+            $u = $users->findPortalByCustomerId($customerId);
+            if ($u !== null && strtolower((string) ($u['status'] ?? '')) === 'active') {
+                unset($u['password_hash']);
+                return $u;
+            }
+            // Many SIP-only customers have no portal login yet — create a binding so softphone tokens work.
+            if ($resellerId <= 0) {
+                try {
+                    $st = $this->db()->prepare('SELECT reseller_id FROM customers WHERE id = ? LIMIT 1');
+                    $st->execute([$customerId]);
+                    $resellerId = (int) ($st->fetchColumn() ?: 0);
+                } catch (\Throwable) {
+                    $resellerId = 0;
+                }
+            }
+            $safe = strtolower(preg_replace('/[^a-zA-Z0-9._-]+/', '', $sipUser) ?: ('sip' . $customerId));
+            $email = $safe . '.c' . $customerId . '@softphone.local';
+            $display = $sipUser !== '' ? $sipUser : ('SIP ' . $customerId);
+            $tempPass = bin2hex(random_bytes(6)) . 'Aa1!';
+            $created = $users->upsertCustomerPortal(
+                $customerId,
+                $email,
+                $display,
+                $tempPass,
+                $resellerId > 0 ? $resellerId : null,
+                'active'
+            );
+            if (!empty($created['ok']) && !empty($created['user_id'])) {
+                $u = $users->findWithRole((int) $created['user_id']);
+                if ($u !== null && strtolower((string) ($u['status'] ?? '')) === 'active') {
+                    unset($u['password_hash']);
+                    return $u;
+                }
+            }
+        }
+
+        if ($resellerId > 0) {
+            try {
+                $st = $this->db()->prepare(
+                    "SELECT u.*, r.code AS role FROM users u
+                     JOIN roles r ON r.id = u.role_id
+                     WHERE u.reseller_id = ? AND r.code = 'reseller' AND u.status = 'active'
+                     ORDER BY u.id ASC LIMIT 1"
+                );
+                $st->execute([$resellerId]);
+                $u = $st->fetch(\PDO::FETCH_ASSOC);
+                if ($u !== false) {
+                    unset($u['password_hash']);
+                    return $u;
+                }
+            } catch (\Throwable) {
+            }
+        }
+
+        // Staff lab SIP with no customer: allow portal user whose name matches SIP username.
+        if ($sipUser !== '') {
+            $byName = $users->findByLogin($sipUser);
+            if ($byName !== null && strtolower((string) ($byName['status'] ?? '')) === 'active') {
+                unset($byName['password_hash']);
+                return $byName;
+            }
+        }
+        return null;
+    }
+
     private function publicUser(array $user): array
     {
         return [
             'id' => (int) ($user['id'] ?? 0),
             'name' => (string) ($user['name'] ?? $user['email'] ?? ''),
             'email' => (string) ($user['email'] ?? ''),
-            'username' => (string) ($user['username'] ?? ''),
+            'username' => (string) ($user['username'] ?? $user['name'] ?? ''),
             'role' => (string) ($user['role'] ?? ''),
             'timezone' => (string) ($user['timezone'] ?? ''),
         ];

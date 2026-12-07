@@ -13,6 +13,7 @@ use Ownswitch\Controllers\CustomRateController;
 use Ownswitch\Controllers\CustomerController;
 use Ownswitch\Controllers\DashboardController;
 use Ownswitch\Controllers\DesktopApiController;
+use Ownswitch\Controllers\DesktopApiSettingsController;
 use Ownswitch\Controllers\DialerController;
 use Ownswitch\Controllers\DestinationPolicyController;
 use Ownswitch\Controllers\DncController;
@@ -407,6 +408,11 @@ $router->group('', ['auth', 'tenant', 'features', 'csrf'], function (Router $r) 
     $r->get('/settings/version', [$ver, 'index'], [$STAFF]);
     $r->get('/settings/version/update', static fn () => Response::redirect(url('/settings/version')));
     $r->post('/settings/version/update', [$ver, 'update'], [$STAFF]);
+
+    $apiSettings = new DesktopApiSettingsController();
+    $r->get('/settings/api', [$apiSettings, 'index'], [$STAFF]);
+    $r->post('/settings/api/enable', [$apiSettings, 'enable'], [$STAFF]);
+    $r->post('/settings/api/disable', [$apiSettings, 'disable'], [$STAFF]);
 
     // Magnus scaffold modules (every remaining menu item)
     $r->get('/modules/{slug}', [new ModuleScaffoldController(), 'show'], [$STAFF]);

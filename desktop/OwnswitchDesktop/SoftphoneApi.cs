@@ -3,6 +3,7 @@ using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace OwnswitchDesktop;
 
@@ -12,6 +13,7 @@ public sealed class SoftphoneApi
     {
         PropertyNameCaseInsensitive = true,
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
+        NumberHandling = JsonNumberHandling.AllowReadingFromString,
     };
 
     private readonly HttpClient _http = new()
@@ -136,17 +138,32 @@ public sealed class SoftphoneApi
 
 public class ApiResult
 {
+    [JsonPropertyName("ok")]
     public bool Ok { get; set; }
+
+    [JsonPropertyName("error")]
     public string? Error { get; set; }
 }
 
 public sealed class LoginResult : ApiResult
 {
+    [JsonPropertyName("token")]
     public string? Token { get; set; }
+
+    [JsonPropertyName("domain")]
     public string? Domain { get; set; }
+
+    [JsonPropertyName("user")]
     public UserDto? User { get; set; }
+
+    [JsonPropertyName("menus")]
     public List<MenuDto>? Menus { get; set; }
+
+    [JsonPropertyName("sip_accounts")]
     public List<SipAccountDto>? SipAccounts { get; set; }
+
+    [JsonPropertyName("preferred_sip_account_id")]
+    public int? PreferredSipAccountId { get; set; }
 }
 
 public sealed class MeResult : ApiResult
@@ -198,22 +215,37 @@ public sealed class CredentialsResult : ApiResult
 
 public sealed class UserDto
 {
+    [JsonPropertyName("id")]
     public int Id { get; set; }
+
+    [JsonPropertyName("name")]
     public string? Name { get; set; }
+
+    [JsonPropertyName("email")]
     public string? Email { get; set; }
+
+    [JsonPropertyName("username")]
     public string? Username { get; set; }
+
+    [JsonPropertyName("role")]
     public string? Role { get; set; }
 }
 
 public sealed class MenuDto
 {
+    [JsonPropertyName("id")]
     public string? Id { get; set; }
+
+    [JsonPropertyName("label")]
     public string? Label { get; set; }
 }
 
 public sealed class SipAccountDto
 {
+    [JsonPropertyName("id")]
     public int Id { get; set; }
+
+    [JsonPropertyName("username")]
     public string? Username { get; set; }
 }
 

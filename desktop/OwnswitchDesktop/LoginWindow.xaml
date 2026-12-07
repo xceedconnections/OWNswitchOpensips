@@ -12,7 +12,7 @@
     <StackPanel DockPanel.Dock="Top" Margin="0,0,0,18">
       <TextBlock Text="OWNSWITCH" FontSize="14" FontWeight="Bold" Foreground="#2F7ED8"/>
       <TextBlock Text="Softphone" FontSize="28" FontWeight="SemiBold" Foreground="#E8EEF7" Margin="0,6,0,0"/>
-      <TextBlock Text="Sign in with your portal account" Foreground="#9BB0C7" Margin="0,8,0,0"/>
+      <TextBlock Text="Portal email/username or SIP user + password" Foreground="#9BB0C7" Margin="0,8,0,0" TextWrapping="Wrap"/>
     </StackPanel>
 
     <!-- Always-visible Login button at the bottom -->
@@ -52,10 +52,10 @@
         <TextBlock Text="Domain" Foreground="#9BB0C7" Margin="0,0,0,6"/>
         <TextBox x:Name="DomainBox" Height="38" Padding="8,8" Margin="0,0,0,14"
                  Background="#1A2940" Foreground="#E8EEF7" BorderBrush="#2A3F5C" CaretBrush="#E8EEF7"/>
-        <TextBlock Text="Username or email" Foreground="#9BB0C7" Margin="0,0,0,6"/>
+        <TextBlock Text="Portal user / email / SIP username" Foreground="#9BB0C7" Margin="0,0,0,6"/>
         <TextBox x:Name="LoginBox" Height="38" Padding="8,8" Margin="0,0,0,14"
                  Background="#1A2940" Foreground="#E8EEF7" BorderBrush="#2A3F5C" CaretBrush="#E8EEF7"/>
-        <TextBlock Text="Password" Foreground="#9BB0C7" Margin="0,0,0,6"/>
+        <TextBlock Text="Password (portal or SIP)" Foreground="#9BB0C7" Margin="0,0,0,6"/>
         <PasswordBox x:Name="PasswordBox" Height="38" Padding="8,8" Margin="0,0,0,14"
                      Background="#1A2940" Foreground="#E8EEF7" BorderBrush="#2A3F5C" CaretBrush="#E8EEF7"/>
         <CheckBox x:Name="RememberBox" Content="Remember me on this PC" Foreground="#E8EEF7" Margin="0,0,0,8"/>

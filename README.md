@@ -71,6 +71,7 @@ sudo -E ./deploy/install.sh --yes
 | [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) | Go-live checklist |
 | [docs/BACKUP.md](docs/BACKUP.md) | Backup/restore |
 | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | Troubleshooting |
+| [docs/DESKTOP-API.md](docs/DESKTOP-API.md) | Windows Softphone / Desktop JSON API |
 
 ## Layout
 

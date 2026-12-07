@@ -61,6 +61,12 @@ final class SettingsService
         'smtp_from_email'             => ['From email', 'email', 'Envelope / From address shown to users', 'email'],
         'smtp_from_name'              => ['From name', 'text', 'Display name (e.g. your switch brand)', 'email'],
         'email_on_refill_enabled'     => ['Allow refill emails', 'bool', 'Master switch. When on, admins can tick “Send email” on each refill. Users can still opt out on My profile.', 'email'],
+        'desktop_api_enabled'         => [
+            'Desktop Softphone API',
+            'bool',
+            'When on, the Windows Softphone can sign in at /api/desktop/*. When off, login and Bearer tokens are rejected. Managed under Settings → API.',
+            'general',
+        ],
     ];
 
     /** @return array<string,string> */

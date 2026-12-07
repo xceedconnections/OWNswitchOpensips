@@ -77,6 +77,14 @@ final class DesktopTokenService
         $this->pdo->prepare('DELETE FROM desktop_api_tokens WHERE user_id = ?')->execute([$userId]);
     }
 
+    public function revokeAll(): void
+    {
+        try {
+            $this->pdo->exec('DELETE FROM desktop_api_tokens');
+        } catch (\Throwable) {
+        }
+    }
+
     private function ensureTable(): void
     {
         static $done = false;
@@ -88,7 +96,7 @@ final class DesktopTokenService
             $this->pdo->exec(
                 'CREATE TABLE IF NOT EXISTS desktop_api_tokens (
                     id            BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
-                    user_id       INT UNSIGNED NOT NULL,
+                    user_id       BIGINT UNSIGNED NOT NULL,
                     token_hash    CHAR(64) NOT NULL,
                     domain        VARCHAR(190) NOT NULL DEFAULT \'\',
                     label         VARCHAR(64) NULL,

@@ -258,6 +258,40 @@ sudo ownswitch-migrate
                     ],
                 ],
             ],
+            'desktop-api' => [
+                'title' => 'Desktop Softphone API',
+                'summary' => 'Windows Softphone JSON API: enable/disable, login, Bearer tokens, dialer and CDR endpoints.',
+                'group' => 'Integrations',
+                'sections' => [
+                    [
+                        'heading' => 'What it is',
+                        'html' => '<p>The Desktop Softphone talks to <code>/api/desktop/*</code> on this portal over HTTPS. Admins control access under <strong>Settings → API</strong>.</p>
+<p>Full reference (also on GitHub): <code>docs/DESKTOP-API.md</code>.</p>',
+                    ],
+                    [
+                        'heading' => 'Enable / disable',
+                        'html' => '<p><strong>Enable</strong> — softphones can sign in and stay connected.<br>
+<strong>Disable</strong> — login returns 403 and all softphone sessions are revoked immediately.</p>',
+                    ],
+                    [
+                        'heading' => 'Sign-in credentials',
+                        'html' => '<ul>
+<li><strong>Portal</strong> email or username + portal password, or</li>
+<li><strong>SIP user</strong> username + SIP password (Dynamic account)</li>
+</ul>
+<p>Domain in the app must match this host (no <code>https://</code>).</p>',
+                    ],
+                    [
+                        'heading' => 'Main endpoints',
+                        'html' => '<ul>
+<li><code>POST /api/desktop/login</code></li>
+<li><code>GET /api/desktop/me</code>, <code>/cdrs</code>, <code>/reports/summary</code>, <code>/billing</code></li>
+<li><code>POST /api/desktop/dialer/credentials</code>, <code>GET /api/desktop/dialer/engine</code></li>
+</ul>
+<p>Authenticated calls use <code>Authorization: Bearer &lt;token&gt;</code>.</p>',
+                    ],
+                ],
+            ],
         ];
     }
 }

@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace Ownswitch\Middleware;
 
+use Ownswitch\App;
 use Ownswitch\Http\Request;
 use Ownswitch\Http\Response;
 use Ownswitch\Repositories\UserRepository;
+use Ownswitch\Services\Desktop\DesktopApiGate;
 use Ownswitch\Services\Desktop\DesktopTokenService;
 use Ownswitch\Support\TenantScope;
 
@@ -21,6 +23,10 @@ final class DesktopAuthMiddleware implements MiddlewareInterface
 
     public function handle(Request $request, callable $next): Response
     {
+        if (!(new DesktopApiGate(App::db()))->isEnabled()) {
+            return Response::json(['ok' => false, 'error' => 'Desktop Softphone API is disabled on this server (Settings → API).'], 403)
+                ->withHeader('Cache-Control', 'no-store');
+        }
         $hdr = (string) ($request->header('authorization') ?? '');
         $token = '';
         if (preg_match('/^\s*Bearer\s+(\S+)\s*$/i', $hdr, $m)) {
