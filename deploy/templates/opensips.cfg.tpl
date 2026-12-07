@@ -338,7 +338,7 @@ route {
 		$acc_extra(src) = $dlg_val(os_src);
 		$acc_extra(dst) = $rU;
 		$acc_extra(cli) = $fU;
-		$acc_extra(ip) = $si;
+		route(set_acc_client_ip);
 		if ($avp(os_dtmf) != NULL) {
 			$dlg_val(os_dtmf) = $avp(os_dtmf);
 		} else {
@@ -368,7 +368,7 @@ route {
 	$acc_extra(src) = $dlg_val(os_src);
 	$acc_extra(dst) = $rU;
 	$acc_extra(cli) = $dlg_val(os_cli);
-	$acc_extra(ip) = $si;
+	route(set_acc_client_ip);
 	# Persist DTMF policy for in-dialog INFO filtering (TINYINT 1/0 or legacy yes/no)
 	if ($avp(os_dtmf) != NULL) {
 		$dlg_val(os_dtmf) = $avp(os_dtmf);
@@ -550,7 +550,7 @@ route[inbound_from_carrier_deliver] {
 	$acc_extra(src) = $dlg_val(os_src);
 	$acc_extra(dst) = $rU;
 	$acc_extra(cli) = $fU;
-	$acc_extra(ip) = $si;
+	route(set_acc_client_ip);
 	do_accounting("db", "cdr|missed|failed");
 	$avp(os_media) = "relay";
 	route(apply_media);
@@ -739,6 +739,27 @@ route[apply_sip_cid] {
 	xlog("L_INFO", "SIP CID mode=$var(mode) to sip:$var(user)@$var(dom) os_cli=$dlg_val(os_cli)\n");
 }
 
+# Prefer web dialer X-Ownswitch-Client-IP over $si (nginx loopback on ws/wss).
+route[set_acc_client_ip] {
+	if ($dlg_val(os_cip) != NULL && $(dlg_val(os_cip){s.len}) >= 7) {
+		$acc_extra(ip) = $dlg_val(os_cip);
+		return;
+	}
+	if (is_present_hf("X-Ownswitch-Client-IP")) {
+		$var(cip) = $(hdr(X-Ownswitch-Client-IP){s.select,0, });
+		$var(cip) = $(var(cip){s.select,0,;});
+		if ($var(cip) =~ "^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$"
+			&& !($var(cip) =~ "^127\.")
+			&& $var(cip) != "0.0.0.0") {
+			$dlg_val(os_cip) = $var(cip);
+			$acc_extra(ip) = $var(cip);
+			xlog("L_INFO", "ACC client IP from webphone header=$var(cip) si=$si\n");
+			return;
+		}
+	}
+	$acc_extra(ip) = $si;
+}
+
 # ACC extras after CID/trunk rewrite: keep SIP user in src, presented CLI in cli, trunk gwid in gw
 # Never use $fU for cli after From rewrite — $fU stays as the original SIP username.
 route[acc_cli_gw] {
@@ -748,7 +769,7 @@ route[acc_cli_gw] {
 	}
 	$acc_extra(src) = $dlg_val(os_src);
 	$acc_extra(dst) = $dlg_val(os_dst);
-	$acc_extra(ip) = $si;
+	route(set_acc_client_ip);
 	if ($dlg_val(os_pp) != NULL && $(dlg_val(os_pp){s.len}) > 0) {
 		$acc_extra(pp) = $dlg_val(os_pp);
 	}

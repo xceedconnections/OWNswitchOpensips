@@ -7,13 +7,24 @@ $codeLabel = \Ownswitch\Support\SipCode::label($code);
 $mediaPolicy = strtolower((string) ($cdr['media_policy_actual'] ?? $cdr['media_policy_requested'] ?? ''));
 $sigIp = trim((string) ($cdr['source_ip'] ?? ''));
 $mediaIp = trim((string) ($cdr['media_ip'] ?? ''));
-if ($mediaIp === '' || \Ownswitch\Support\CallerIp::isLoopback($mediaIp)) {
-    if ($mediaPolicy === 'direct') {
-        $userMedia = \Ownswitch\Support\CallerIp::usable($sigIp);
+$webIp = \Ownswitch\Support\CallerIp::usable((string) ($webClientIp ?? ''));
+$pubIp = trim((string) \Ownswitch\App::config('app.integrations.opensips.public_ip', ''));
+// Web dialer: nginx makes signalling look like 127.0.0.1 — show the portal browser IP instead.
+if (\Ownswitch\Support\CallerIp::isLocalProxy($sigIp) && $webIp !== '') {
+    $sigIp = $webIp;
+}
+if ($mediaIp === '' || \Ownswitch\Support\CallerIp::isLoopback($mediaIp) || ($pubIp !== '' && $mediaIp === $pubIp && $webIp !== '')) {
+    if ($webIp !== '' || $mediaPolicy === 'direct') {
+        $userMedia = \Ownswitch\Support\CallerIp::usable($mediaIp);
+        if ($userMedia === '' || ($pubIp !== '' && $userMedia === $pubIp)) {
+            $userMedia = \Ownswitch\Support\CallerIp::usable($sigIp);
+        }
+        if ($userMedia === '' || ($pubIp !== '' && $userMedia === $pubIp)) {
+            $userMedia = $webIp;
+        }
         $mediaIp = $userMedia !== '' ? $userMedia : '—';
     } elseif (in_array($mediaPolicy, ['relay', 'record'], true)) {
-        $pub = (string) \Ownswitch\App::config('app.integrations.opensips.public_ip', '');
-        $mediaIp = $pub !== '' ? $pub . ' (RTPengine relay)' : 'switch RTPengine';
+        $mediaIp = $pubIp !== '' ? $pubIp . ' (RTPengine relay)' : 'switch RTPengine';
     } else {
         $mediaIp = '—';
     }

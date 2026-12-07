@@ -46,7 +46,7 @@ if [[ -z "${OPENSIPS_PREPARE_DIAL_ROUTE:-}" ]]; then
 	} else {
 		$acc_extra(cli) = $fU;
 	}
-	$acc_extra(ip) = $si;
+	route(set_acc_client_ip);
 	$var(prep_out) = NULL;
 	$avp(os_rplan) = 0;
 	if (!exec("@@DIAL_INVITE_EXEC@@ $var(prep_user) $rU", , $var(prep_out))) {

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ownswitch\Services\Cdr;
 
 use Ownswitch\Integrations\OpenSIPS\OpensipsProvisioner;
+use Ownswitch\Support\CallerIp;
 use PDO;
 
 /**
@@ -263,16 +264,35 @@ final class OpensipsAccImporter
             $disposition = 'NO_ANSWER';
         }
 
-        $mediaPolicy = $this->mediaPolicyForUser($username);
-        $mediaIp = self::cleanToken((string) ($row['media_ip'] ?? ''));
-        if ($mediaIp === '' && $mediaPolicy === 'direct' && $sourceIp !== '') {
-            $mediaIp = $sourceIp;
+        // Web dialer signals via nginx loopback ($si=127.0.0.1). Prefer portal web_client_ip /
+        // ACC src_ip already rewritten by OpenSIPS from X-Ownswitch-Client-IP.
+        $webIp = $this->webClientIpForUser($username);
+        $fromLoopback = CallerIp::isLocalProxy($sourceIp);
+        if ($fromLoopback && $webIp !== '') {
+            $sourceIp = $webIp;
+        } elseif ($webIp !== '' && CallerIp::usable($sourceIp) === '') {
+            $sourceIp = $webIp;
         }
-        if ($mediaIp === '' && in_array($mediaPolicy, ['relay', 'record'], true)) {
-            $pub = trim((string) (\Ownswitch\App::config('app.integrations.opensips.public_ip', '') ?: ''));
-            if ($pub !== '') {
-                $mediaIp = $pub;
-            }
+
+        $mediaPolicy = $this->mediaPolicyForUser($username);
+        // Webphone is always direct on the switch — never attribute media to switch/rtpengine IP.
+        if ($webIp !== '' || $fromLoopback) {
+            $mediaPolicy = 'direct';
+        }
+        $mediaIp = self::cleanToken((string) ($row['media_ip'] ?? ''));
+        if (CallerIp::usable($mediaIp) === '') {
+            $mediaIp = '';
+        }
+        $pub = trim((string) (\Ownswitch\App::config('app.integrations.opensips.public_ip', '') ?: ''));
+        // Never keep switch public IP as "media" for a web dialer call.
+        if ($mediaIp !== '' && $pub !== '' && $mediaIp === $pub && ($webIp !== '' || $fromLoopback)) {
+            $mediaIp = '';
+        }
+        if ($mediaIp === '' && $mediaPolicy === 'direct') {
+            $mediaIp = CallerIp::usable($sourceIp) !== '' ? $sourceIp : $webIp;
+        }
+        if ($mediaIp === '' && in_array($mediaPolicy, ['relay', 'record'], true) && $pub !== '') {
+            $mediaIp = $pub;
         }
 
         $planPrefix = preg_replace('/\D+/', '', (string) ($row['pp'] ?? '')) ?? '';
@@ -322,6 +342,24 @@ final class OpensipsAccImporter
         } catch (\Throwable) {
         }
         return 'relay';
+    }
+
+    /** Last browser IP recorded when the user opened /webphone (DialerController). */
+    private function webClientIpForUser(?string $username): string
+    {
+        $u = trim((string) $username);
+        if ($u === '') {
+            return '';
+        }
+        try {
+            $st = $this->portalDb->prepare(
+                'SELECT web_client_ip FROM sip_accounts WHERE username = ? AND web_client_ip IS NOT NULL LIMIT 1'
+            );
+            $st->execute([$u]);
+            return CallerIp::usable((string) ($st->fetchColumn() ?: ''));
+        } catch (\Throwable) {
+            return '';
+        }
     }
 
     /** @param array<string,mixed> $payload */

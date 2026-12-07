@@ -80,12 +80,26 @@ final class CdrController extends BaseController
             unset($leg);
         } catch (\Throwable) {
         }
+        $webClientIp = '';
+        $sipUser = trim((string) ($row['sip_username'] ?? ''));
+        if ($sipUser !== '') {
+            try {
+                $stWeb = $this->db()->prepare(
+                    'SELECT web_client_ip FROM sip_accounts WHERE username = ? LIMIT 1'
+                );
+                $stWeb->execute([$sipUser]);
+                $webClientIp = \Ownswitch\Support\CallerIp::usable((string) ($stWeb->fetchColumn() ?: ''));
+            } catch (\Throwable) {
+                $webClientIp = '';
+            }
+        }
         return $this->view('cdr/show', [
             'title' => 'CDR #' . $row['id'],
             'cdr' => $row,
             'showCost' => $this->scope($r)->isStaff(),
             'legs' => $legs,
             'backUrl' => $this->safeCdrBackUrl($r),
+            'webClientIp' => $webClientIp,
         ]);
     }
 

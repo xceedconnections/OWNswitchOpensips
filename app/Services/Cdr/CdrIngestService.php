@@ -435,21 +435,19 @@ final class CdrIngestService
     /** Prefer ACC/media_ip; else derive from media policy (direct = signalling IP, relay = switch public IP). */
     private function resolveMediaIp(array $d): ?string
     {
-        $raw = trim((string) ($d['media_ip'] ?? ''));
-        if ($raw !== '' && filter_var($raw, FILTER_VALIDATE_IP) && !CallerIp::isLoopback($raw)) {
+        $pub = trim((string) (\Ownswitch\App::config('app.integrations.opensips.public_ip', '') ?: ''));
+        $raw = CallerIp::usable(trim((string) ($d['media_ip'] ?? '')));
+        $policy = strtolower(trim((string) ($d['media_policy_actual'] ?? $d['media_policy_requested'] ?? '')));
+        $src = CallerIp::usable(trim((string) ($d['source_ip'] ?? '')));
+        // Direct/webphone must never keep the switch public IP as media.
+        if ($raw !== '' && !($policy === 'direct' && $pub !== '' && $raw === $pub)) {
             return mb_substr($raw, 0, 64);
         }
-        $policy = strtolower(trim((string) ($d['media_policy_actual'] ?? $d['media_policy_requested'] ?? '')));
         if ($policy === 'direct') {
-            $src = trim((string) ($d['source_ip'] ?? ''));
             // 127.0.0.1 is nginx in front of the web dialer, not the user's media address.
-            if ($src !== '' && filter_var($src, FILTER_VALIDATE_IP) && !CallerIp::isLoopback($src)) {
-                return mb_substr($src, 0, 64);
-            }
-            return null;
+            return $src !== '' ? mb_substr($src, 0, 64) : null;
         }
         if (in_array($policy, ['relay', 'record'], true)) {
-            $pub = trim((string) (\Ownswitch\App::config('app.integrations.opensips.public_ip', '') ?: ''));
             return $pub !== '' ? mb_substr($pub, 0, 64) : null;
         }
         return null;
