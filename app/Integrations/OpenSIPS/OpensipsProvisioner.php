@@ -346,20 +346,40 @@ final class OpensipsProvisioner
     public function upsertAddress(int $group, string $ip, int $mask, int $port, string $proto, string $context = ''): void
     {
         $db = $this->db();
-        $st = $db->prepare('SELECT id FROM address WHERE grp = ? AND ip = ? AND mask = ? AND port = ?');
+        // Match by context_info when set so several trunks (or SIP users) can share one peer IP.
+        // Without this, the second trunk on the same IP would overwrite the first row's context.
+        if ($context !== '') {
+            $st = $db->prepare(
+                'SELECT id FROM address WHERE grp = ? AND ip = ? AND mask = ? AND port = ? AND context_info = ? LIMIT 1'
+            );
+            $st->execute([$group, $ip, $mask, $port, $context]);
+            if ($id = $st->fetchColumn()) {
+                $db->prepare('UPDATE address SET proto = ? WHERE id = ?')->execute([$proto, $id]);
+                return;
+            }
+            $db->prepare('INSERT INTO address (grp, ip, mask, port, proto, pattern, context_info) VALUES (?,?,?,?,?,NULL,?)')
+                ->execute([$group, $ip, $mask, $port, $proto, $context]);
+            return;
+        }
+        $st = $db->prepare('SELECT id FROM address WHERE grp = ? AND ip = ? AND mask = ? AND port = ? LIMIT 1');
         $st->execute([$group, $ip, $mask, $port]);
         if ($id = $st->fetchColumn()) {
-            if ($context !== '') {
-                $db->prepare('UPDATE address SET proto = ?, context_info = ? WHERE id = ?')->execute([$proto, $context, $id]);
-            }
+            $db->prepare('UPDATE address SET proto = ? WHERE id = ?')->execute([$proto, $id]);
             return;
         }
         $db->prepare('INSERT INTO address (grp, ip, mask, port, proto, pattern, context_info) VALUES (?,?,?,?,?,NULL,?)')
-            ->execute([$group, $ip, $mask, $port, $proto, $context !== '' ? $context : null]);
+            ->execute([$group, $ip, $mask, $port, $proto, null]);
     }
 
-    public function removeAddress(int $group, string $ip, int $mask, int $port): void
+    public function removeAddress(int $group, string $ip, int $mask, int $port, string $context = ''): void
     {
+        // Prefer context-scoped delete so shared peer IPs are not wiped together.
+        if ($context !== '') {
+            $this->db()->prepare(
+                'DELETE FROM address WHERE grp = ? AND ip = ? AND mask = ? AND port = ? AND context_info = ?'
+            )->execute([$group, $ip, $mask, $port, $context]);
+            return;
+        }
         $this->db()->prepare('DELETE FROM address WHERE grp = ? AND ip = ? AND mask = ? AND port = ?')->execute([$group, $ip, $mask, $port]);
     }
 

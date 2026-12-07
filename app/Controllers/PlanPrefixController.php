@@ -40,8 +40,8 @@ final class PlanPrefixController extends CrudController
                 'type' => 'select',
                 'required' => true,
                 'options' => $plans,
-                'readonly_on_edit' => true,
                 'list' => true,
+                'help' => 'Rate plan this dial prefix belongs to. You can move a prefix to another plan; linked tariffs move with it.',
             ],
             [
                 'name' => 'prefix',
@@ -50,7 +50,7 @@ final class PlanPrefixController extends CrudController
                 'required' => false,
                 'default_empty' => '',
                 'list' => true,
-                'help' => 'Optional. Digits the customer dials before the code. Leave blank for no prefix. You can change these later; the trunk group stays on the code.',
+                'help' => 'Optional. Digits the customer dials before the tariff code (e.g. 65 or 66). Leave blank for no prefix. Editable any time; must be unique within the plan.',
             ],
             [
                 'name' => 'name',
@@ -80,10 +80,49 @@ final class PlanPrefixController extends CrudController
         }
         $prefix = preg_replace('/\D+/', '', (string) ($data['prefix'] ?? '')) ?? '';
         $data['prefix'] = $prefix;
-        if ($existing !== null) {
-            $data['rate_plan_id'] = (int) $existing['rate_plan_id'];
+        $planId = (int) ($data['rate_plan_id'] ?? ($existing['rate_plan_id'] ?? 0));
+        if ($planId <= 0) {
+            throw new \DomainException('Select a rate plan.');
+        }
+        $st = $this->db()->prepare('SELECT id FROM rate_plans WHERE id = ? LIMIT 1');
+        $st->execute([$planId]);
+        if (!$st->fetchColumn()) {
+            throw new \DomainException('Select a valid rate plan.');
+        }
+        $data['rate_plan_id'] = $planId;
+
+        // Unique (rate_plan_id, prefix) — give a clear message before the DB error.
+        $dup = $this->db()->prepare(
+            'SELECT id FROM plan_prefixes WHERE rate_plan_id = ? AND prefix = ? AND id <> ? LIMIT 1'
+        );
+        $dup->execute([$planId, $prefix, (int) ($existing['id'] ?? 0)]);
+        if ($dup->fetchColumn()) {
+            $label = $prefix === '' ? '(no prefix)' : $prefix;
+            throw new \DomainException(
+                'Plan already has prefix ' . $label . '. Change the digits or pick another plan.'
+            );
         }
         return $data;
+    }
+
+    protected function afterSave(Request $r, int $id, array $data, ?array $existing): ?string
+    {
+        // Keep tariff rows aligned when an admin moves a plan prefix to another rate plan.
+        $newPlan = (int) ($data['rate_plan_id'] ?? 0);
+        $oldPlan = (int) ($existing['rate_plan_id'] ?? 0);
+        if ($existing !== null && $newPlan > 0 && $oldPlan > 0 && $newPlan !== $oldPlan) {
+            try {
+                $this->db()->prepare(
+                    'UPDATE rate_plan_tariffs SET rate_plan_id = ? WHERE plan_prefix_id = ?'
+                )->execute([$newPlan, $id]);
+            } catch (\Throwable $e) {
+                throw new \DomainException(
+                    'Prefix saved, but linked tariffs could not move to the new plan: '
+                    . mb_substr($e->getMessage(), 0, 160)
+                );
+            }
+        }
+        return null;
     }
 
     protected function enrichRows(Request $r, array $rows): array

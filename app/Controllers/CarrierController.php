@@ -74,7 +74,7 @@ final class CarrierController extends CrudController
         return [
             ['name' => 'carrier_id', 'label' => 'Provider', 'type' => 'select', 'required' => true, 'options' => $carriers, 'list' => true, 'help' => 'Parent provider this trunk belongs to. Used for reporting and carrier cost grouping.', 'section' => 'General'],
             ['name' => 'name', 'label' => 'Name', 'required' => true, 'max' => 120, 'list' => true, 'help' => 'Trunk label in the portal, routing simulator, and CDR trunk column.', 'section' => 'General'],
-            ['name' => 'host', 'label' => 'Host', 'required' => true, 'max' => 190, 'pattern' => '/^[A-Za-z0-9.\-:\[\]]{1,190}$/', 'list' => true, 'help' => 'Vendor SIP IP or hostname OpenSIPS dials as OpenSIPS drouting gateway.', 'section' => 'General'],
+            ['name' => 'host', 'label' => 'Host', 'required' => true, 'max' => 190, 'pattern' => '/^[A-Za-z0-9.\-:\[\]]{1,190}$/', 'list' => true, 'help' => 'Vendor SIP IP or hostname OpenSIPS dials as the drouting gateway. Several trunks may use the same IP (each keeps its own gateway id, strips, CAP, and CallerID).', 'section' => 'General'],
             ['name' => 'port', 'label' => 'Port', 'type' => 'int', 'min' => 1, 'max' => 65535, 'required' => true, 'default' => '5060', 'list' => true, 'help' => 'Vendor SIP port (usually 5060 UDP/TCP, or 5061 for TLS).', 'section' => 'General'],
             ['name' => 'transport', 'label' => 'Transport', 'type' => 'select', 'required' => true, 'options' => ['udp' => 'UDP', 'tcp' => 'TCP', 'tls' => 'TLS'], 'default' => 'udp', 'help' => 'SIP transport used toward this vendor. Must match what the carrier expects.', 'section' => 'General'],
             $status,
