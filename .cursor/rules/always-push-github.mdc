@@ -1,0 +1,14 @@
+---
+description: Always commit relevant changes and push to GitHub main when work is done
+alwaysApply: true
+---
+
+# Always push to GitHub
+
+When finishing a feature or fix for this repo:
+
+1. Commit the relevant source changes (not `tmp_*` deploy/debug scripts unless asked).
+2. Push to `origin main` without waiting to be asked.
+3. If the user already said to push, do it immediately after the commit.
+
+Do not update git config. Use existing commit author identity via env vars if needed.
