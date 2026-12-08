@@ -132,37 +132,29 @@ if ($showCost) {
 
 <?php
 $sipTrace = trim((string) ($cdr['sip_trace'] ?? ''));
-// Prefer values already embedded in sip_trace; else trunk Delayed Bye / MCD from the CDR's trunk.
-$delayBye = null;
-$delayMcd = null;
-if ($sipTrace !== '' && preg_match('/delay\s*bye\s*[:=]\s*(\d+)/i', $sipTrace, $mBye)) {
-    $delayBye = (int) $mBye[1];
+$actualTalk = (int) ($cdr['duration_actual'] ?? 0);
+$billableCarrier = isset($cdr['duration_billable_carrier']) ? (int) $cdr['duration_billable_carrier'] : null;
+$delaySummary = null;
+if ($showCost) {
+    $delaySummary = \Ownswitch\Support\DelayedBye::summarizeCall([
+        'sip_trace' => $sipTrace,
+        'delay_bye' => $cdr['trunk_delayed_bye'] ?? null,
+        'delay_mcd' => $cdr['trunk_delayed_bye_mcd'] ?? null,
+        'actual' => $actualTalk,
+        // Prefer ACC-held carrier seconds when buy already stored a longer billable.
+        'duration_carrier' => ($billableCarrier !== null && $billableCarrier > $actualTalk)
+            ? $billableCarrier
+            : null,
+    ]);
+    // Staff always see Delay BYE / MCD (including 0s → not applied).
+    $showDelayMetrics = array_key_exists('trunk_delayed_bye', $cdr)
+        || array_key_exists('trunk_delayed_bye_mcd', $cdr)
+        || !empty($delaySummary['from_trace'])
+        || $sipTrace !== '';
+} else {
+    $showDelayMetrics = false;
 }
-if ($sipTrace !== '' && preg_match('/delay\s*mcd\s*[:=]\s*(\d+)/i', $sipTrace, $mMcd)) {
-    $delayMcd = (int) $mMcd[1];
-}
-if ($sipTrace !== '' && ($delayBye === null || $delayMcd === null)
-    && preg_match('/delayed_bye\b.*?\bmcd=(\d+).*?\bextra=(\d+)/is', $sipTrace, $mHold)) {
-    if ($delayMcd === null) {
-        $delayMcd = (int) $mHold[1];
-    }
-    if ($delayBye === null) {
-        $delayBye = (int) $mHold[2];
-    }
-}
-if ($delayBye === null && array_key_exists('trunk_delayed_bye', $cdr)) {
-    $delayBye = $cdr['trunk_delayed_bye'] === null || $cdr['trunk_delayed_bye'] === ''
-        ? null
-        : \Ownswitch\Support\DelayedBye::clampSeconds($cdr['trunk_delayed_bye']);
-}
-if ($delayMcd === null && array_key_exists('trunk_delayed_bye_mcd', $cdr)) {
-    $delayMcd = $cdr['trunk_delayed_bye_mcd'] === null || $cdr['trunk_delayed_bye_mcd'] === ''
-        ? null
-        : \Ownswitch\Support\DelayedBye::clampSeconds($cdr['trunk_delayed_bye_mcd']);
-}
-$showDelayMetrics = $delayBye !== null || $delayMcd !== null;
-$delayEnabled = $showDelayMetrics && \Ownswitch\Support\DelayedBye::enabled((int) ($delayMcd ?? 0), (int) ($delayBye ?? 0));
-if ($sipTrace !== '' || $legs !== [] || $delayEnabled):
+if ($sipTrace !== '' || $legs !== [] || $showDelayMetrics):
 ?>
 <div class="os-panel col-12 overflow-hidden mt-3" id="sip-trace">
     <div class="px-3 py-2 border-bottom fw-semibold"><i class="bi bi-diagram-3 me-1"></i>SIP trace</div>
@@ -174,10 +166,36 @@ if ($sipTrace !== '' || $legs !== [] || $delayEnabled):
     <?php elseif (\Ownswitch\Support\CapBlockNote::isUser($capWhy)): ?>
         <div class="px-3 py-2 border-bottom text-danger fw-semibold"><?= e($capWhy) ?></div>
     <?php endif; ?>
-    <?php if ($showDelayMetrics): ?>
-        <div class="px-3 py-2 border-bottom small d-flex flex-wrap gap-3 align-items-baseline">
-            <span><span class="text-muted">Delay BYE</span> <span class="os-mono"><?= e($delayBye === null ? '—' : ((string) $delayBye . 's')) ?></span></span>
-            <span><span class="text-muted">Delay MCD</span> <span class="os-mono"><?= e($delayMcd === null ? '—' : ((string) $delayMcd . 's')) ?></span></span>
+    <?php if ($showDelayMetrics && is_array($delaySummary)): ?>
+        <div class="px-3 py-2 border-bottom small">
+            <div class="d-flex flex-wrap gap-3 align-items-baseline mb-1">
+                <span><span class="text-muted">Delay BYE</span> <span class="os-mono"><?= e((string) $delaySummary['delay_bye']) ?>s</span></span>
+                <span><span class="text-muted">Delay MCD</span> <span class="os-mono"><?= e((string) $delaySummary['delay_mcd']) ?>s</span></span>
+                <span><span class="text-muted">Applied</span> <span class="os-mono"><?= $delaySummary['applied'] ? 'yes' : 'no' ?></span></span>
+            </div>
+            <div class="d-flex flex-wrap gap-3 align-items-baseline text-muted">
+                <span>Actual talk <span class="os-mono text-body"><?= e((string) $delaySummary['actual']) ?>s</span></span>
+                <span>Hold added <span class="os-mono text-body"><?= e((string) $delaySummary['hold']) ?>s</span><?php
+                    if ($delaySummary['hold'] > 0):
+                        $parts = [];
+                        if ($delaySummary['mcd_hold'] > 0) {
+                            $parts[] = 'MCD ' . $delaySummary['mcd_hold'] . 's';
+                        }
+                        if ($delaySummary['bye_hold'] > 0) {
+                            $parts[] = 'BYE ' . $delaySummary['bye_hold'] . 's';
+                        }
+                        if ($parts !== []):
+                            ?> <span class="os-mono">(<?= e(implode(' + ', $parts)) ?>)</span><?php
+                        endif;
+                    endif;
+                ?></span>
+                <span>Carrier duration <span class="os-mono text-body"><?= e((string) $delaySummary['carrier_seconds']) ?>s</span></span>
+                <?php if ($delaySummary['applied']): ?>
+                    <span class="text-body">Buy uses held duration</span>
+                <?php else: ?>
+                    <span>Buy uses actual talk</span>
+                <?php endif; ?>
+            </div>
         </div>
     <?php endif; ?>
     <?php if ($sipTrace !== ''): ?>

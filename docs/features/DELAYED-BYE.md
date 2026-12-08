@@ -10,7 +10,7 @@ Trunk feature that holds the **carrier SIP BYE** after the customer hangs up ear
 |---|---|---|
 | Delayed Bye (s) | `0` | Extra seconds always held after hangup |
 | Delayed Bye MCD (s) | `0` | Minimum target duration. Hold includes `max(0, MCD − actual)` |
-| Count Delayed duration in Buying | off | When on, CDR **buy/cost** uses the extended (held) duration |
+| Count Delayed duration in Buying | off | Legacy trunk flag (buy now follows hold when it applies on the call) |
 
 Feature is **off** when both Delayed Bye and MCD are `0`.
 
@@ -21,6 +21,14 @@ hold = max(0, MCD − actual) + Delayed Bye
 ```
 
 OpenSIPS stores `dbye` / `dmcd` on the trunk gateway attrs, then on a customer BYE (`$DLG_dir == downstream`) sleeps that many seconds before relaying BYE to the vendor (cap 600s).
+
+### Example (MCD = 12, Delayed Bye = 0)
+
+| Actual call | Hold | Carrier connected ≈ |
+|---|---|---|
+| 10 s | 2 s | 12 s |
+| 12 s | 0 s | 12 s |
+| 20 s | 0 s | 20 s |
 
 ### Example (MCD = 25, Delayed Bye = 0)
 
@@ -37,9 +45,9 @@ OpenSIPS stores `dbye` / `dmcd` on the trunk gateway attrs, then on a customer B
 | Side | Duration used |
 |---|---|
 | Customer sell / ledger | **Actual** talk time (`acc.talk` when Delayed Bye held the BYE) |
-| Carrier buy / profit | Full ACC duration (includes hold) when “Count Delayed duration in Buying” is on; otherwise actual |
+| Carrier buy / profit | Extended duration when hold applies on the call (`actual + hold`); otherwise actual |
 
-Portal ingest (`CdrIngestService` + `OpensipsAccImporter`) prefers SIP-held ACC duration for buy when present; otherwise applies the same formula for billing-only trunks.
+Portal ingest (`CdrIngestService` + `OpensipsAccImporter`) prefers SIP-held ACC duration for buy when present; otherwise applies the same hold formula. CDR SIP trace always shows Delay BYE, Delay MCD, hold added, and applied yes/no (including `0s` when off).
 
 ## Deploy notes
 

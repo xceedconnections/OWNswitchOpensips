@@ -36,7 +36,7 @@ Practical reference for the portal options — the same material is available in
 | Max call duration | `max call duration` on gateway leg |
 | **Delayed Bye** | Extra seconds OpenSIPS holds BYE toward vendor |
 | **Delayed Bye MCD** | Minimum connected duration for hold math |
-| **Count Delayed duration in Buying** | Extend buy/cost on CDR when checked |
+| **Count Delayed duration in Buying** | Legacy flag; buy follows hold when it applies on the call |
 | Codecs | Gateway absolute codec string |
 
 Full Delayed Bye wiring: [features/DELAYED-BYE.md](features/DELAYED-BYE.md). Spy/Whisper/Barge: [features/CALL-MONITOR.md](features/CALL-MONITOR.md).
@@ -57,7 +57,7 @@ Full Delayed Bye wiring: [features/DELAYED-BYE.md](features/DELAYED-BYE.md). Spy
 ## Billing notes
 
 - Customer charge uses **actual** talk time (then I/S increments).
-- Carrier cost uses actual, unless trunk Delayed Bye “Count … Buying” is on — then buy uses `max(actual, MCD) + Delayed Bye`.
+- Carrier cost uses actual when no hold; when Delay BYE/MCD hold applies, buy uses `actual + max(0, MCD − actual) + Delayed Bye` (e.g. 10s talk + MCD 12 → 2s hold → buy on 12s).
 - Canonical formulas: [`BILLING_RULES.md`](../BILLING_RULES.md).
 
 ## Field help in the UI

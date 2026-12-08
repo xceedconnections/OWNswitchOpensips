@@ -134,7 +134,7 @@ final class DocsCatalog
                     [
                         'heading' => 'What it does',
                         'html' => '<p>Configured on the <strong>trunk</strong> (Delayed Bye tab). When the customer hangs up early, OpenSIPS <strong>holds the BYE toward the vendor</strong> for <code>max(0, MCD − actual) + Delayed Bye</code> seconds so the carrier CDR can show the longer connected time.</p>
-<p><strong>Customer sell charges always use real talk time</strong> (ACC <code>talk</code>). Buy/cost can follow the held duration when “Count Delayed duration in Buying” is checked.</p>',
+<p><strong>Customer sell charges always use real talk time</strong> (ACC <code>talk</code>). When hold applies on a call, buy/cost uses the extended (held) duration. CDR SIP trace always shows Delay BYE, Delay MCD, hold added, and applied yes/no.</p>',
                     ],
                     [
                         'heading' => 'Fields',
@@ -143,7 +143,7 @@ final class DocsCatalog
 <tbody>
 <tr><td>Delayed Bye (s)</td><td>Extra seconds always held after hangup.</td></tr>
 <tr><td>Delayed Bye MCD (s)</td><td>Minimum target duration. Hold includes <code>max(0, MCD − actual)</code>.</td></tr>
-<tr><td>Count Delayed duration in Buying</td><td>If checked, CDR carrier cost uses held/extended seconds. If unchecked, buy uses actual only.</td></tr>
+<tr><td>Count Delayed duration in Buying</td><td>Legacy trunk flag. Buy follows hold when it applies on the call (<code>actual + hold</code>).</td></tr>
 </tbody>
 </table>
 <p>Hold formula: <code>max(0, MCD − actual) + Delayed Bye</code> (capped at 600s in the proxy).</p>',
@@ -174,7 +174,7 @@ sudo ownswitch-migrate
                         'html' => '<ul>
 <li><strong>Actual duration</strong> — real talk time (customer billing base).</li>
 <li><strong>Billable customer</strong> — after customer I/S increments on actual.</li>
-<li><strong>Billable carrier / carrier cost</strong> — after carrier I/S on actual, or on extended duration when “Count Delayed duration in Buying” is on.</li>
+<li><strong>Billable carrier / carrier cost</strong> — after carrier I/S on actual, or on extended duration when Delay BYE/MCD hold applies on the call.</li>
 <li><strong>Gross margin</strong> — sell − buy (so enabling the buying checkbox lowers margin when MCD extends short calls).</li>
 </ul>
 <p>If the vendor does <em>not</em> bill the delayed seconds, leave the checkbox off.</p>',

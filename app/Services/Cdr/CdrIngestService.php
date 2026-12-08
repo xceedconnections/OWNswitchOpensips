@@ -129,7 +129,7 @@ final class CdrIngestService
                     $billDst = $dst;
                 }
                 if ($d['carrier_trunk_id'] !== null && ($k = $this->resolver->carrier($d['carrier_trunk_id'], $billDst)) !== null) {
-                    // Customer sell uses actual talk time. Buy/cost may use Delayed Bye extension when the trunk checkbox is on.
+                    // Customer sell uses actual talk time. Buy/cost uses Delayed Bye/MCD hold when it applies on this call.
                     $carrierDuration = $this->carrierBuyDuration(
                         $d['carrier_trunk_id'],
                         $duration,
@@ -173,6 +173,13 @@ final class CdrIngestService
         } elseif ($d['carrier_trunk_id'] !== null) {
             $row['carrier_id'] = $this->carrierOfTrunk($d['carrier_trunk_id']);
         }
+
+        // Always stamp Delay BYE / MCD / hold on sip_trace (including 0s → not applied).
+        $row['sip_trace'] = $this->annotateSipTrace(
+            isset($row['sip_trace']) ? (string) $row['sip_trace'] : ($d['sip_trace'] ?? null),
+            $duration,
+            $d['carrier_trunk_id'] ?? null
+        );
 
         // Persist CDR + ledger atomically so a crash can never leave a charge without a CDR (or vice versa).
         $id = $this->ledger->tx(function () use ($row, $customer, $callId, &$ledgerPost, $key): int {
@@ -390,7 +397,7 @@ final class CdrIngestService
     /**
      * Connected seconds used for carrier buy rating.
      * Prefer ACC duration_carrier when SIP Delayed Bye already held the vendor BYE.
-     * Otherwise, when "Count Delayed duration in Buying" is on, apply the MCD formula.
+     * Otherwise apply MCD/BYE hold: when hold applies on this call, buy uses the extended duration.
      */
     private function carrierBuyDuration(int $trunkId, int $actual, ?int $durationCarrier = null): int
     {
@@ -404,8 +411,7 @@ final class CdrIngestService
         try {
             DelayedBye::ensureColumns($this->pdo);
             $st = $this->pdo->prepare(
-                'SELECT delayed_bye, delayed_bye_mcd, delayed_bye_count_buying
-                 FROM carrier_trunks WHERE id = ? LIMIT 1'
+                'SELECT delayed_bye, delayed_bye_mcd FROM carrier_trunks WHERE id = ? LIMIT 1'
             );
             $st->execute([$trunkId]);
             $row = $st->fetch(PDO::FETCH_ASSOC);
@@ -417,11 +423,41 @@ final class CdrIngestService
         }
         $extra = DelayedBye::clampSeconds($row['delayed_bye'] ?? 0);
         $mcd = DelayedBye::clampSeconds($row['delayed_bye_mcd'] ?? 0);
-        $countBuying = (int) ($row['delayed_bye_count_buying'] ?? 0) === 1;
-        if (!DelayedBye::enabled($mcd, $extra) || !$countBuying) {
-            return $actual;
-        }
+        // Hold applied on this call → buy uses extended connected time.
         return DelayedBye::carrierDuration($actual, $mcd, $extra, true);
+    }
+
+    /** Merge Delay BYE / MCD annotation into sip_trace for CDR detail. */
+    private function annotateSipTrace(?string $trace, int $actual, ?int $trunkId): ?string
+    {
+        $base = trim((string) $trace);
+        if ($trunkId === null || $trunkId <= 0) {
+            return $base !== '' ? $base : null;
+        }
+        if (preg_match('/^Delay BYE:/mi', $base) || preg_match('/\bHold added:/i', $base)) {
+            return $base !== '' ? $base : null;
+        }
+        try {
+            DelayedBye::ensureColumns($this->pdo);
+            $st = $this->pdo->prepare(
+                'SELECT delayed_bye, delayed_bye_mcd FROM carrier_trunks WHERE id = ? LIMIT 1'
+            );
+            $st->execute([$trunkId]);
+            $row = $st->fetch(PDO::FETCH_ASSOC);
+        } catch (\Throwable) {
+            return $base !== '' ? $base : null;
+        }
+        if (!is_array($row)) {
+            return $base !== '' ? $base : null;
+        }
+        $extra = DelayedBye::clampSeconds($row['delayed_bye'] ?? 0);
+        $mcd = DelayedBye::clampSeconds($row['delayed_bye_mcd'] ?? 0);
+        // Always annotate (including 0s) so SIP trace shows applied or not.
+        $note = DelayedBye::traceAnnotation($actual, $mcd, $extra);
+        if ($base === '') {
+            return $note;
+        }
+        return $base . "\n" . $note;
     }
 
     private function carrierOfTrunk(int $trunkId): ?int
