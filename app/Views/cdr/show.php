@@ -132,7 +132,37 @@ if ($showCost) {
 
 <?php
 $sipTrace = trim((string) ($cdr['sip_trace'] ?? ''));
-if ($sipTrace !== '' || $legs !== []):
+// Prefer values already embedded in sip_trace; else trunk Delayed Bye / MCD from the CDR's trunk.
+$delayBye = null;
+$delayMcd = null;
+if ($sipTrace !== '' && preg_match('/delay\s*bye\s*[:=]\s*(\d+)/i', $sipTrace, $mBye)) {
+    $delayBye = (int) $mBye[1];
+}
+if ($sipTrace !== '' && preg_match('/delay\s*mcd\s*[:=]\s*(\d+)/i', $sipTrace, $mMcd)) {
+    $delayMcd = (int) $mMcd[1];
+}
+if ($sipTrace !== '' && ($delayBye === null || $delayMcd === null)
+    && preg_match('/delayed_bye\b.*?\bmcd=(\d+).*?\bextra=(\d+)/is', $sipTrace, $mHold)) {
+    if ($delayMcd === null) {
+        $delayMcd = (int) $mHold[1];
+    }
+    if ($delayBye === null) {
+        $delayBye = (int) $mHold[2];
+    }
+}
+if ($delayBye === null && array_key_exists('trunk_delayed_bye', $cdr)) {
+    $delayBye = $cdr['trunk_delayed_bye'] === null || $cdr['trunk_delayed_bye'] === ''
+        ? null
+        : \Ownswitch\Support\DelayedBye::clampSeconds($cdr['trunk_delayed_bye']);
+}
+if ($delayMcd === null && array_key_exists('trunk_delayed_bye_mcd', $cdr)) {
+    $delayMcd = $cdr['trunk_delayed_bye_mcd'] === null || $cdr['trunk_delayed_bye_mcd'] === ''
+        ? null
+        : \Ownswitch\Support\DelayedBye::clampSeconds($cdr['trunk_delayed_bye_mcd']);
+}
+$showDelayMetrics = $delayBye !== null || $delayMcd !== null;
+$delayEnabled = $showDelayMetrics && \Ownswitch\Support\DelayedBye::enabled((int) ($delayMcd ?? 0), (int) ($delayBye ?? 0));
+if ($sipTrace !== '' || $legs !== [] || $delayEnabled):
 ?>
 <div class="os-panel col-12 overflow-hidden mt-3" id="sip-trace">
     <div class="px-3 py-2 border-bottom fw-semibold"><i class="bi bi-diagram-3 me-1"></i>SIP trace</div>
@@ -143,6 +173,12 @@ if ($sipTrace !== '' || $legs !== []):
         <div class="px-3 py-2 border-bottom text-danger fw-semibold">Vendor error: <?= e($capWhy) ?></div>
     <?php elseif (\Ownswitch\Support\CapBlockNote::isUser($capWhy)): ?>
         <div class="px-3 py-2 border-bottom text-danger fw-semibold"><?= e($capWhy) ?></div>
+    <?php endif; ?>
+    <?php if ($showDelayMetrics): ?>
+        <div class="px-3 py-2 border-bottom small d-flex flex-wrap gap-3 align-items-baseline">
+            <span><span class="text-muted">Delay BYE</span> <span class="os-mono"><?= e($delayBye === null ? '—' : ((string) $delayBye . 's')) ?></span></span>
+            <span><span class="text-muted">Delay MCD</span> <span class="os-mono"><?= e($delayMcd === null ? '—' : ((string) $delayMcd . 's')) ?></span></span>
+        </div>
     <?php endif; ?>
     <?php if ($sipTrace !== ''): ?>
         <pre class="mb-0 px-3 py-2 small os-mono" style="white-space:pre-wrap;max-height:28rem;overflow:auto"><?= e($sipTrace) ?></pre>
