@@ -187,12 +187,36 @@ if ($sipTrace !== '' || $legs !== [] || $showDelayMetrics):
                     endif;
                 ?></span>
                 <span>Carrier (delay) <span class="os-mono text-body"><?= e((string) $delaySummary['carrier_seconds']) ?>s</span></span>
+                <?php
+                    $buyConnected = !empty($delaySummary['buy_uses_hold'])
+                        ? (int) $delaySummary['carrier_seconds']
+                        : (int) $delaySummary['actual'];
+                    $buyBillable = isset($cdr['duration_billable_carrier']) ? (int) $cdr['duration_billable_carrier'] : null;
+                    $buyI = isset($cdr['carrier_initial']) ? (int) $cdr['carrier_initial'] : 0;
+                    $buyS = isset($cdr['carrier_subsequent']) ? (int) $cdr['carrier_subsequent'] : 0;
+                    $buyIs = ($buyI > 0 && $buyS > 0) ? ($buyI . '/' . $buyS) : '';
+                ?>
                 <?php if (!empty($delaySummary['buy_uses_hold'])): ?>
-                    <span class="text-body">Buy uses held duration</span>
+                    <span class="text-body">Buy connected <span class="os-mono"><?= e((string) $buyConnected) ?>s</span><?php
+                        if ($buyBillable !== null):
+                            ?> → billable <span class="os-mono"><?= e((string) $buyBillable) ?>s</span><?php
+                        endif;
+                        if ($buyIs !== ''):
+                            ?> at <span class="os-mono"><?= e($buyIs) ?></span><?php
+                        endif;
+                    ?></span>
                 <?php elseif ($delaySummary['applied'] && empty($delaySummary['count_buying'])): ?>
-                    <span>Hold on SIP; buy uses actual (Count in Buying off)</span>
+                    <span>Hold on SIP; buy uses actual (Count in Buying off)<?php
+                        if ($buyBillable !== null && $buyIs !== ''):
+                            ?> — billable <span class="os-mono"><?= e((string) $buyBillable) ?>s</span> at <span class="os-mono"><?= e($buyIs) ?></span><?php
+                        endif;
+                    ?></span>
                 <?php else: ?>
-                    <span>Buy uses actual talk</span>
+                    <span>Buy uses actual talk<?php
+                        if ($buyBillable !== null && $buyIs !== ''):
+                            ?> — billable <span class="os-mono"><?= e((string) $buyBillable) ?>s</span> at <span class="os-mono"><?= e($buyIs) ?></span><?php
+                        endif;
+                    ?></span>
                 <?php endif; ?>
             </div>
         </div>

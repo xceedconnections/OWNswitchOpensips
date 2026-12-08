@@ -57,7 +57,7 @@ Full Delayed Bye wiring: [features/DELAYED-BYE.md](features/DELAYED-BYE.md). Spy
 ## Billing notes
 
 - Customer charge uses **actual** talk time (then I/S increments).
-- Carrier cost uses actual unless Delayed Bye/MCD is on and “Count … Buying” is checked — then buy uses `actual + max(0, MCD − actual) + Delayed Bye` (e.g. 10s talk + MCD 12 → 2s hold → buy on 12s).
+- Carrier cost uses actual unless Delayed Bye/MCD is on and “Count … Buying” is checked — then buy connected = `actual + max(0, MCD − actual) + Delayed Bye`, rated with the provider rate and I/S (e.g. 12/6 or 6/6).
 - Canonical formulas: [`BILLING_RULES.md`](../BILLING_RULES.md).
 
 ## Field help in the UI

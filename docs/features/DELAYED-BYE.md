@@ -10,7 +10,7 @@ Trunk feature that holds the **carrier SIP BYE** after the customer hangs up ear
 |---|---|---|
 | Delayed Bye (s) | `0` | Extra seconds always held after hangup |
 | Delayed Bye MCD (s) | `0` | Minimum target duration. Hold includes `max(0, MCD − actual)` |
-| Count Delayed duration in Buying | off | When on (and Delayed Bye/MCD is active), CDR **buy/cost** uses the extended (held) duration |
+| Count Delayed duration in Buying | off | When on (and Delayed Bye/MCD is active), CDR buy uses held connected seconds, then provider rate + I/S (e.g. 12/6, 6/6) |
 
 Feature is **off** when both Delayed Bye and MCD are `0`.
 
@@ -45,9 +45,13 @@ OpenSIPS stores `dbye` / `dmcd` on the trunk gateway attrs, then on a customer B
 | Side | Duration used |
 |---|---|
 | Customer sell / ledger | **Actual** talk time (`acc.talk` when Delayed Bye held the BYE) |
-| Carrier buy / profit | Extended duration only when Delayed Bye/MCD is **on** and “Count Delayed duration in Buying” is checked (or ACC already stored SIP-held duration); otherwise actual |
+| Carrier buy / profit | Extended **connected** seconds only when Delayed Bye/MCD is **on** and “Count Delayed duration in Buying” is checked; then provider **rate + I/S** (e.g. 12/6, 6/6) via `RatingService`. Otherwise buy uses actual talk + same I/S. |
 
-Portal ingest prefers SIP-held ACC duration for buy when the feature is on; otherwise applies the hold formula only when the buying checkbox is on. CDR SIP trace always shows Delay BYE, Delay MCD, hold added, and applied yes/no — **applied is no when both Delayed Bye and MCD are 0**.
+### Buy example (Count in Buying on, MCD 12, actual 10s)
+
+Hold = 2s → buy connected = 12s → with provider `12/6` billable = 12s; with `6/6` billable = 12s; with `30/6` billable = 30s.
+
+Portal ingest prefers SIP-held ACC duration for buy when Count in Buying is on; otherwise applies the hold formula. CDR SIP trace shows Delay BYE, Delay MCD, hold, and buy connected → billable at I/S — **applied is no when both Delayed Bye and MCD are 0**.
 
 ## Deploy notes
 

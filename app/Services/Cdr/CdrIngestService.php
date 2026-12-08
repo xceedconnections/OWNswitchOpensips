@@ -129,7 +129,8 @@ final class CdrIngestService
                     $billDst = $dst;
                 }
                 if ($d['carrier_trunk_id'] !== null && ($k = $this->resolver->carrier($d['carrier_trunk_id'], $billDst)) !== null) {
-                    // Customer sell uses actual talk time. Buy/cost uses Delayed Bye/MCD hold when it applies on this call.
+                    // Customer sell = actual talk. Buy connected may include Delayed Bye/MCD hold when
+                    // “Count Delayed duration in Buying” is on; then provider rate + I/S (e.g. 12/6, 6/6).
                     $carrierDuration = $this->carrierBuyDuration(
                         $d['carrier_trunk_id'],
                         $duration,
@@ -395,9 +396,10 @@ final class CdrIngestService
     }
 
     /**
-     * Connected seconds used for carrier buy rating.
-     * Prefer ACC duration_carrier when SIP Delayed Bye already held the vendor BYE (feature on).
-     * Otherwise extend buy only when trunk Delayed Bye/MCD is on and “Count … Buying” is checked.
+     * Connected seconds fed into carrier buy rating (before provider I/S).
+     * Extended only when Delayed Bye/MCD is on AND “Count Delayed duration in Buying” is checked.
+     * Prefer ACC duration_carrier when SIP already held the vendor BYE; else MCD/BYE formula.
+     * RatingService then applies provider rate + increments (e.g. 12/6 or 6/6).
      */
     private function carrierBuyDuration(int $trunkId, int $actual, ?int $durationCarrier = null): int
     {
@@ -422,15 +424,12 @@ final class CdrIngestService
         $extra = DelayedBye::clampSeconds($row['delayed_bye'] ?? 0);
         $mcd = DelayedBye::clampSeconds($row['delayed_bye_mcd'] ?? 0);
         $countBuying = (int) ($row['delayed_bye_count_buying'] ?? 0) === 1;
-        if (!DelayedBye::enabled($mcd, $extra)) {
+        if (!DelayedBye::enabled($mcd, $extra) || !$countBuying) {
             return $actual;
         }
-        // SIP-held ACC duration (talk < duration) while feature is on.
+        // SIP-held ACC duration (talk < duration) while Count in Buying is on.
         if ($durationCarrier !== null && $durationCarrier > $actual) {
             return max(0, min(172800, $durationCarrier));
-        }
-        if (!$countBuying) {
-            return $actual;
         }
         return DelayedBye::carrierDuration($actual, $mcd, $extra, true);
     }

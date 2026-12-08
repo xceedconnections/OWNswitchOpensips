@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ownswitch\Tests\Support;
 
+use Ownswitch\Services\Billing\RatingService;
 use Ownswitch\Support\DelayedBye;
 use Ownswitch\Tests\TestCase;
 
@@ -114,6 +115,23 @@ final class DelayedByeTest extends TestCase
         $this->assertStringContainsString('Hold added: 2s', $on);
         $this->assertStringContainsString('Delay applied: yes', $on);
         $this->assertStringContainsString('Buy uses hold: yes', $on);
+    }
+
+    public function testBuyConnectedRatedWithProviderIncrements(): void
+    {
+        // Actual 10s, MCD 12, Count in Buying → connected 12s, then provider I/S.
+        $connected = DelayedBye::carrierDuration(10, 12, 0, true);
+        $this->assertSame(12, $connected);
+        $rating = new RatingService();
+        $this->assertSame(12, $rating->billableSeconds($connected, 12, 6));
+        $this->assertSame(12, $rating->billableSeconds($connected, 6, 6));
+        $this->assertSame(30, $rating->billableSeconds($connected, 30, 6));
+
+        // Without Count in Buying → rate actual talk only.
+        $actualOnly = DelayedBye::carrierDuration(10, 12, 0, false);
+        $this->assertSame(10, $actualOnly);
+        $this->assertSame(12, $rating->billableSeconds($actualOnly, 12, 6));
+        $this->assertSame(12, $rating->billableSeconds($actualOnly, 6, 6));
     }
 
     public function testEnabledDefaultsOff(): void

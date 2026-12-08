@@ -134,7 +134,7 @@ final class DocsCatalog
                     [
                         'heading' => 'What it does',
                         'html' => '<p>Configured on the <strong>trunk</strong> (Delayed Bye tab). When the customer hangs up early, OpenSIPS <strong>holds the BYE toward the vendor</strong> for <code>max(0, MCD − actual) + Delayed Bye</code> seconds so the carrier CDR can show the longer connected time.</p>
-<p><strong>Customer sell charges always use real talk time</strong> (ACC <code>talk</code>). Buy/cost uses the held duration only when Delayed Bye/MCD is active and “Count Delayed duration in Buying” is checked. CDR SIP trace always shows Delay BYE, Delay MCD, hold added, and applied yes/no (applied is <strong>no</strong> when both are 0).</p>',
+<p><strong>Customer sell charges always use real talk time</strong> (ACC <code>talk</code>). Buy/cost uses the held <em>connected</em> duration only when Delayed Bye/MCD is active and “Count Delayed duration in Buying” is checked; that duration is then billed with the <strong>provider rate and I/S</strong> (e.g. 12/6 or 6/6). CDR SIP trace shows Delay BYE, Delay MCD, hold, and buy connected → billable at I/S (applied is <strong>no</strong> when both are 0).</p>',
                     ],
                     [
                         'heading' => 'Fields',

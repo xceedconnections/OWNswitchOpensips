@@ -17,8 +17,9 @@ use PDO;
  *
  * Feature is off when both Delayed Bye and MCD are 0 — no hold, no “applied”.
  * Customer charges always use actual talk time. Carrier buy uses the extended
- * duration only when the trunk “Count Delayed duration in Buying” flag is on
- * (or ACC already stored a SIP-held carrier duration while the feature is on).
+ * connected duration only when the trunk “Count Delayed duration in Buying”
+ * flag is on; that connected duration is then rated with the provider rate and
+ * I/S increments (e.g. 12/6 or 6/6) via RatingService.
  */
 final class DelayedBye
 {
@@ -182,8 +183,8 @@ final class DelayedBye
             $carrier = $applied ? ($actual + $hold) : $actual;
         }
 
-        // Buy extension needs the buying checkbox (SIP-held ACC still counts as buy hold).
-        $buyUsesHold = $applied && ($countBuying || ($carrierFromAcc !== null && $carrierFromAcc > $actual));
+        // Buy uses held connected seconds only when “Count Delayed duration in Buying” is on.
+        $buyUsesHold = $applied && $countBuying;
 
         return [
             'delay_bye' => $bye,

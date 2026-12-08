@@ -155,7 +155,7 @@ final class CarrierController extends CrudController
                 'type' => 'checkbox',
                 'default' => 0,
                 'list' => true,
-                'help' => 'When checked, CDR carrier cost / profit uses the extended duration (what the vendor is expected to bill). When unchecked, buy cost uses actual talk time only. Customer sell charge is never extended.',
+                'help' => 'When checked (and Delayed Bye/MCD is on), CDR buy uses the held connected duration, then the provider rate and I/S increments (e.g. 12/6 or 6/6). When unchecked, buy uses actual talk time only (still with provider I/S). Customer sell charge is never extended.',
                 'section' => 'Delayed Bye',
             ],
             [
