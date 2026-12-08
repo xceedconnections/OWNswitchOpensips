@@ -15,8 +15,10 @@ use PDO;
  *
  * Example: actual 10s, MCD 12, Delayed Bye 0 → hold 2s → carrier ≈ 12s.
  *
- * Customer charges always use actual talk time. When hold applies on a call,
- * carrier buy cost uses the extended (held) duration.
+ * Feature is off when both Delayed Bye and MCD are 0 — no hold, no “applied”.
+ * Customer charges always use actual talk time. Carrier buy uses the extended
+ * duration only when the trunk “Count Delayed duration in Buying” flag is on
+ * (or ACC already stored a SIP-held carrier duration while the feature is on).
  */
 final class DelayedBye
 {
@@ -28,12 +30,18 @@ final class DelayedBye
         $actual = max(0, $actual);
         $mcd = max(0, min(self::MAX_SECONDS, $mcd));
         $delayedBye = max(0, min(self::MAX_SECONDS, $delayedBye));
+        if (!self::enabled($mcd, $delayedBye)) {
+            return 0;
+        }
         return max(0, $mcd - $actual) + $delayedBye;
     }
 
-    /** MCD portion of the hold: max(0, MCD − actual). */
-    public static function mcdHoldSeconds(int $actual, int $mcd): int
+    /** MCD portion of the hold: max(0, MCD − actual). 0 when feature off. */
+    public static function mcdHoldSeconds(int $actual, int $mcd, int $delayedBye = 0): int
     {
+        if (!self::enabled($mcd, $delayedBye)) {
+            return 0;
+        }
         $actual = max(0, $actual);
         $mcd = max(0, min(self::MAX_SECONDS, $mcd));
         return max(0, $mcd - $actual);
@@ -41,20 +49,15 @@ final class DelayedBye
 
     /**
      * Connected seconds to use for carrier / buy rating.
-     * When hold would apply (extension > 0), buy always uses the extended duration.
-     * $countBuying is kept for callers/docs; hold>0 forces buy extension.
+     * Extended duration only when the feature is on and $countBuying is true.
      */
-    public static function carrierDuration(int $actual, int $mcd, int $delayedBye, bool $countBuying = true): int
+    public static function carrierDuration(int $actual, int $mcd, int $delayedBye, bool $countBuying): int
     {
         $actual = max(0, $actual);
-        $hold = self::extensionSeconds($actual, $mcd, $delayedBye);
-        if ($hold > 0) {
-            return $actual + $hold;
-        }
-        if (!$countBuying) {
+        if (!$countBuying || !self::enabled($mcd, $delayedBye)) {
             return $actual;
         }
-        return $actual;
+        return $actual + self::extensionSeconds($actual, $mcd, $delayedBye);
     }
 
     public static function enabled(int $mcd, int $delayedBye): bool
@@ -76,16 +79,26 @@ final class DelayedBye
 
     /**
      * Per-call Delay BYE / MCD breakdown for SIP trace and billing.
+     * Hold/applied are only non-zero when the trunk feature is enabled.
      *
-     * @param array{delay_bye?:mixed,delay_mcd?:mixed,actual?:mixed,duration_carrier?:mixed,sip_trace?:mixed} $in
+     * @param array{
+     *   delay_bye?:mixed,
+     *   delay_mcd?:mixed,
+     *   count_buying?:mixed,
+     *   actual?:mixed,
+     *   duration_carrier?:mixed,
+     *   sip_trace?:mixed
+     * } $in
      * @return array{
      *   delay_bye:int,
      *   delay_mcd:int,
+     *   count_buying:bool,
      *   actual:int,
      *   mcd_hold:int,
      *   bye_hold:int,
      *   hold:int,
      *   applied:bool,
+     *   buy_uses_hold:bool,
      *   carrier_seconds:int,
      *   from_trace:bool
      * }
@@ -96,88 +109,113 @@ final class DelayedBye
         $fromTrace = false;
         $bye = null;
         $mcd = null;
-        $holdFromTrace = null;
+
+        // Trunk settings win when present (authoritative for “is feature on?”).
+        if (array_key_exists('delay_bye', $in) && $in['delay_bye'] !== null && $in['delay_bye'] !== '') {
+            $bye = self::clampSeconds($in['delay_bye']);
+        }
+        if (array_key_exists('delay_mcd', $in) && $in['delay_mcd'] !== null && $in['delay_mcd'] !== '') {
+            $mcd = self::clampSeconds($in['delay_mcd']);
+        }
 
         if ($trace !== '') {
-            if (preg_match('/delay\s*bye\s*[:=]\s*(\d+)/i', $trace, $m)) {
+            if ($bye === null && preg_match('/delay\s*bye\s*[:=]\s*(\d+)/i', $trace, $m)) {
                 $bye = self::clampSeconds($m[1]);
                 $fromTrace = true;
             }
-            if (preg_match('/delay\s*mcd\s*[:=]\s*(\d+)/i', $trace, $m)) {
+            if ($mcd === null && preg_match('/delay\s*mcd\s*[:=]\s*(\d+)/i', $trace, $m)) {
                 $mcd = self::clampSeconds($m[1]);
-                $fromTrace = true;
-            }
-            if (preg_match('/hold\s*added\s*[:=]\s*(\d+)/i', $trace, $m)) {
-                $holdFromTrace = self::clampSeconds($m[1]);
                 $fromTrace = true;
             }
             if (($bye === null || $mcd === null)
                 && preg_match('/delayed_bye\b.*?\bmcd=(\d+).*?\bextra=(\d+)/is', $trace, $m)) {
                 if ($mcd === null) {
                     $mcd = self::clampSeconds($m[1]);
+                    $fromTrace = true;
                 }
                 if ($bye === null) {
                     $bye = self::clampSeconds($m[2]);
+                    $fromTrace = true;
                 }
-                $fromTrace = true;
             }
         }
 
-        if ($bye === null && array_key_exists('delay_bye', $in) && $in['delay_bye'] !== null && $in['delay_bye'] !== '') {
-            $bye = self::clampSeconds($in['delay_bye']);
-        }
-        if ($mcd === null && array_key_exists('delay_mcd', $in) && $in['delay_mcd'] !== null && $in['delay_mcd'] !== '') {
-            $mcd = self::clampSeconds($in['delay_mcd']);
-        }
         $bye = $bye ?? 0;
         $mcd = $mcd ?? 0;
-
+        $countBuying = !empty($in['count_buying']);
         $actual = max(0, (int) ($in['actual'] ?? 0));
-        $mcdHold = self::mcdHoldSeconds($actual, $mcd);
+        $featureOn = self::enabled($mcd, $bye);
+
+        if (!$featureOn) {
+            return [
+                'delay_bye' => 0,
+                'delay_mcd' => 0,
+                'count_buying' => $countBuying,
+                'actual' => $actual,
+                'mcd_hold' => 0,
+                'bye_hold' => 0,
+                'hold' => 0,
+                'applied' => false,
+                'buy_uses_hold' => false,
+                'carrier_seconds' => $actual,
+                'from_trace' => $fromTrace,
+            ];
+        }
+
+        $mcdHold = self::mcdHoldSeconds($actual, $mcd, $bye);
         $byeHold = self::clampSeconds($bye);
-        $hold = $holdFromTrace !== null ? $holdFromTrace : ($mcdHold + $byeHold);
-        // Cap matches OpenSIPS delayed_bye_hold (600s).
+        $hold = $mcdHold + $byeHold;
         if ($hold > 600) {
             $hold = 600;
         }
         $applied = $hold > 0 && $actual > 0;
+
+        // ACC SIP-held duration only counts when the feature is on (never confuse with I/S billable).
         $carrierFromAcc = isset($in['duration_carrier']) && is_numeric($in['duration_carrier'])
             ? max(0, (int) $in['duration_carrier'])
             : null;
         if ($carrierFromAcc !== null && $carrierFromAcc > $actual) {
+            $hold = max($hold, min(600, $carrierFromAcc - $actual));
+            $applied = $hold > 0;
             $carrier = $carrierFromAcc;
-            $hold = max($hold, $carrier - $actual);
-            $applied = true;
         } else {
             $carrier = $applied ? ($actual + $hold) : $actual;
         }
 
+        // Buy extension needs the buying checkbox (SIP-held ACC still counts as buy hold).
+        $buyUsesHold = $applied && ($countBuying || ($carrierFromAcc !== null && $carrierFromAcc > $actual));
+
         return [
             'delay_bye' => $bye,
             'delay_mcd' => $mcd,
+            'count_buying' => $countBuying,
             'actual' => $actual,
             'mcd_hold' => $mcdHold,
             'bye_hold' => $byeHold,
-            'hold' => $hold,
+            'hold' => $applied ? $hold : 0,
             'applied' => $applied,
-            'carrier_seconds' => $carrier,
+            'buy_uses_hold' => $buyUsesHold,
+            // SIP/carrier connected estimate when hold applies (independent of buy checkbox).
+            'carrier_seconds' => $applied ? $carrier : $actual,
             'from_trace' => $fromTrace,
         ];
     }
 
     /** Lines appended to sip_trace so CDR detail keeps per-call delay facts. */
-    public static function traceAnnotation(int $actual, int $mcd, int $delayedBye): string
+    public static function traceAnnotation(int $actual, int $mcd, int $delayedBye, bool $countBuying = false): string
     {
         $sum = self::summarizeCall([
             'delay_bye' => $delayedBye,
             'delay_mcd' => $mcd,
             'actual' => $actual,
+            'count_buying' => $countBuying,
         ]);
         $lines = [
             'Delay BYE: ' . $sum['delay_bye'] . 's',
             'Delay MCD: ' . $sum['delay_mcd'] . 's',
             'Hold added: ' . $sum['hold'] . 's (actual ' . $sum['actual'] . 's → carrier ' . $sum['carrier_seconds'] . 's)',
             'Delay applied: ' . ($sum['applied'] ? 'yes' : 'no'),
+            'Buy uses hold: ' . ($sum['buy_uses_hold'] ? 'yes' : 'no'),
         ];
         return implode("\n", $lines);
     }

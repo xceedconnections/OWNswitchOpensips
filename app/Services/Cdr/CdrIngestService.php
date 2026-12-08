@@ -396,8 +396,8 @@ final class CdrIngestService
 
     /**
      * Connected seconds used for carrier buy rating.
-     * Prefer ACC duration_carrier when SIP Delayed Bye already held the vendor BYE.
-     * Otherwise apply MCD/BYE hold: when hold applies on this call, buy uses the extended duration.
+     * Prefer ACC duration_carrier when SIP Delayed Bye already held the vendor BYE (feature on).
+     * Otherwise extend buy only when trunk Delayed Bye/MCD is on and “Count … Buying” is checked.
      */
     private function carrierBuyDuration(int $trunkId, int $actual, ?int $durationCarrier = null): int
     {
@@ -405,13 +405,11 @@ final class CdrIngestService
         if ($trunkId <= 0 || $actual <= 0) {
             return $actual;
         }
-        if ($durationCarrier !== null && $durationCarrier > $actual) {
-            return max(0, min(172800, $durationCarrier));
-        }
         try {
             DelayedBye::ensureColumns($this->pdo);
             $st = $this->pdo->prepare(
-                'SELECT delayed_bye, delayed_bye_mcd FROM carrier_trunks WHERE id = ? LIMIT 1'
+                'SELECT delayed_bye, delayed_bye_mcd, delayed_bye_count_buying
+                 FROM carrier_trunks WHERE id = ? LIMIT 1'
             );
             $st->execute([$trunkId]);
             $row = $st->fetch(PDO::FETCH_ASSOC);
@@ -423,7 +421,17 @@ final class CdrIngestService
         }
         $extra = DelayedBye::clampSeconds($row['delayed_bye'] ?? 0);
         $mcd = DelayedBye::clampSeconds($row['delayed_bye_mcd'] ?? 0);
-        // Hold applied on this call → buy uses extended connected time.
+        $countBuying = (int) ($row['delayed_bye_count_buying'] ?? 0) === 1;
+        if (!DelayedBye::enabled($mcd, $extra)) {
+            return $actual;
+        }
+        // SIP-held ACC duration (talk < duration) while feature is on.
+        if ($durationCarrier !== null && $durationCarrier > $actual) {
+            return max(0, min(172800, $durationCarrier));
+        }
+        if (!$countBuying) {
+            return $actual;
+        }
         return DelayedBye::carrierDuration($actual, $mcd, $extra, true);
     }
 
@@ -434,13 +442,17 @@ final class CdrIngestService
         if ($trunkId === null || $trunkId <= 0) {
             return $base !== '' ? $base : null;
         }
-        if (preg_match('/^Delay BYE:/mi', $base) || preg_match('/\bHold added:/i', $base)) {
-            return $base !== '' ? $base : null;
-        }
+        // Drop prior delay annotation lines so corrected gate (feature off → not applied) wins.
+        $base = trim((string) preg_replace(
+            '/(?:^|\n)(?:Delay BYE|Delay MCD|Hold added|Delay applied|Buy uses hold):[^\n]*/i',
+            '',
+            $base
+        ));
         try {
             DelayedBye::ensureColumns($this->pdo);
             $st = $this->pdo->prepare(
-                'SELECT delayed_bye, delayed_bye_mcd FROM carrier_trunks WHERE id = ? LIMIT 1'
+                'SELECT delayed_bye, delayed_bye_mcd, delayed_bye_count_buying
+                 FROM carrier_trunks WHERE id = ? LIMIT 1'
             );
             $st->execute([$trunkId]);
             $row = $st->fetch(PDO::FETCH_ASSOC);
@@ -452,8 +464,9 @@ final class CdrIngestService
         }
         $extra = DelayedBye::clampSeconds($row['delayed_bye'] ?? 0);
         $mcd = DelayedBye::clampSeconds($row['delayed_bye_mcd'] ?? 0);
+        $countBuying = (int) ($row['delayed_bye_count_buying'] ?? 0) === 1;
         // Always annotate (including 0s) so SIP trace shows applied or not.
-        $note = DelayedBye::traceAnnotation($actual, $mcd, $extra);
+        $note = DelayedBye::traceAnnotation($actual, $mcd, $extra, $countBuying);
         if ($base === '') {
             return $note;
         }

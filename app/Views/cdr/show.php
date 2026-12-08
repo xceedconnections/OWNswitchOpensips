@@ -133,18 +133,15 @@ if ($showCost) {
 <?php
 $sipTrace = trim((string) ($cdr['sip_trace'] ?? ''));
 $actualTalk = (int) ($cdr['duration_actual'] ?? 0);
-$billableCarrier = isset($cdr['duration_billable_carrier']) ? (int) $cdr['duration_billable_carrier'] : null;
 $delaySummary = null;
 if ($showCost) {
+    // Trunk Delayed Bye / MCD settings are authoritative — never infer hold from I/S billable carrier.
     $delaySummary = \Ownswitch\Support\DelayedBye::summarizeCall([
         'sip_trace' => $sipTrace,
         'delay_bye' => $cdr['trunk_delayed_bye'] ?? null,
         'delay_mcd' => $cdr['trunk_delayed_bye_mcd'] ?? null,
+        'count_buying' => !empty($cdr['trunk_delayed_bye_count_buying']),
         'actual' => $actualTalk,
-        // Prefer ACC-held carrier seconds when buy already stored a longer billable.
-        'duration_carrier' => ($billableCarrier !== null && $billableCarrier > $actualTalk)
-            ? $billableCarrier
-            : null,
     ]);
     // Staff always see Delay BYE / MCD (including 0s → not applied).
     $showDelayMetrics = array_key_exists('trunk_delayed_bye', $cdr)
@@ -189,9 +186,11 @@ if ($sipTrace !== '' || $legs !== [] || $showDelayMetrics):
                         endif;
                     endif;
                 ?></span>
-                <span>Carrier duration <span class="os-mono text-body"><?= e((string) $delaySummary['carrier_seconds']) ?>s</span></span>
-                <?php if ($delaySummary['applied']): ?>
+                <span>Carrier (delay) <span class="os-mono text-body"><?= e((string) $delaySummary['carrier_seconds']) ?>s</span></span>
+                <?php if (!empty($delaySummary['buy_uses_hold'])): ?>
                     <span class="text-body">Buy uses held duration</span>
+                <?php elseif ($delaySummary['applied'] && empty($delaySummary['count_buying'])): ?>
+                    <span>Hold on SIP; buy uses actual (Count in Buying off)</span>
                 <?php else: ?>
                     <span>Buy uses actual talk</span>
                 <?php endif; ?>

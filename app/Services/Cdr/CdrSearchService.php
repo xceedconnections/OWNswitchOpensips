@@ -242,6 +242,7 @@ final class CdrSearchService
                        COALESCE(NULLIF(t.name, ''), ca.name) AS trunk_name,
                        t.delayed_bye AS trunk_delayed_bye,
                        t.delayed_bye_mcd AS trunk_delayed_bye_mcd,
+                       t.delayed_bye_count_buying AS trunk_delayed_bye_count_buying,
                        sa.username AS sip_username
             FROM cdrs c
             LEFT JOIN customers cu ON cu.id = c.customer_id
@@ -265,7 +266,7 @@ final class CdrSearchService
         $rec = $this->recordingIds([(int) $row['id']]);
         $row['recording_id'] = $rec[(int) $row['id']] ?? null;
         if (!$scope->isStaff()) {
-            foreach (['carrier_cost', 'carrier_rate', 'carrier_connect_fee', 'gross_margin', 'carrier_id', 'carrier_name', 'carrier_trunk_id', 'carrier_initial', 'carrier_subsequent', 'duration_billable_carrier', 'cgrates_cost', 'rating_discrepancy', 'trunk_name', 'trunk_delayed_bye', 'trunk_delayed_bye_mcd'] as $k) {
+            foreach (['carrier_cost', 'carrier_rate', 'carrier_connect_fee', 'gross_margin', 'carrier_id', 'carrier_name', 'carrier_trunk_id', 'carrier_initial', 'carrier_subsequent', 'duration_billable_carrier', 'cgrates_cost', 'rating_discrepancy', 'trunk_name', 'trunk_delayed_bye', 'trunk_delayed_bye_mcd', 'trunk_delayed_bye_count_buying'] as $k) {
                 unset($row[$k]);
             }
         }
