@@ -292,6 +292,33 @@ sudo ownswitch-migrate
                     ],
                 ],
             ],
+            'payments' => [
+                'title' => 'PayPal &amp; Stripe top-ups',
+                'summary' => 'Enable customer Add funds with PayPal Checkout and Stripe Checkout; webhook and APP_URL notes.',
+                'group' => 'Billing',
+                'sections' => [
+                    [
+                        'heading' => 'Where to configure',
+                        'html' => '<p>Admins open <strong>Settings → Payments</strong> to turn each gateway on/off and enter credentials. Secrets are stored encrypted like SMTP passwords. Leave a secret field blank on save to keep the existing value.</p>
+<p>Customers use <strong>Billing → Add funds</strong>. A method appears only when it is enabled <em>and</em> fully configured.</p>
+<p>Operator reference: <code>docs/PAYMENTS.md</code>.</p>',
+                    ],
+                    [
+                        'heading' => 'Requirements',
+                        'html' => '<ul>
+<li><code>APP_URL</code> must be the public HTTPS base (return URLs and Stripe webhook).</li>
+<li>Migration <code>081_payment_gateways.sql</code> creates intents table and setting seeds.</li>
+<li>Successful payment posts a ledger <code>topup</code> and a <code>payments</code> row (<code>paypal</code> / <code>stripe</code>), same balance path as vouchers and staff payments.</li>
+</ul>',
+                    ],
+                    [
+                        'heading' => 'Stripe webhook',
+                        'html' => '<p>Endpoint: <code>{APP_URL}/webhooks/stripe</code><br>
+Event: <code>checkout.session.completed</code><br>
+Paste the signing secret (<code>whsec_…</code>) on Settings → Payments. Return-URL credit still works; the webhook covers browsers that never come back.</p>',
+                    ],
+                ],
+            ],
         ];
     }
 }

@@ -68,7 +68,13 @@ final class SettingsController extends BaseController
         $s = new SettingsService($this->db());
         $errors = [];
         $clean = [];
-        foreach (SettingsService::SCHEMA as $k => [$label, $type]) {
+        $editableGroups = array_keys(SettingsService::groups());
+        foreach (SettingsService::SCHEMA as $k => [$label, $type, $help, $group]) {
+            $group = is_string($group ?? null) ? (string) $group : 'general';
+            // Skip dedicated-page groups (e.g. payments) so saving General/Email cannot clear them.
+            if (!in_array($group, $editableGroups, true)) {
+                continue;
+            }
             if ($type === 'logo') {
                 continue; // handled via upload
             }

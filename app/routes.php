@@ -26,7 +26,10 @@ use Ownswitch\Controllers\LedgerController;
 use Ownswitch\Controllers\LiveMetricsController;
 use Ownswitch\Controllers\ModuleScaffoldController;
 use Ownswitch\Controllers\MyRatesController;
+use Ownswitch\Controllers\OnlinePaymentController;
 use Ownswitch\Controllers\PaymentController;
+use Ownswitch\Controllers\PaymentSettingsController;
+use Ownswitch\Controllers\PaymentWebhookController;
 use Ownswitch\Controllers\PlanPrefixController;
 use Ownswitch\Controllers\AreaCodeController;
 use Ownswitch\Controllers\AreaCodeImportController;
@@ -83,6 +86,12 @@ $router->group('', ['csrf'], function (Router $r): void {
     // STIR/SHAKEN x5u — carriers fetch the public certificate PEM (no session)
     $stirPublic = new StirShakenController();
     $r->get('/stir/cert/{token}', [$stirPublic, 'publicPem']);
+});
+
+// Stripe webhooks (signature-verified; no session CSRF)
+$router->group('', [], function (Router $r): void {
+    $hooks = new PaymentWebhookController();
+    $r->post('/webhooks/stripe', [$hooks, 'stripe']);
 });
 
 // ---- Windows Softphone / Desktop API (Bearer token; no session CSRF) ----
@@ -322,6 +331,12 @@ $router->group('', ['auth', 'tenant', 'features', 'csrf'], function (Router $r) 
     $r->get('/payments', [$pay, 'index'], [$role(Menu::FINANCE)]);
     $r->get('/payments/create', [$pay, 'create'], [$role(Menu::RESELLER_UP)]);
     $r->post('/payments', [$pay, 'store'], [$role(Menu::RESELLER_UP)]);
+    $onlinePay = new OnlinePaymentController();
+    $r->get('/payments/add-funds', [$onlinePay, 'form'], [$role(Menu::CUSTOMER)]);
+    $r->post('/payments/add-funds', [$onlinePay, 'start'], [$role(Menu::CUSTOMER)]);
+    $r->get('/payments/online/paypal/return', [$onlinePay, 'paypalReturn'], [$role(Menu::CUSTOMER)]);
+    $r->get('/payments/online/paypal/cancel', [$onlinePay, 'paypalCancel'], [$role(Menu::CUSTOMER)]);
+    $r->get('/payments/online/stripe/return', [$onlinePay, 'stripeReturn'], [$role(Menu::CUSTOMER)]);
     // Ledger / invoices removed from UI — keep redirects for old bookmarks
     $r->get('/ledger', static fn () => Response::redirect(url('/payments')));
     $r->get('/ledger/{id}/reverse', static fn () => Response::redirect(url('/payments')));
@@ -413,6 +428,10 @@ $router->group('', ['auth', 'tenant', 'features', 'csrf'], function (Router $r) 
     $r->get('/settings/api', [$apiSettings, 'index'], [$STAFF]);
     $r->post('/settings/api/enable', [$apiSettings, 'enable'], [$STAFF]);
     $r->post('/settings/api/disable', [$apiSettings, 'disable'], [$STAFF]);
+
+    $paySettings = new PaymentSettingsController();
+    $r->get('/settings/payments', [$paySettings, 'edit'], [$STAFF]);
+    $r->post('/settings/payments', [$paySettings, 'update'], [$STAFF]);
 
     // Magnus scaffold modules (every remaining menu item)
     $r->get('/modules/{slug}', [new ModuleScaffoldController(), 'show'], [$STAFF]);

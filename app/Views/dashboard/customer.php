@@ -154,7 +154,7 @@ if ($lastCdrAt) {
         </div>
     </div>
     <div class="mc-pause-actions">
-        <a class="btn btn-primary btn-sm" href="<?= e(url('/payments')) ?>">Add funds</a>
+        <a class="btn btn-primary btn-sm" href="<?= e(url('/payments/add-funds')) ?>">Add funds</a>
         <a class="btn btn-outline-secondary btn-sm" href="<?= e(url('/sip-users')) ?>">View connection</a>
     </div>
 </div>
@@ -173,7 +173,7 @@ if ($lastCdrAt) {
         </div>
     </div>
     <div class="mc-pause-actions">
-        <a class="btn btn-warning btn-sm text-dark" href="<?= e(url('/payments')) ?>">Add funds</a>
+        <a class="btn btn-warning btn-sm text-dark" href="<?= e(url('/payments/add-funds')) ?>">Add funds</a>
         <a class="btn btn-outline-secondary btn-sm" href="<?= e(url('/sip-users')) ?>">View connection</a>
     </div>
 </div>
@@ -362,9 +362,9 @@ if ($lastCdrAt) {
                         <div class="mc-attn-title"><?= e((string) ($item['title'] ?? '')) ?></div>
                         <div class="mc-attn-body"><?= e((string) ($item['body'] ?? '')) ?></div>
                         <?php if (($item['level'] ?? '') === 'critical'): ?>
-                            <a class="btn btn-primary btn-sm mt-2" href="<?= e(url('/payments')) ?>">Add funds</a>
+                            <a class="btn btn-primary btn-sm mt-2" href="<?= e(url('/payments/add-funds')) ?>">Add funds</a>
                         <?php elseif (($item['level'] ?? '') === 'warn'): ?>
-                            <a class="btn btn-warning btn-sm text-dark mt-2" href="<?= e(url('/payments')) ?>">Add funds</a>
+                            <a class="btn btn-warning btn-sm text-dark mt-2" href="<?= e(url('/payments/add-funds')) ?>">Add funds</a>
                         <?php endif; ?>
                     </div>
                 <?php endforeach; ?>
