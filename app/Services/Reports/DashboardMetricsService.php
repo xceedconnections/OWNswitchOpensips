@@ -101,17 +101,29 @@ final class DashboardMetricsService
             'moneyMonth' => ['buy' => '0', 'sell' => '0', 'profit' => '0'],
         ];
         try {
-            if (!$this->tableExists('cdrs')) {
-                return $out;
-            }
-            [$tw, $tp] = $scope->where('owned', 'c');
             $tz = \Ownswitch\Support\Timezone::normalize($tz);
-            $todayStart = \Ownswitch\Support\Timezone::localMidnightUtc(\Ownswitch\Support\Timezone::today($tz), $tz);
-            $weekStart = \Ownswitch\Support\Timezone::startOfWeekUtc($tz);
-            $monthStart = \Ownswitch\Support\Timezone::startOfMonthUtc($tz);
-            $out['moneyToday'] = $this->money($tw, $tp, $todayStart);
-            $out['moneyWeek'] = $this->money($tw, $tp, $weekStart);
-            $out['moneyMonth'] = $this->money($tw, $tp, $monthStart);
+            $todayYmd = \Ownswitch\Support\Timezone::today($tz);
+            // Prefer report summaries so money survives CDR delete.
+            $out['moneyToday'] = $this->moneyFromSummary($scope, $todayYmd, $todayYmd);
+            $weekStartYmd = (new \DateTimeImmutable('now', new \DateTimeZone($tz)))
+                ->modify('monday this week')->format('Y-m-d');
+            $out['moneyWeek'] = $this->moneyFromSummary($scope, $weekStartYmd, $todayYmd);
+            $monthStartYmd = (new \DateTimeImmutable('now', new \DateTimeZone($tz)))
+                ->modify('first day of this month')->format('Y-m-d');
+            $out['moneyMonth'] = $this->moneyFromSummary($scope, $monthStartYmd, $todayYmd);
+
+            $needCdr = ((float) $out['moneyToday']['sell'] === 0.0)
+                && ((float) $out['moneyWeek']['sell'] === 0.0)
+                && ((float) $out['moneyMonth']['sell'] === 0.0);
+            if ($needCdr && $this->tableExists('cdrs')) {
+                [$tw, $tp] = $scope->where('owned', 'c');
+                $todayStart = \Ownswitch\Support\Timezone::localMidnightUtc($todayYmd, $tz);
+                $weekStart = \Ownswitch\Support\Timezone::startOfWeekUtc($tz);
+                $monthStart = \Ownswitch\Support\Timezone::startOfMonthUtc($tz);
+                $out['moneyToday'] = $this->money($tw, $tp, $todayStart);
+                $out['moneyWeek'] = $this->money($tw, $tp, $weekStart);
+                $out['moneyMonth'] = $this->money($tw, $tp, $monthStart);
+            }
         } catch (\Throwable $e) {
             error_log('[ownswitch] dashboard money pack: ' . $e->getMessage());
         }
@@ -152,7 +164,8 @@ final class DashboardMetricsService
     }
 
     /**
-     * Routing detail, daily usage, pace (heavier CDR work — load after charts).
+     * Routing detail, daily usage, pace.
+     * Daily usage / ASR / spend prefer cdr_summary_* so totals survive CDR delete.
      *
      * @return array<string,mixed>
      */
@@ -170,34 +183,45 @@ final class DashboardMetricsService
             'window60' => self::empty()['window60'],
         ];
         try {
+            $tz = \Ownswitch\Support\Timezone::normalize($tz);
+            $todayYmd = \Ownswitch\Support\Timezone::today($tz);
+            $yYmd = \Ownswitch\Support\Timezone::daysAgo($tz, 1);
+            $from7 = \Ownswitch\Support\Timezone::daysAgo($tz, 6);
+            $from30 = \Ownswitch\Support\Timezone::daysAgo($tz, 29);
+
+            // Prefer frozen report summaries (survive CDR purge).
+            $out['daily7'] = $this->dailyUsageFromSummary($scope, $from7, $todayYmd);
+            $sum7 = $this->summaryTotals($scope, $from7, $todayYmd);
+            $out['asr7'] = (string) ($sum7['asr'] ?? '0');
+            $out['spend30'] = $this->summaryTotals($scope, $from30, $todayYmd)['spend'];
+            $out['yesterday_pace'] = $this->summaryTotals($scope, $yYmd, $yYmd)['spend'];
+
+            $out['routes'] = $this->routeHealth($scope);
+
             if (!$this->tableExists('cdrs')) {
-                $out['routes'] = $this->routeHealth($scope);
                 return $out;
             }
             [$tw, $tp] = $scope->where('owned', 'c');
-            $tz = \Ownswitch\Support\Timezone::normalize($tz);
             $since60 = gmdate('Y-m-d H:i:s', time() - 3600);
             $since24 = gmdate('Y-m-d H:i:s', time() - 86400);
-            $todayStart = \Ownswitch\Support\Timezone::localMidnightUtc(\Ownswitch\Support\Timezone::today($tz), $tz);
-            $yYmd = \Ownswitch\Support\Timezone::daysAgo($tz, 1);
-            $yStart = \Ownswitch\Support\Timezone::localMidnightUtc($yYmd, $tz);
-            $yNow = (new \DateTimeImmutable('now', new \DateTimeZone($tz)))
-                ->modify('-1 day')
-                ->setTimezone(new \DateTimeZone('UTC'))
-                ->format('Y-m-d H:i:s');
-            $since7 = \Ownswitch\Support\Timezone::localMidnightUtc(\Ownswitch\Support\Timezone::daysAgo($tz, 6), $tz);
-            $since30 = \Ownswitch\Support\Timezone::localMidnightUtc(\Ownswitch\Support\Timezone::daysAgo($tz, 29), $tz);
+            $todayStart = \Ownswitch\Support\Timezone::localMidnightUtc($todayYmd, $tz);
 
-            $agg7 = $this->aggregate($tw, $tp, $since7);
-            $out['yesterday_pace'] = $this->aggregate($tw, $tp, $yStart, $yNow)['spend'];
-            $out['asr7'] = (string) ($agg7['asr'] ?? '0');
-            $out['spend30'] = $this->aggregate($tw, $tp, $since30)['spend'];
+            // Live windows still use CDRs when present; fall back already filled from summaries.
+            if ($out['daily7'] === []) {
+                $since7 = \Ownswitch\Support\Timezone::localMidnightUtc($from7, $tz);
+                $out['daily7'] = $this->dailyUsage($tw, $tp, $since7, $tz);
+            }
             $out['lastCdrAt'] = $this->lastCdrAt($tw, $tp);
-            $out['daily7'] = $this->dailyUsage($tw, $tp, $since7, $tz);
             $out['failed24'] = $this->failedBreakdown($tw, $tp, $since24);
-            $out['routes'] = $this->routeHealth($scope);
             $out['today'] = $this->aggregate($tw, $tp, $todayStart);
             $out['window60'] = $this->aggregate($tw, $tp, $since60);
+            // If today live CDR aggregate is empty but summaries have today, prefer summary spend/ASR.
+            if ((int) ($out['today']['attempts'] ?? 0) === 0) {
+                $todaySum = $this->summaryTotals($scope, $todayYmd, $todayYmd);
+                if ((int) ($todaySum['attempts'] ?? 0) > 0) {
+                    $out['today'] = $todaySum;
+                }
+            }
         } catch (\Throwable $e) {
             error_log('[ownswitch] dashboard reports: ' . $e->getMessage());
         }
@@ -252,6 +276,35 @@ final class DashboardMetricsService
         }
     }
 
+    /** @return array{buy:string,sell:string,profit:string} */
+    private function moneyFromSummary(TenantScope $scope, string $fromYmd, string $toYmd): array
+    {
+        $zero = ['buy' => '0', 'sell' => '0', 'profit' => '0'];
+        try {
+            [$table, $tenantSql, $tenantParams] = $this->summaryTable($scope);
+            if (!$this->tableExists($table)) {
+                return $zero;
+            }
+            $st = $this->pdo->prepare(
+                "SELECT COALESCE(SUM(s.buy),0) AS buy,
+                    COALESCE(SUM(s.sell),0) AS sell,
+                    COALESCE(SUM(s.profit),0) AS profit
+                 FROM {$table} s
+                 WHERE ({$tenantSql}) AND s.day >= ? AND s.day <= ?"
+            );
+            $st->execute([...$tenantParams, $fromYmd, $toYmd]);
+            $r = $st->fetch(PDO::FETCH_ASSOC) ?: [];
+            return [
+                'buy' => (string) ($r['buy'] ?? '0'),
+                'sell' => (string) ($r['sell'] ?? '0'),
+                'profit' => (string) ($r['profit'] ?? '0'),
+            ];
+        } catch (\Throwable $e) {
+            error_log('[ownswitch] moneyFromSummary: ' . $e->getMessage());
+            return $zero;
+        }
+    }
+
     private function countAttempts(string $tw, array $tp, string $from): int
     {
         $st = $this->pdo->prepare("SELECT COUNT(*) FROM cdrs c WHERE ({$tw}) AND c.setup_at >= ?");
@@ -302,6 +355,105 @@ final class DashboardMetricsService
             error_log('[ownswitch] trafficBuckets: ' . $e->getMessage());
             return [];
         }
+    }
+
+    /**
+     * Daily usage from frozen cdr_summary_* (same source as Reports → Summary per Day).
+     *
+     * @return list<array{day:string,attempts:int,answered:int,minutes:float,cost:string,asr:string}>
+     */
+    private function dailyUsageFromSummary(TenantScope $scope, string $fromYmd, string $toYmd): array
+    {
+        try {
+            if (!$this->tableExists('cdr_summary_day') && !$this->tableExists('cdr_summary_day_user')) {
+                return [];
+            }
+            [$table, $tenantSql, $tenantParams] = $this->summaryTable($scope);
+            if (!$this->tableExists($table)) {
+                return [];
+            }
+            $st = $this->pdo->prepare(
+                "SELECT s.day AS day,
+                    COALESCE(SUM(s.calls),0) AS attempts,
+                    COALESCE(SUM(s.answered),0) AS answered,
+                    COALESCE(SUM(s.session_time),0) AS session_s,
+                    COALESCE(SUM(s.sell),0) AS cost
+                 FROM {$table} s
+                 WHERE ({$tenantSql}) AND s.day >= ? AND s.day <= ?
+                 GROUP BY s.day
+                 ORDER BY s.day DESC
+                 LIMIT 7"
+            );
+            $st->execute([...$tenantParams, $fromYmd, $toYmd]);
+            $out = [];
+            foreach ($st->fetchAll(PDO::FETCH_ASSOC) ?: [] as $r) {
+                $a = (int) $r['attempts'];
+                $n = (int) $r['answered'];
+                $out[] = [
+                    'day' => (string) $r['day'],
+                    'attempts' => $a,
+                    'answered' => $n,
+                    'minutes' => round(((int) $r['session_s']) / 60, 1),
+                    'cost' => (string) $r['cost'],
+                    'asr' => AsrAcdService::compute($a, $n, (int) $r['session_s'])['asr'],
+                ];
+            }
+            return $out;
+        } catch (\Throwable $e) {
+            error_log('[ownswitch] dailyUsageFromSummary: ' . $e->getMessage());
+            return [];
+        }
+    }
+
+    /**
+     * Aggregate attempts/ASR/spend from summary tables for a local Y-m-d range.
+     *
+     * @return array{attempts:int,answered:int,seconds:int,spend:string,asr:string,acd:string,last_min?:int}
+     */
+    private function summaryTotals(TenantScope $scope, string $fromYmd, string $toYmd): array
+    {
+        $empty = AsrAcdService::compute(0, 0, 0) + ['spend' => '0'];
+        try {
+            [$table, $tenantSql, $tenantParams] = $this->summaryTable($scope);
+            if (!$this->tableExists($table)) {
+                return $empty;
+            }
+            $st = $this->pdo->prepare(
+                "SELECT COALESCE(SUM(s.calls),0) AS attempts,
+                    COALESCE(SUM(s.answered),0) AS answered,
+                    COALESCE(SUM(s.session_time),0) AS seconds,
+                    COALESCE(SUM(s.sell),0) AS spend
+                 FROM {$table} s
+                 WHERE ({$tenantSql}) AND s.day >= ? AND s.day <= ?"
+            );
+            $st->execute([...$tenantParams, $fromYmd, $toYmd]);
+            $r = $st->fetch(PDO::FETCH_ASSOC) ?: [];
+            $stats = AsrAcdService::compute((int) ($r['attempts'] ?? 0), (int) ($r['answered'] ?? 0), (int) ($r['seconds'] ?? 0));
+            return $stats + ['spend' => (string) ($r['spend'] ?? '0')];
+        } catch (\Throwable $e) {
+            error_log('[ownswitch] summaryTotals: ' . $e->getMessage());
+            return $empty;
+        }
+    }
+
+    /**
+     * Staff/global → cdr_summary_day; tenants → cdr_summary_day_user with scope filter.
+     *
+     * @return array{0:string,1:string,2:list<mixed>}
+     */
+    private function summaryTable(TenantScope $scope): array
+    {
+        if ($scope->isGlobal()) {
+            return ['cdr_summary_day', '1 = 1', []];
+        }
+        $p = 's.';
+        if ($scope->customerId !== null && ($scope->isCustomerRole() || $scope->role === 'reporter')) {
+            return ['cdr_summary_day_user', $p . 'customer_id = ?', [$scope->customerId]];
+        }
+        if ($scope->resellerId !== null && ($scope->role === 'reseller' || $scope->role === 'reporter')) {
+            return ['cdr_summary_day_user', $p . 'reseller_id = ?', [$scope->resellerId]];
+        }
+        return ['cdr_summary_day_user', '1 = 0', []];
     }
 
     /** @return list<array{day:string,attempts:int,answered:int,minutes:float,cost:string,asr:string}> */

@@ -112,7 +112,7 @@ $showRouting = feature_on('dash.admin.routing');
             <h2 class="os-widget-title">Daily usage · last 7 days</h2>
             <div class="d-flex gap-2">
                 <a class="small" href="<?= e(url('/reports/summary-day')) ?>">All usage</a>
-                <a class="small" href="<?= e(url('/cdrs')) ?>">Call log</a>
+                <a class="small" href="<?= e(url('/reports/summary-day-user')) ?>">By user</a>
             </div>
         </div>
         <?php if (!$daily): ?>
