@@ -133,13 +133,22 @@ EOF
   local keep_days="${OWNSWITCH_BACKUP_RETENTION_DAYS:-14}"
   find "$BACKUP_DIR" -maxdepth 1 -type f -name 'ownswitch-backup-*.tar.gz' -mtime +"${keep_days}" -delete 2>/dev/null || true
 
+  # After a good dump, drop MySQL binlogs older than 1 day (PITR not used; reclaim disk).
+  # MySQL also enforces binlog_expire_logs_seconds=86400; this makes reclaim immediate each day.
+  local binlog_purge_msg=""
+  if mysql -N -e "SET GLOBAL binlog_expire_logs_seconds=86400; PURGE BINARY LOGS BEFORE NOW() - INTERVAL 1 DAY;" >/dev/null 2>&1; then
+    binlog_purge_msg=" Binlogs older than 1 day purged."
+  else
+    binlog_purge_msg=" (binlog purge skipped — mysql root socket unavailable)."
+  fi
+
   local bytes
   bytes="$(stat -c %s "$archive" 2>/dev/null || wc -c <"$archive")"
   echo "ok=1"
   echo "file=$(basename "$archive")"
   echo "path=$archive"
   echo "bytes=$bytes"
-  echo "message=Backup created: $(basename "$archive") (${bytes} bytes)."
+  echo "message=Backup created: $(basename "$archive") (${bytes} bytes).${binlog_purge_msg}"
 }
 
 restore() {

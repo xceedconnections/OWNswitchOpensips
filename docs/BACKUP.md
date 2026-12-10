@@ -106,10 +106,12 @@ sudo ./deploy/install.sh --only 99
 
 ## Point-in-time recovery (optional / off by policy)
 
-Default MySQL config keeps binlogs only **1 day** (`binlog_expire_logs_seconds=86400`). Daily noon
-Asia/Karachi SQL dumps from Settings → Backup are the recovery path — restore the latest archive from
-the portal instead of replaying binlogs. If you still need PITR, raise expire seconds, ship binlogs
-off-host, and after restoring a dump:
+Default MySQL config keeps binlogs only **1 day** (`binlog_expire_logs_seconds=86400`). After each
+successful daily noon Asia/Karachi SQL dump, the backup helper also runs
+`PURGE BINARY LOGS BEFORE NOW() - INTERVAL 1 DAY` so disk is reclaimed immediately (MySQL’s expire
+setting alone only drops files as they age past the window). Settings → Backup dumps are the recovery
+path — restore the latest archive from the portal instead of replaying binlogs. If you still need PITR,
+raise expire seconds, ship binlogs off-host, and after restoring a dump:
 
 ```bash
 sudo mysqlbinlog --start-datetime="2026-01-01 00:00:00" --stop-datetime="2026-01-01 12:34:00" /path/to/binlog.00000N | sudo mysql -uroot

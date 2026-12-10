@@ -34,7 +34,8 @@ $fmtBytes = static function (int $n): string {
         (same archives as Backup now). Stored under <span class="os-mono"><?= e((string) ($status['backup_dir'] ?? '/var/lib/ownswitch/backups')) ?></span>
         · <?= e((string) ($status['count'] ?? count($backups))) ?> kept on disk (older than 14 days pruned).
         Each backup includes portal MySQL, OpenSIPS MySQL (when configured), and <span class="os-mono">ownswitch.env</span>.
-        Point-in-time recovery / long binlog retention is not required — restore from this list if something goes wrong.
+        Point-in-time recovery is not required — restore from this list if something goes wrong.
+        After each daily backup, MySQL binary logs older than 1 day are purged automatically to reclaim disk.
     </div>
 <?php endif; ?>
 

@@ -51,6 +51,14 @@ else
   echo "WARN: systemd unit templates missing — timer not installed"
 fi
 
+# Persist 1-day binlog expire across MySQL restarts (template default; daily purge also runs after backup).
+CNF=/etc/mysql/mysql.conf.d/99-ownswitch.cnf
+if [[ -f "$CNF" ]] && grep -q 'binlog_expire_logs_seconds' "$CNF"; then
+  sed -i 's/^binlog_expire_logs_seconds[[:space:]]*=.*/binlog_expire_logs_seconds = 86400/' "$CNF"
+  echo "OK: $CNF binlog_expire_logs_seconds=86400"
+fi
+mysql -e "SET GLOBAL binlog_expire_logs_seconds=86400;" >/dev/null 2>&1 || true
+
 echo "OK: /usr/local/sbin/ownswitch-backup"
 echo "OK: sudoers ownswitch-backup"
 echo "OK: /var/lib/ownswitch/backups"
