@@ -13,7 +13,7 @@ use Ownswitch\Services\System\SystemToolsService;
 
 final class SystemToolsController extends BaseController
 {
-    private const TABS = ['disk', 'restart', 'api', 'cron'];
+    private const TABS = ['disk', 'restart', 'api', 'cron', 'wipe'];
 
     public function index(Request $r, array $p = []): Response
     {
@@ -26,6 +26,14 @@ final class SystemToolsController extends BaseController
         $cron = $tools->cronStatus();
         $restart = (new RestartService())->status();
         $apiEnabled = (new DesktopApiGate($this->db()))->isEnabled();
+        $wipeStatus = [];
+        if ($tab === 'wipe') {
+            try {
+                $wipeStatus = (new \Ownswitch\Services\Reports\CallSummaryRollupService($this->db()))->wipeStatus();
+            } catch (\Throwable) {
+                $wipeStatus = [];
+            }
+        }
 
         return $this->view('settings/system_tools', [
             'title' => 'System Tools',
@@ -39,7 +47,44 @@ final class SystemToolsController extends BaseController
             'reportIntervalMin' => (int) ($cron['report_interval_min'] ?? 5),
             'restartStatus' => $restart,
             'apiEnabled' => $apiEnabled,
+            'wipeStatus' => $wipeStatus,
+            'wipeJustDone' => (string) $r->query('wiped', '') === '1',
         ]);
+    }
+
+    public function wipeReports(Request $r, array $p = []): Response
+    {
+        $confirm = trim((string) $r->input('confirm', ''));
+        if (strtoupper($confirm) !== 'WIPE') {
+            return $this->redirect(
+                $r,
+                '/settings/system-tools?tab=wipe',
+                'Type WIPE in the confirmation box to clear report summaries.',
+                'danger'
+            );
+        }
+        try {
+            @set_time_limit(0);
+            $res = (new \Ownswitch\Services\Reports\CallSummaryRollupService($this->db()))->wipeAllReports();
+            try {
+                $this->audit($r, 'system_tools_wipe_reports', 'cdr_summary', null, null, $res['cleared'] ?? []);
+            } catch (\Throwable) {
+            }
+            return $this->redirect(
+                $r,
+                '/settings/system-tools?tab=wipe&wiped=1',
+                $res['detail'],
+                'success'
+            );
+        } catch (\Throwable $e) {
+            error_log('[ownswitch] wipe reports: ' . $e->getMessage());
+            return $this->redirect(
+                $r,
+                '/settings/system-tools?tab=wipe',
+                'Wipe failed: ' . mb_substr($e->getMessage(), 0, 300),
+                'danger'
+            );
+        }
     }
 
     public function diskClean(Request $r, array $p = []): Response

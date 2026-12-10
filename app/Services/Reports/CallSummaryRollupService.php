@@ -8,10 +8,12 @@ use Ownswitch\Services\Settings\SettingsService;
 use PDO;
 
 /**
- * Magnus-style frozen daily CDR summaries.
+ * Magnus-style CDR report summaries.
  *
- * Open days (today + yesterday in system TZ) are recomputed from live cdrs.
- * Older days are written once and left alone so deleting CDRs does not wipe reports.
+ * Every CDR is applied into cdr_summary_* at most once (cdr_summary_applied).
+ * Apply happens on ingest, before CDR delete, and on the scheduled rollup —
+ * so deleting CDRs (even seconds after a call) cannot erase report totals.
+ * Open-day cron no longer wipes summaries from live CDRs.
  */
 final class CallSummaryRollupService
 {
@@ -19,47 +21,42 @@ final class CallSummaryRollupService
     {
     }
 
-    /** @return array{days:list<string>,wrote:int,skipped_frozen:int,tz:string} */
+    /** @return array{days:list<string>,wrote:int,skipped_frozen:int,tz:string,applied:int} */
     public function rollup(?\DateTimeImmutable $from = null, ?\DateTimeImmutable $to = null, bool $force = false): array
     {
+        $this->ensureAppliedTable();
         $tzName = (new SettingsService($this->pdo))->get('system_timezone', 'UTC') ?: 'UTC';
         $tzName = \Ownswitch\Support\Timezone::normalize((string) $tzName);
-        $tz = new \DateTimeZone($tzName);
-        $nowLocal = new \DateTimeImmutable('now', $tz);
-        $openDays = [
-            $nowLocal->format('Y-m-d'),
-            $nowLocal->modify('-1 day')->format('Y-m-d'),
-        ];
 
-        if ($from === null || $to === null) {
-            // Default: refresh open days + backfill any missing historical days that still have CDRs.
-            $days = $this->daysNeedingWork($tz, $openDays);
-        } else {
-            $days = $this->enumerateDays($from->setTimezone($tz), $to->setTimezone($tz));
-        }
+        // Primary path: apply every CDR that is not yet in report summaries.
+        $applied = $this->applyPending(20000);
 
         $wrote = 0;
         $skipped = 0;
-        foreach ($days as $day) {
-            $isOpen = in_array($day, $openDays, true);
-            // Locked days (frozen before CDR purge) never recompute from live CDRs.
-            if (!$force && $this->dayLocked($day)) {
-                $skipped++;
-                continue;
-            }
-            if (!$force && !$isOpen && $this->dayFrozen($day)) {
-                $skipped++;
-                continue;
-            }
-            if ($this->rollupDay($day, $tzName)) {
-                $wrote++;
+        $days = [];
+
+        // --force: rebuild named range from live CDRs (admin/ops only). Skips locked unless force.
+        if ($force && $from !== null && $to !== null) {
+            $tz = new \DateTimeZone($tzName);
+            $days = $this->enumerateDays($from->setTimezone($tz), $to->setTimezone($tz));
+            foreach ($days as $day) {
+                if ($this->rollupDay($day, $tzName)) {
+                    $wrote++;
+                    $this->markDayCdrsApplied($day, $tzName);
+                }
             }
         }
 
         $this->setMeta('last_rollup_at', gmdate('Y-m-d H:i:s'));
         $this->setMeta('rollup_tz', $tzName);
 
-        return ['days' => $days, 'wrote' => $wrote, 'skipped_frozen' => $skipped, 'tz' => $tzName];
+        return [
+            'days' => $days,
+            'wrote' => $wrote,
+            'skipped_frozen' => $skipped,
+            'tz' => $tzName,
+            'applied' => $applied,
+        ];
     }
 
     /** Last successful rollup timestamp (UTC), or empty. */
@@ -75,10 +72,124 @@ final class CallSummaryRollupService
     }
 
     /**
-     * Snapshot local days into report summaries, then lock them so a later open-day
-     * refresh cannot wipe totals after CDRs are deleted.
+     * Apply one CDR into report summaries immediately (ingest path).
+     * Idempotent — safe to call on duplicates.
+     */
+    public function applyCdrId(int $cdrId): bool
+    {
+        if ($cdrId <= 0) {
+            return false;
+        }
+        $this->ensureAppliedTable();
+        return $this->applyCdrIds([$cdrId]) > 0;
+    }
+
+    /**
+     * Apply many CDRs into summaries (delete-before-purge + cron).
      *
-     * @param list<string> $days Y-m-d in system timezone
+     * @param list<int> $cdrIds
+     */
+    public function applyCdrIds(array $cdrIds): int
+    {
+        $this->ensureAppliedTable();
+        $cdrIds = array_values(array_unique(array_filter(array_map('intval', $cdrIds), static fn ($i) => $i > 0)));
+        if ($cdrIds === []) {
+            return 0;
+        }
+        $tzName = (new SettingsService($this->pdo))->get('system_timezone', 'UTC') ?: 'UTC';
+        $tzName = \Ownswitch\Support\Timezone::normalize((string) $tzName);
+        $tz = new \DateTimeZone($tzName);
+        $n = 0;
+        foreach (array_chunk($cdrIds, 200) as $chunk) {
+            $ph = implode(',', array_fill(0, count($chunk), '?'));
+            $st = $this->pdo->prepare(
+                "SELECT c.* FROM cdrs c
+                 LEFT JOIN cdr_summary_applied a ON a.cdr_id = c.id
+                 WHERE c.id IN ({$ph}) AND a.cdr_id IS NULL"
+            );
+            $st->execute($chunk);
+            foreach ($st->fetchAll(PDO::FETCH_ASSOC) ?: [] as $row) {
+                if ($this->applyRow($row, $tz)) {
+                    $n++;
+                }
+            }
+        }
+        if ($n > 0) {
+            $this->setMeta('last_rollup_at', gmdate('Y-m-d H:i:s'));
+            $this->setMeta('rollup_tz', $tzName);
+        }
+        return $n;
+    }
+
+    /** Apply up to $limit CDRs that are still missing from report summaries. */
+    public function applyPending(int $limit = 10000): int
+    {
+        $this->ensureAppliedTable();
+        $limit = max(1, min(50000, $limit));
+        $st = $this->pdo->query(
+            "SELECT c.id FROM cdrs c
+             LEFT JOIN cdr_summary_applied a ON a.cdr_id = c.id
+             WHERE a.cdr_id IS NULL
+             ORDER BY c.id ASC
+             LIMIT " . (int) $limit
+        );
+        $ids = array_map('intval', $st->fetchAll(PDO::FETCH_COLUMN) ?: []);
+        return $this->applyCdrIds($ids);
+    }
+
+    /**
+     * Ensure CDRs about to be deleted are already in reports, then lock those days
+     * so a later full rebuild cannot drop them.
+     *
+     * @param list<int> $cdrIds
+     * @return array{wrote:int,locked:int,tz:string,applied:int}
+     */
+    public function freezeDaysForCdrIds(array $cdrIds): array
+    {
+        $cdrIds = array_values(array_unique(array_filter(array_map('intval', $cdrIds), static fn ($i) => $i > 0)));
+        if ($cdrIds === []) {
+            return ['wrote' => 0, 'locked' => 0, 'tz' => '', 'applied' => 0];
+        }
+        $tzName = (new SettingsService($this->pdo))->get('system_timezone', 'UTC') ?: 'UTC';
+        $tzName = \Ownswitch\Support\Timezone::normalize((string) $tzName);
+        $tz = new \DateTimeZone($tzName);
+
+        $applied = $this->applyCdrIds($cdrIds);
+
+        $ph = implode(',', array_fill(0, count($cdrIds), '?'));
+        // Prefer day from applied ledger (covers CDRs already applied earlier); fall back to live setup_at.
+        $days = [];
+        try {
+            $st = $this->pdo->prepare("SELECT DISTINCT day FROM cdr_summary_applied WHERE cdr_id IN ({$ph})");
+            $st->execute($cdrIds);
+            foreach ($st->fetchAll(PDO::FETCH_COLUMN) ?: [] as $d) {
+                $days[] = (string) $d;
+            }
+        } catch (\Throwable) {
+        }
+        $st = $this->pdo->prepare("SELECT setup_at FROM cdrs WHERE id IN ({$ph})");
+        $st->execute($cdrIds);
+        foreach ($st->fetchAll(PDO::FETCH_COLUMN) ?: [] as $setup) {
+            try {
+                $days[] = (new \DateTimeImmutable((string) $setup, new \DateTimeZone('UTC')))
+                    ->setTimezone($tz)
+                    ->format('Y-m-d');
+            } catch (\Throwable) {
+            }
+        }
+        $days = array_values(array_unique(array_filter($days)));
+        foreach ($days as $day) {
+            $this->lockDay($day);
+        }
+        if ($days !== []) {
+            $this->setMeta('last_rollup_at', gmdate('Y-m-d H:i:s'));
+            $this->setMeta('rollup_tz', $tzName);
+        }
+        return ['wrote' => 0, 'locked' => count($days), 'tz' => $tzName, 'applied' => $applied];
+    }
+
+    /**
+     * @param list<string> $days
      * @return array{wrote:int,locked:int,tz:string}
      */
     public function freezeDaysBeforePurge(array $days): array
@@ -89,44 +200,338 @@ final class CallSummaryRollupService
             static fn ($d) => preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) $d) ? (string) $d : '',
             $days
         ))));
-        sort($days);
-        $wrote = 0;
+        // Apply any still-live CDRs for those days, then lock (do not wipe existing summaries).
         foreach ($days as $day) {
-            if ($this->rollupDay($day, $tzName)) {
-                $wrote++;
-            }
+            [$fromUtc, $toUtc] = \Ownswitch\Support\Timezone::localDayRangeToUtc($day, $day, $tzName);
+            $st = $this->pdo->prepare(
+                "SELECT c.id FROM cdrs c
+                 LEFT JOIN cdr_summary_applied a ON a.cdr_id = c.id
+                 WHERE c.setup_at >= ? AND c.setup_at < ? AND a.cdr_id IS NULL"
+            );
+            $st->execute([$fromUtc, $toUtc]);
+            $this->applyCdrIds(array_map('intval', $st->fetchAll(PDO::FETCH_COLUMN) ?: []));
             $this->lockDay($day);
         }
         if ($days !== []) {
             $this->setMeta('last_rollup_at', gmdate('Y-m-d H:i:s'));
             $this->setMeta('rollup_tz', $tzName);
         }
-        return ['wrote' => $wrote, 'locked' => count($days), 'tz' => $tzName];
+        return ['wrote' => 0, 'locked' => count($days), 'tz' => $tzName];
     }
 
-    /** @param list<int> $cdrIds */
-    public function freezeDaysForCdrIds(array $cdrIds): array
+    /**
+     * Wipe all report summary data (fresh switch look). Does not touch CDRs, recordings, billing, or audit.
+     *
+     * @return array{ok:bool,detail:string,cleared:array<string,int>}
+     */
+    public function wipeAllReports(): array
     {
-        $cdrIds = array_values(array_unique(array_filter(array_map('intval', $cdrIds), static fn ($i) => $i > 0)));
-        if ($cdrIds === []) {
-            return ['wrote' => 0, 'locked' => 0, 'tz' => ''];
-        }
-        $tzName = (new SettingsService($this->pdo))->get('system_timezone', 'UTC') ?: 'UTC';
-        $tzName = \Ownswitch\Support\Timezone::normalize((string) $tzName);
-        $ph = implode(',', array_fill(0, count($cdrIds), '?'));
-        $st = $this->pdo->prepare("SELECT setup_at FROM cdrs WHERE id IN ({$ph})");
-        $st->execute($cdrIds);
-        $days = [];
-        $tz = new \DateTimeZone($tzName);
-        foreach ($st->fetchAll(PDO::FETCH_COLUMN) ?: [] as $setup) {
+        $this->ensureAppliedTable();
+        $cleared = [];
+        $tables = [
+            'cdr_summary_day',
+            'cdr_summary_day_user',
+            'cdr_summary_day_trunk',
+            'cdr_summary_day_destination',
+            'cdr_summary_day_sip',
+            'cdr_summary_applied',
+            'stats_hourly',
+            'stats_daily',
+        ];
+        foreach ($tables as $t) {
             try {
-                $days[] = (new \DateTimeImmutable((string) $setup, new \DateTimeZone('UTC')))
-                    ->setTimezone($tz)
-                    ->format('Y-m-d');
+                $n = (int) $this->pdo->query('SELECT COUNT(*) FROM `' . str_replace('`', '', $t) . '`')->fetchColumn();
+                $this->pdo->exec('DELETE FROM `' . str_replace('`', '', $t) . '`');
+                $cleared[$t] = $n;
+            } catch (\Throwable) {
+                $cleared[$t] = 0;
+            }
+        }
+        try {
+            $this->pdo->exec("DELETE FROM cdr_summary_meta WHERE k LIKE 'locked_day:%' OR k IN ('last_rollup_at','rollup_tz')");
+        } catch (\Throwable) {
+        }
+        $this->setMeta('last_wipe_at', gmdate('Y-m-d H:i:s'));
+        $total = array_sum($cleared);
+        return [
+            'ok' => true,
+            'detail' => 'Reports wiped (' . $total . ' summary row(s)). CDRs and call logs were not deleted.',
+            'cleared' => $cleared,
+        ];
+    }
+
+    /** @return array{summary_days:int,applied:int,locked_days:int,last_rollup:string,last_wipe:string} */
+    public function wipeStatus(): array
+    {
+        $this->ensureAppliedTable();
+        $summaryDays = 0;
+        $applied = 0;
+        $locked = 0;
+        try {
+            $summaryDays = (int) $this->pdo->query('SELECT COUNT(*) FROM cdr_summary_day')->fetchColumn();
+        } catch (\Throwable) {
+        }
+        try {
+            $applied = (int) $this->pdo->query('SELECT COUNT(*) FROM cdr_summary_applied')->fetchColumn();
+        } catch (\Throwable) {
+        }
+        try {
+            $locked = (int) $this->pdo->query("SELECT COUNT(*) FROM cdr_summary_meta WHERE k LIKE 'locked_day:%' AND v = '1'")->fetchColumn();
+        } catch (\Throwable) {
+        }
+        $lastWipe = '';
+        try {
+            $st = $this->pdo->prepare('SELECT v FROM cdr_summary_meta WHERE k = ? LIMIT 1');
+            $st->execute(['last_wipe_at']);
+            $lastWipe = (string) ($st->fetchColumn() ?: '');
+        } catch (\Throwable) {
+        }
+        return [
+            'summary_days' => $summaryDays,
+            'applied' => $applied,
+            'locked_days' => $locked,
+            'last_rollup' => $this->lastRollupAt(),
+            'last_wipe' => $lastWipe,
+        ];
+    }
+
+    /** @param array<string,mixed> $row */
+    private function applyRow(array $row, \DateTimeZone $tz): bool
+    {
+        $id = (int) ($row['id'] ?? 0);
+        if ($id <= 0) {
+            return false;
+        }
+        $setup = (string) ($row['setup_at'] ?? '');
+        if ($setup === '') {
+            return false;
+        }
+        try {
+            $day = (new \DateTimeImmutable($setup, new \DateTimeZone('UTC')))->setTimezone($tz)->format('Y-m-d');
+        } catch (\Throwable) {
+            return false;
+        }
+
+        $claim = $this->pdo->prepare(
+            'INSERT IGNORE INTO cdr_summary_applied (cdr_id, day) VALUES (?,?)'
+        );
+        $claim->execute([$id, $day]);
+        if ($claim->rowCount() === 0) {
+            return false; // already applied
+        }
+
+        $answered = ((string) ($row['disposition'] ?? '') === 'ANSWERED' && (int) ($row['duration_actual'] ?? 0) > 0) ? 1 : 0;
+        $session = $answered ? (int) ($row['duration_actual'] ?? 0) : 0;
+        $sell = (string) ($row['customer_charge'] ?? '0');
+        $buy = (string) ($row['carrier_cost'] ?? '0');
+        $profit = (string) ($row['gross_margin'] ?? '0');
+        if ($profit === '' || $profit === '0') {
+            try {
+                $profit = bcsub($sell, $buy, 6);
+            } catch (\Throwable) {
+                $profit = '0';
+            }
+        }
+        $pddMs = 0;
+        $pddCount = 0;
+        if ($answered && !empty($row['answer_at']) && !empty($row['setup_at'])) {
+            try {
+                $a = new \DateTimeImmutable((string) $row['answer_at'], new \DateTimeZone('UTC'));
+                $s = new \DateTimeImmutable((string) $row['setup_at'], new \DateTimeZone('UTC'));
+                $pddMs = max(0, (int) round(($a->getTimestamp() - $s->getTimestamp()) * 1000
+                    + ((int) $a->format('v') - (int) $s->format('v'))));
+                $pddCount = 1;
+            } catch (\Throwable) {
+                $pddMs = 0;
+                $pddCount = 0;
+            }
+        }
+
+        $this->pdo->prepare(
+            'INSERT INTO cdr_summary_day
+             (day, calls, answered, failed, session_time, sell, buy, profit, pdd_sum_ms, pdd_count, pdd_p50_ms, pdd_p95_ms)
+             VALUES (?,?,?,?,?,?,?,?,?,?,0,0)
+             ON DUPLICATE KEY UPDATE
+               calls = calls + VALUES(calls),
+               answered = answered + VALUES(answered),
+               failed = failed + VALUES(failed),
+               session_time = session_time + VALUES(session_time),
+               sell = sell + VALUES(sell),
+               buy = buy + VALUES(buy),
+               profit = profit + VALUES(profit),
+               pdd_sum_ms = pdd_sum_ms + VALUES(pdd_sum_ms),
+               pdd_count = pdd_count + VALUES(pdd_count)'
+        )->execute([
+            $day, 1, $answered, 1 - $answered, $session, $sell, $buy, $profit, $pddMs, $pddCount,
+        ]);
+
+        $customerId = (int) ($row['customer_id'] ?? 0);
+        $resellerId = (int) ($row['reseller_id'] ?? 0);
+        $dimUser = $this->userLabel($row);
+        $this->pdo->prepare(
+            'INSERT INTO cdr_summary_day_user
+             (day, customer_id, reseller_id, dim_label, calls, answered, failed, session_time, sell, buy, profit, pdd_sum_ms, pdd_count)
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+             ON DUPLICATE KEY UPDATE
+               reseller_id = VALUES(reseller_id),
+               dim_label = VALUES(dim_label),
+               calls = calls + VALUES(calls),
+               answered = answered + VALUES(answered),
+               failed = failed + VALUES(failed),
+               session_time = session_time + VALUES(session_time),
+               sell = sell + VALUES(sell),
+               buy = buy + VALUES(buy),
+               profit = profit + VALUES(profit),
+               pdd_sum_ms = pdd_sum_ms + VALUES(pdd_sum_ms),
+               pdd_count = pdd_count + VALUES(pdd_count)'
+        )->execute([
+            $day, $customerId, $resellerId, $dimUser, 1, $answered, 1 - $answered, $session, $sell, $buy, $profit, $pddMs, $pddCount,
+        ]);
+
+        $trunkId = (int) ($row['carrier_trunk_id'] ?? 0);
+        $dimTrunk = $this->trunkLabel($row);
+        $this->pdo->prepare(
+            'INSERT INTO cdr_summary_day_trunk
+             (day, trunk_id, dim_label, calls, answered, failed, session_time, sell, buy, profit, pdd_sum_ms, pdd_count)
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+             ON DUPLICATE KEY UPDATE
+               dim_label = VALUES(dim_label),
+               calls = calls + VALUES(calls),
+               answered = answered + VALUES(answered),
+               failed = failed + VALUES(failed),
+               session_time = session_time + VALUES(session_time),
+               sell = sell + VALUES(sell),
+               buy = buy + VALUES(buy),
+               profit = profit + VALUES(profit),
+               pdd_sum_ms = pdd_sum_ms + VALUES(pdd_sum_ms),
+               pdd_count = pdd_count + VALUES(pdd_count)'
+        )->execute([
+            $day, $trunkId, $dimTrunk, 1, $answered, 1 - $answered, $session, $sell, $buy, $profit, $pddMs, $pddCount,
+        ]);
+
+        $dstKey = mb_substr((string) ($row['dst_prefix'] ?? ''), 0, 32);
+        $dimDst = $dstKey !== '' ? $dstKey : '(unknown)';
+        try {
+            if ($dstKey !== '') {
+                $p = $this->pdo->prepare('SELECT destination FROM prefixes WHERE prefix = ? LIMIT 1');
+                $p->execute([$dstKey]);
+                $lab = trim((string) ($p->fetchColumn() ?: ''));
+                if ($lab !== '') {
+                    $dimDst = $lab;
+                }
+            }
+        } catch (\Throwable) {
+        }
+        $this->pdo->prepare(
+            'INSERT INTO cdr_summary_day_destination
+             (day, customer_id, reseller_id, dst_key, dim_label, calls, answered, failed, session_time, sell, buy, profit)
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+             ON DUPLICATE KEY UPDATE
+               reseller_id = VALUES(reseller_id),
+               dim_label = VALUES(dim_label),
+               calls = calls + VALUES(calls),
+               answered = answered + VALUES(answered),
+               failed = failed + VALUES(failed),
+               session_time = session_time + VALUES(session_time),
+               sell = sell + VALUES(sell),
+               buy = buy + VALUES(buy),
+               profit = profit + VALUES(profit)'
+        )->execute([
+            $day, $customerId, $resellerId, $dstKey, mb_substr($dimDst, 0, 191),
+            1, $answered, 1 - $answered, $session, $sell, $buy, $profit,
+        ]);
+
+        $sipCode = (int) ($row['sip_response'] ?? 0);
+        $this->pdo->prepare(
+            'INSERT INTO cdr_summary_day_sip (day, customer_id, reseller_id, sip_code, calls)
+             VALUES (?,?,?,?,1)
+             ON DUPLICATE KEY UPDATE calls = calls + 1'
+        )->execute([$day, $customerId, $resellerId, $sipCode]);
+
+        return true;
+    }
+
+    /** @param array<string,mixed> $row */
+    private function userLabel(array $row): string
+    {
+        $cid = (int) ($row['customer_id'] ?? 0);
+        if ($cid > 0) {
+            try {
+                $st = $this->pdo->prepare('SELECT name FROM customers WHERE id = ? LIMIT 1');
+                $st->execute([$cid]);
+                $n = trim((string) ($st->fetchColumn() ?: ''));
+                if ($n !== '') {
+                    return mb_substr($n, 0, 191);
+                }
             } catch (\Throwable) {
             }
         }
-        return $this->freezeDaysBeforePurge($days);
+        $sid = (int) ($row['sip_account_id'] ?? 0);
+        if ($sid > 0) {
+            try {
+                $st = $this->pdo->prepare('SELECT username FROM sip_accounts WHERE id = ? LIMIT 1');
+                $st->execute([$sid]);
+                $n = trim((string) ($st->fetchColumn() ?: ''));
+                if ($n !== '') {
+                    return mb_substr($n, 0, 191);
+                }
+            } catch (\Throwable) {
+            }
+        }
+        $src = trim((string) ($row['src'] ?? ''));
+        if ($src !== '') {
+            return mb_substr('SIP ' . $src, 0, 191);
+        }
+        return '(unattributed)';
+    }
+
+    /** @param array<string,mixed> $row */
+    private function trunkLabel(array $row): string
+    {
+        $tid = (int) ($row['carrier_trunk_id'] ?? 0);
+        if ($tid > 0) {
+            try {
+                $st = $this->pdo->prepare('SELECT name FROM carrier_trunks WHERE id = ? LIMIT 1');
+                $st->execute([$tid]);
+                $n = trim((string) ($st->fetchColumn() ?: ''));
+                if ($n !== '') {
+                    return mb_substr($n, 0, 191);
+                }
+            } catch (\Throwable) {
+            }
+            return 'Trunk #' . $tid;
+        }
+        return '(none)';
+    }
+
+    private function markDayCdrsApplied(string $day, string $tzName): void
+    {
+        [$fromUtc, $toUtc] = \Ownswitch\Support\Timezone::localDayRangeToUtc($day, $day, $tzName);
+        $this->pdo->prepare(
+            'INSERT IGNORE INTO cdr_summary_applied (cdr_id, day)
+             SELECT id, ? FROM cdrs WHERE setup_at >= ? AND setup_at < ?'
+        )->execute([$day, $fromUtc, $toUtc]);
+    }
+
+    private function ensureAppliedTable(): void
+    {
+        static $ready = false;
+        if ($ready) {
+            return;
+        }
+        try {
+            $this->pdo->exec(
+                'CREATE TABLE IF NOT EXISTS cdr_summary_applied (
+                    cdr_id BIGINT UNSIGNED NOT NULL PRIMARY KEY,
+                    day DATE NOT NULL,
+                    applied_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+                    KEY ix_csa_day (day)
+                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
+            );
+            $ready = true;
+        } catch (\Throwable $e) {
+            error_log('[ownswitch] cdr_summary_applied ensure: ' . $e->getMessage());
+        }
     }
 
     private function dayLocked(string $day): bool
@@ -145,26 +550,6 @@ final class CallSummaryRollupService
         $this->setMeta('locked_day:' . $day, '1');
     }
 
-    /** @param list<string> $openDays @return list<string> */
-    private function daysNeedingWork(\DateTimeZone $tz, array $openDays): array
-    {
-        $days = $openDays;
-        // Backfill any historical local days that still have CDRs and are not frozen yet.
-        $range = $this->pdo->query('SELECT MIN(setup_at) AS a, MAX(setup_at) AS b FROM cdrs')->fetch(PDO::FETCH_ASSOC) ?: [];
-        if (!empty($range['a']) && !empty($range['b'])) {
-            $from = (new \DateTimeImmutable((string) $range['a'], new \DateTimeZone('UTC')))->setTimezone($tz);
-            $to = (new \DateTimeImmutable((string) $range['b'], new \DateTimeZone('UTC')))->setTimezone($tz);
-            foreach ($this->enumerateDays($from, $to) as $d) {
-                if (!$this->dayFrozen($d) || in_array($d, $openDays, true)) {
-                    $days[] = $d;
-                }
-            }
-        }
-        $days = array_values(array_unique($days));
-        sort($days);
-        return $days;
-    }
-
     /** @return list<string> */
     private function enumerateDays(\DateTimeImmutable $from, \DateTimeImmutable $to): array
     {
@@ -181,13 +566,6 @@ final class CallSummaryRollupService
         return $out;
     }
 
-    private function dayFrozen(string $day): bool
-    {
-        $st = $this->pdo->prepare('SELECT 1 FROM cdr_summary_day WHERE day = ? LIMIT 1');
-        $st->execute([$day]);
-        return (bool) $st->fetchColumn();
-    }
-
     private function rollupDay(string $day, string $tzName): bool
     {
         [$fromUtc, $toUtc] = \Ownswitch\Support\Timezone::localDayRangeToUtc($day, $day, $tzName);
@@ -202,15 +580,10 @@ final class CallSummaryRollupService
                 THEN TIMESTAMPDIFF(MICROSECOND, setup_at, answer_at) / 1000 ELSE 0 END), 0) AS pdd_sum_ms,
             SUM(CASE WHEN answer_at IS NOT NULL AND disposition = 'ANSWERED' THEN 1 ELSE 0 END) AS pdd_count";
 
-        // Totals
-        $st = $this->pdo->prepare(
-            "SELECT {$metrics} FROM cdrs WHERE setup_at >= ? AND setup_at < ?"
-        );
+        $st = $this->pdo->prepare("SELECT {$metrics} FROM cdrs WHERE setup_at >= ? AND setup_at < ?");
         $st->execute([$fromUtc, $toUtc]);
         $tot = $st->fetch(PDO::FETCH_ASSOC) ?: [];
         $calls = (int) ($tot['calls'] ?? 0);
-        // If open/forced day has zero CDRs, still upsert zeros only when forcing open-day refresh;
-        // for historical backfill with no rows, skip creating empty frozen day.
         $p50 = 0.0;
         $p95 = 0.0;
         if ((int) ($tot['pdd_count'] ?? 0) > 0) {
@@ -222,9 +595,9 @@ final class CallSummaryRollupService
         $this->pdo->prepare('DELETE FROM cdr_summary_day_trunk WHERE day = ?')->execute([$day]);
         $this->pdo->prepare('DELETE FROM cdr_summary_day_destination WHERE day = ?')->execute([$day]);
         $this->pdo->prepare('DELETE FROM cdr_summary_day_sip WHERE day = ?')->execute([$day]);
+        $this->pdo->prepare('DELETE FROM cdr_summary_applied WHERE day = ?')->execute([$day]);
 
         if ($calls === 0) {
-            // Keep empty open-day placeholder so UI can show zeros; historical empty = no row.
             return false;
         }
 
@@ -234,21 +607,12 @@ final class CallSummaryRollupService
              (day, calls, answered, failed, session_time, sell, buy, profit, pdd_sum_ms, pdd_count, pdd_p50_ms, pdd_p95_ms)
              VALUES (?,?,?,?,?,?,?,?,?,?,?,?)'
         )->execute([
-            $day,
-            $calls,
-            $answered,
-            max(0, $calls - $answered),
+            $day, $calls, $answered, max(0, $calls - $answered),
             (int) ($tot['session_time'] ?? 0),
-            (string) ($tot['sell'] ?? '0'),
-            (string) ($tot['buy'] ?? '0'),
-            (string) ($tot['profit'] ?? '0'),
-            (int) round((float) ($tot['pdd_sum_ms'] ?? 0)),
-            (int) ($tot['pdd_count'] ?? 0),
-            $p50,
-            $p95,
+            (string) ($tot['sell'] ?? '0'), (string) ($tot['buy'] ?? '0'), (string) ($tot['profit'] ?? '0'),
+            (int) round((float) ($tot['pdd_sum_ms'] ?? 0)), (int) ($tot['pdd_count'] ?? 0), $p50, $p95,
         ]);
 
-        // Per user (freeze label)
         $userSql = "SELECT COALESCE(customer_id, 0) AS customer_id,
                            COALESCE(MAX(reseller_id), 0) AS reseller_id,
                            MAX(COALESCE(NULLIF((SELECT name FROM customers cu WHERE cu.id = c.customer_id), ''),
@@ -256,8 +620,7 @@ final class CallSummaryRollupService
                                         CONCAT('SIP ', NULLIF(c.src, '')),
                                         '(unattributed)')) AS dim_label,
                            {$metrics}
-                    FROM cdrs c
-                    WHERE setup_at >= ? AND setup_at < ?
+                    FROM cdrs c WHERE setup_at >= ? AND setup_at < ?
                     GROUP BY COALESCE(customer_id, 0)";
         $ust = $this->pdo->prepare($userSql);
         $ust->execute([$fromUtc, $toUtc]);
@@ -270,35 +633,19 @@ final class CallSummaryRollupService
             $c = (int) $r['calls'];
             $a = (int) $r['answered'];
             $uins->execute([
-                $day,
-                (int) $r['customer_id'],
-                (int) $r['reseller_id'],
-                mb_substr((string) $r['dim_label'], 0, 191),
-                $c,
-                $a,
-                max(0, $c - $a),
-                (int) $r['session_time'],
-                (string) $r['sell'],
-                (string) $r['buy'],
-                (string) $r['profit'],
-                (int) round((float) $r['pdd_sum_ms']),
-                (int) $r['pdd_count'],
+                $day, (int) $r['customer_id'], (int) $r['reseller_id'], mb_substr((string) $r['dim_label'], 0, 191),
+                $c, $a, max(0, $c - $a), (int) $r['session_time'],
+                (string) $r['sell'], (string) $r['buy'], (string) $r['profit'],
+                (int) round((float) $r['pdd_sum_ms']), (int) $r['pdd_count'],
             ]);
         }
 
-        // Per trunk (freeze label)
         $trunkLabel = "COALESCE(
             NULLIF((SELECT name FROM carrier_trunks t WHERE t.id = c.carrier_trunk_id), ''),
-            (SELECT ct.name FROM carrier_trunks ct
-              WHERE c.sip_trace LIKE CONCAT('%OpenSIPS drouting gateway/gw-', ct.id, '/%')
-              ORDER BY ct.id ASC LIMIT 1),
             IF(c.carrier_trunk_id IS NULL, '(none)', CONCAT('Trunk #', c.carrier_trunk_id))
         )";
-        $trunkSql = "SELECT COALESCE(carrier_trunk_id, 0) AS trunk_id,
-                            MAX({$trunkLabel}) AS dim_label,
-                            {$metrics}
-                     FROM cdrs c
-                     WHERE setup_at >= ? AND setup_at < ?
+        $trunkSql = "SELECT COALESCE(carrier_trunk_id, 0) AS trunk_id, MAX({$trunkLabel}) AS dim_label, {$metrics}
+                     FROM cdrs c WHERE setup_at >= ? AND setup_at < ?
                      GROUP BY COALESCE(carrier_trunk_id, 0)";
         $tst = $this->pdo->prepare($trunkSql);
         $tst->execute([$fromUtc, $toUtc]);
@@ -311,31 +658,20 @@ final class CallSummaryRollupService
             $c = (int) $r['calls'];
             $a = (int) $r['answered'];
             $tins->execute([
-                $day,
-                (int) $r['trunk_id'],
-                mb_substr((string) $r['dim_label'], 0, 191),
-                $c,
-                $a,
-                max(0, $c - $a),
-                (int) $r['session_time'],
-                (string) $r['sell'],
-                (string) $r['buy'],
-                (string) $r['profit'],
-                (int) round((float) $r['pdd_sum_ms']),
-                (int) $r['pdd_count'],
+                $day, (int) $r['trunk_id'], mb_substr((string) $r['dim_label'], 0, 191),
+                $c, $a, max(0, $c - $a), (int) $r['session_time'],
+                (string) $r['sell'], (string) $r['buy'], (string) $r['profit'],
+                (int) round((float) $r['pdd_sum_ms']), (int) $r['pdd_count'],
             ]);
         }
 
-        // Per destination (+ customer for tenancy)
         $dstSql = "SELECT COALESCE(customer_id, 0) AS customer_id,
                           COALESCE(MAX(reseller_id), 0) AS reseller_id,
                           COALESCE(NULLIF(dst_prefix, ''), '') AS dst_key,
                           MAX(COALESCE(NULLIF((SELECT destination FROM prefixes p WHERE p.prefix = c.dst_prefix LIMIT 1), ''),
-                                       NULLIF(dst_prefix, ''),
-                                       '(unknown)')) AS dim_label,
+                                       NULLIF(dst_prefix, ''), '(unknown)')) AS dim_label,
                           {$metrics}
-                   FROM cdrs c
-                   WHERE setup_at >= ? AND setup_at < ?
+                   FROM cdrs c WHERE setup_at >= ? AND setup_at < ?
                    GROUP BY COALESCE(customer_id, 0), COALESCE(NULLIF(dst_prefix, ''), '')";
         $dst = $this->pdo->prepare($dstSql);
         $dst->execute([$fromUtc, $toUtc]);
@@ -348,29 +684,17 @@ final class CallSummaryRollupService
             $c = (int) $r['calls'];
             $a = (int) $r['answered'];
             $dins->execute([
-                $day,
-                (int) $r['customer_id'],
-                (int) $r['reseller_id'],
-                mb_substr((string) $r['dst_key'], 0, 32),
-                mb_substr((string) $r['dim_label'], 0, 191),
-                $c,
-                $a,
-                max(0, $c - $a),
-                (int) $r['session_time'],
-                (string) $r['sell'],
-                (string) $r['buy'],
-                (string) $r['profit'],
+                $day, (int) $r['customer_id'], (int) $r['reseller_id'],
+                mb_substr((string) $r['dst_key'], 0, 32), mb_substr((string) $r['dim_label'], 0, 191),
+                $c, $a, max(0, $c - $a), (int) $r['session_time'],
+                (string) $r['sell'], (string) $r['buy'], (string) $r['profit'],
             ]);
         }
 
-        // SIP codes
         $sip = $this->pdo->prepare(
-            "SELECT COALESCE(customer_id, 0) AS customer_id,
-                    COALESCE(reseller_id, 0) AS reseller_id,
-                    COALESCE(sip_response, 0) AS sip_code,
-                    COUNT(*) AS calls
-             FROM cdrs
-             WHERE setup_at >= ? AND setup_at < ?
+            "SELECT COALESCE(customer_id, 0) AS customer_id, COALESCE(reseller_id, 0) AS reseller_id,
+                    COALESCE(sip_response, 0) AS sip_code, COUNT(*) AS calls
+             FROM cdrs WHERE setup_at >= ? AND setup_at < ?
              GROUP BY customer_id, reseller_id, sip_code"
         );
         $sip->execute([$fromUtc, $toUtc]);
@@ -378,13 +702,7 @@ final class CallSummaryRollupService
             'INSERT INTO cdr_summary_day_sip (day, customer_id, reseller_id, sip_code, calls) VALUES (?,?,?,?,?)'
         );
         foreach ($sip->fetchAll(PDO::FETCH_ASSOC) as $r) {
-            $sins->execute([
-                $day,
-                (int) $r['customer_id'],
-                (int) $r['reseller_id'],
-                (int) $r['sip_code'],
-                (int) $r['calls'],
-            ]);
+            $sins->execute([$day, (int) $r['customer_id'], (int) $r['reseller_id'], (int) $r['sip_code'], (int) $r['calls']]);
         }
 
         return true;
@@ -398,8 +716,7 @@ final class CallSummaryRollupService
              FROM cdrs
              WHERE setup_at >= ? AND setup_at < ?
                AND answer_at IS NOT NULL AND disposition = 'ANSWERED'
-             ORDER BY pdd_ms ASC
-             LIMIT 20000"
+             ORDER BY pdd_ms ASC LIMIT 20000"
         );
         $st->execute([$fromUtc, $toUtc]);
         $vals = array_map(static fn ($r) => (float) $r['pdd_ms'], $st->fetchAll(PDO::FETCH_ASSOC) ?: []);

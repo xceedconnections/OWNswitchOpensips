@@ -230,6 +230,13 @@ final class CdrIngestService
             }
         }
 
+        // Immediate report apply so Summary/PDD/SIP never miss a call (even if CDR is deleted before cron).
+        try {
+            (new \Ownswitch\Services\Reports\CallSummaryRollupService($this->pdo))->applyCdrId($id);
+        } catch (\Throwable $e) {
+            error_log('[ownswitch] report apply on ingest: ' . $e->getMessage());
+        }
+
         return ['status' => 'ingested', 'id' => $id, 'settlement' => (string) $row['settlement_status'], 'discrepancy' => $discrepancy];
     }
 

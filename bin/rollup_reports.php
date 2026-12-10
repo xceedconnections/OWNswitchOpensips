@@ -49,7 +49,8 @@ if ($from !== null && $to !== null && $from > $to) {
 try {
     $r = (new CallSummaryRollupService($pdo))->rollup($from, $to, (bool) $o['force']);
     echo sprintf(
-        "CDR report summaries: wrote=%d skipped_frozen=%d tz=%s days=%d\n",
+        "CDR report summaries: applied=%d wrote=%d skipped_frozen=%d tz=%s days=%d\n",
+        (int) ($r['applied'] ?? 0),
         $r['wrote'],
         $r['skipped_frozen'],
         $r['tz'],

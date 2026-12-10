@@ -1,6 +1,8 @@
 <?php
 /** @var string $tab @var bool $helper @var array $diskStatus @var bool $diskJustCleaned @var string $diskFreed @var array $cron @var array $restartStatus @var bool $apiEnabled */
-$tab = in_array(($tab ?? 'disk'), ['disk', 'restart', 'api', 'cron'], true) ? $tab : 'disk';
+$tab = in_array(($tab ?? 'disk'), ['disk', 'restart', 'api', 'cron', 'wipe'], true) ? $tab : 'disk';
+$wipeStatus = is_array($wipeStatus ?? null) ? $wipeStatus : [];
+$wipeJustDone = !empty($wipeJustDone);
 $s = is_array($diskStatus ?? null) ? $diskStatus : [];
 $diskJustCleaned = !empty($diskJustCleaned);
 $diskFreed = (string) ($diskFreed ?? '');
@@ -63,6 +65,7 @@ sudo bash /opt/ownswitch-src/deploy/install-disk-clean-helper.sh</pre>
         'restart' => ['Restart', 'bi-arrow-repeat'],
         'api' => ['API', 'bi-plugin'],
         'cron' => ['Cron', 'bi-clock-history'],
+        'wipe' => ['Wipe Reports', 'bi-eraser'],
     ];
     foreach ($tabs as $id => [$label, $icon]):
         $active = $tab === $id;
@@ -250,7 +253,7 @@ sudo bash /opt/ownswitch-src/deploy/install-disk-clean-helper.sh</pre>
         </ul>
     </div>
 
-<?php else: /* cron */ ?>
+<?php elseif ($tab === 'cron'): ?>
     <div class="os-panel p-0 mb-3">
         <div class="p-3 border-bottom">
             <h2 class="h6 mb-0">Scheduled jobs</h2>
@@ -427,5 +430,59 @@ sudo bash /opt/ownswitch-src/deploy/install-disk-clean-helper.sh</pre>
                 <td class="os-mono"><?= e((string) ($binlog['file_count'] ?? '0')) ?></td>
             </tr>
         </table>
+    </div>
+
+<?php elseif ($tab === 'wipe'): ?>
+    <?php if ($wipeJustDone): ?>
+        <div class="alert alert-success">Report summaries were wiped. Call History (CDRs) and recordings are unchanged.</div>
+    <?php endif; ?>
+    <div class="row g-3 mb-3">
+        <div class="col-md-4">
+            <div class="os-panel p-3 h-100">
+                <div class="small text-muted">Summary days</div>
+                <div class="fs-5 fw-semibold"><?= e(number_format((int) ($wipeStatus['summary_days'] ?? 0))) ?></div>
+            </div>
+        </div>
+        <div class="col-md-4">
+            <div class="os-panel p-3 h-100">
+                <div class="small text-muted">CDRs applied to reports</div>
+                <div class="fs-5 fw-semibold"><?= e(number_format((int) ($wipeStatus['applied'] ?? 0))) ?></div>
+            </div>
+        </div>
+        <div class="col-md-4">
+            <div class="os-panel p-3 h-100">
+                <div class="small text-muted">Locked report days</div>
+                <div class="fs-5 fw-semibold"><?= e(number_format((int) ($wipeStatus['locked_days'] ?? 0))) ?></div>
+            </div>
+        </div>
+    </div>
+    <div class="os-panel p-3">
+        <h2 class="h6 mb-2">Wipe all reports</h2>
+        <p class="small text-muted mb-3">
+            Clears Summary / PDD / SIP report totals (and legacy stats) so the switch looks like no calls were ever reported.
+            <strong>Does not delete CDRs, Call History, recordings, billing ledger, or audit logs.</strong>
+            New calls will fill reports again automatically (on ingest and on the Cron rollup).
+        </p>
+        <?php if (($wipeStatus['last_rollup'] ?? '') !== ''): ?>
+            <p class="small text-muted mb-2">Last report sync: <span class="os-mono"><?= e((string) $wipeStatus['last_rollup']) ?></span> UTC</p>
+        <?php endif; ?>
+        <?php if (($wipeStatus['last_wipe'] ?? '') !== ''): ?>
+            <p class="small text-muted mb-3">Last wipe: <span class="os-mono"><?= e((string) $wipeStatus['last_wipe']) ?></span> UTC</p>
+        <?php endif; ?>
+        <form method="post" action="<?= e(url('/settings/system-tools/wipe-reports')) ?>"
+              data-confirm="Wipe ALL report summaries? CDRs will stay. Type WIPE to confirm on the form.">
+            <?= csrf_field() ?>
+            <div class="row g-2 align-items-end" style="max-width:28rem">
+                <div class="col-sm-7">
+                    <label class="form-label small mb-1" for="confirm_wipe">Type <strong>WIPE</strong> to confirm</label>
+                    <input class="form-control" type="text" id="confirm_wipe" name="confirm" autocomplete="off" required placeholder="WIPE">
+                </div>
+                <div class="col-sm-5">
+                    <button type="submit" class="btn btn-outline-danger w-100" data-once>
+                        <i class="bi bi-eraser me-1"></i>Wipe reports
+                    </button>
+                </div>
+            </div>
+        </form>
     </div>
 <?php endif; ?>
