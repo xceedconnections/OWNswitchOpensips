@@ -245,11 +245,14 @@ final class UserAccessController extends BaseController
         $svc = new UserAccessService($this->db());
         $selected = array_fill_keys($selectedKeys, true);
         $groups = [];
-        foreach ($svc->assignableCatalog($manager) as $key => [$label, $audience, $path, $group]) {
+        foreach ($svc->assignableCatalog($manager) as $key => $meta) {
+            [$label, $audience, $path, $group] = $meta;
+            $parent = $meta[4] ?? null;
             $groups[$group][] = [
                 'key' => $key,
                 'label' => $label,
                 'path' => $path,
+                'parent' => is_string($parent) && $parent !== '' ? $parent : null,
                 'enabled' => isset($selected[$key]),
             ];
         }

@@ -68,7 +68,11 @@ sudo bash /opt/ownswitch-src/deploy/install-disk-clean-helper.sh</pre>
         'firewall' => ['Firewall', 'bi-bricks'],
         'wipe' => ['Wipe Reports', 'bi-eraser'],
     ];
+    $allowedTabs = is_array($allowedTabs ?? null) ? $allowedTabs : array_keys($tabs);
     foreach ($tabs as $id => [$label, $icon]):
+        if (!in_array($id, $allowedTabs, true)) {
+            continue;
+        }
         $active = $tab === $id;
         ?>
         <li class="nav-item" role="presentation">

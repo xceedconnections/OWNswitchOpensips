@@ -171,14 +171,28 @@ final class Menu
             }
         }
 
+        $features = null;
+        try {
+            $features = new \Ownswitch\Services\Access\FeatureVisibilityService(\Ownswitch\App::db());
+        } catch (\Throwable) {
+            $features = null;
+        }
+
         $out = [];
         $seen = [];
-        $push = static function (array $row) use (&$out, &$seen, $allowed, $sectionOf): void {
+        $push = static function (array $row) use (&$out, &$seen, $allowed, $sectionOf, $features, $user): void {
             $path = (string) ($row['path'] ?? '');
             // Allow /page?tab=… when the base menu path is permitted (tabs are not separate menu rows).
             $basePath = (string) (strtok($path, '?') ?: $path);
             if ($path === '' || $basePath === '' || empty($allowed[$basePath])) {
                 return;
+            }
+            if ($features !== null && str_contains($path, '?')) {
+                $qs = [];
+                parse_str((string) (parse_url($path, PHP_URL_QUERY) ?? ''), $qs);
+                if (!$features->pathAllowed($user, $basePath, is_array($qs) ? $qs : [])) {
+                    return;
+                }
             }
             $title = trim((string) ($row['title'] ?? ''));
             if ($title === '') {

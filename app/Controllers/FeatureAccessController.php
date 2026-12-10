@@ -21,12 +21,15 @@ final class FeatureAccessController extends BaseController
         $svc->ensureSchemaAndVendor();
         $flags = $svc->flags();
         $groups = [];
-        foreach (FeatureVisibilityService::catalog() as $key => [$label, $audience, $path, $group]) {
+        foreach (FeatureVisibilityService::catalog() as $key => $meta) {
+            [$label, $audience, $path, $group] = $meta;
+            $parent = $meta[4] ?? null;
             $groups[$group][] = [
                 'key' => $key,
                 'label' => $label,
                 'audience' => $audience,
                 'path' => $path,
+                'parent' => is_string($parent) && $parent !== '' ? $parent : null,
                 'enabled' => !empty($flags[$key]),
             ];
         }

@@ -3,7 +3,7 @@
  * @var ?array $existing
  * @var array $errors
  * @var array $values
- * @var array<string, list<array{key:string,label:string,path:?string,enabled:bool}>> $featureGroups
+ * @var array<string, list<array{key:string,label:string,path:?string,parent:?string,enabled:bool}>> $featureGroups
  * @var bool|null $canWrite
  * @var bool|null $showFeatureGrants
  * @var bool|null $canDelete
@@ -81,7 +81,7 @@ $action = $isEdit
 
     <?php if ($showFeatureGrants): ?>
     <div class="os-form-section-kicker mb-2">Allowed menus</div>
-    <p class="small text-muted mb-3">Only features you can use (and that Access has enabled) appear here. Unchecked menus are hidden and blocked by URL.</p>
+    <p class="small text-muted mb-3">Only features you can use (and that Access has enabled) appear here. Nested tab rows (e.g. System Tools → Firewall) can be granted individually. Unchecked items are hidden and blocked by URL.</p>
 
     <?php if ($featureGroups === []): ?>
         <div class="alert alert-warning">No assignable menus are available. Ask the vendor to enable features under Settings → Access.</div>
@@ -97,13 +97,20 @@ $action = $isEdit
                     <table class="table table-sm mb-0 os-table">
                         <thead><tr><th style="width:3rem">On</th><th>Menu</th><th>Path</th></tr></thead>
                         <tbody>
-                        <?php foreach ($items as $it): ?>
+                        <?php foreach ($items as $it):
+                            $isTab = !empty($it['parent']);
+                            ?>
                             <tr>
                                 <td>
                                     <input type="checkbox" class="form-check-input" name="features[<?= e($it['key']) ?>]" value="1"
                                         <?= !empty($it['enabled']) ? ' checked' : '' ?> data-feat-toggle<?= $viewOnly ? ' disabled' : '' ?>>
                                 </td>
-                                <td><?= e($it['label']) ?></td>
+                                <td>
+                                    <?php if ($isTab): ?>
+                                        <span class="text-muted me-1">↳</span><span class="small text-muted">Tab ·</span>
+                                    <?php endif; ?>
+                                    <?= e($it['label']) ?>
+                                </td>
                                 <td class="os-mono small text-muted"><?= e((string) ($it['path'] ?? '—')) ?></td>
                             </tr>
                         <?php endforeach; ?>

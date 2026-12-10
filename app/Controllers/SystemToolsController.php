@@ -6,6 +6,7 @@ namespace Ownswitch\Controllers;
 
 use Ownswitch\Http\Request;
 use Ownswitch\Http\Response;
+use Ownswitch\Services\Access\FeatureVisibilityService;
 use Ownswitch\Services\Desktop\DesktopApiGate;
 use Ownswitch\Services\System\DiskCleanService;
 use Ownswitch\Services\System\RestartService;
@@ -17,10 +18,27 @@ final class SystemToolsController extends BaseController
 
     public function index(Request $r, array $p = []): Response
     {
-        $tab = strtolower(trim((string) $r->query('tab', 'disk')));
-        if (!in_array($tab, self::TABS, true)) {
-            $tab = 'disk';
+        $features = new FeatureVisibilityService($this->db());
+        $user = $this->user($r);
+        $allowedTabs = $features->allowedSystemToolsTabs($user);
+        if ($allowedTabs === []) {
+            return $this->forbidden('403 Forbidden — System Tools is disabled for your account.');
         }
+
+        $tab = strtolower(trim((string) $r->query('tab', '')));
+        if ($tab === '' || !in_array($tab, self::TABS, true) || !in_array($tab, $allowedTabs, true)) {
+            $fallback = $allowedTabs[0];
+            if ($tab !== '' && $tab !== $fallback) {
+                return $this->redirect(
+                    $r,
+                    '/settings/system-tools?tab=' . rawurlencode($fallback),
+                    'That System Tools tab is not available for your account.',
+                    'warning'
+                );
+            }
+            $tab = $fallback;
+        }
+
         $tools = new SystemToolsService();
         $diskSvc = new DiskCleanService();
         $viewerTz = $this->userTimezone($r);
@@ -43,6 +61,7 @@ final class SystemToolsController extends BaseController
         return $this->view('settings/system_tools', [
             'title' => 'System Tools',
             'tab' => $tab,
+            'allowedTabs' => $allowedTabs,
             'helper' => $tools->helperInstalled(),
             'diskStatus' => $diskSvc->status(),
             'diskJustCleaned' => (string) $r->query('cleaned', '') === '1',

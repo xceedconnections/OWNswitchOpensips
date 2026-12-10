@@ -1,6 +1,6 @@
 <?php
 /**
- * @var array<string, list<array{key:string,label:string,audience:string,path:?string,enabled:bool}>> $groups
+ * @var array<string, list<array{key:string,label:string,audience:string,path:?string,parent:?string,enabled:bool}>> $groups
  * @var string $vendorName
  * @var string $activeTab
  */
@@ -52,14 +52,66 @@ foreach ($byKey as $key => $it) {
     }
     $seen[$rowId] = true;
     $userMeta = ($userKey !== null && isset($byKey[$userKey])) ? $byKey[$userKey] : null;
+    $parent = $it['parent'] ?? null;
     $unified[(string) $it['group']][] = [
         'label' => (string) $it['label'],
         'path' => $it['path'] ?? ($userMeta['path'] ?? null),
+        'parent' => is_string($parent) && $parent !== '' ? $parent : null,
         'adminKey' => $adminKey,
         'userKey' => $userKey,
         'adminEnabled' => $adminKey !== null ? !empty($byKey[$adminKey]['enabled']) : false,
         'userEnabled' => $userKey !== null && isset($byKey[$userKey]) ? !empty($byKey[$userKey]['enabled']) : false,
     ];
+}
+
+// Keep nested tabs directly under their parent page within each group.
+foreach ($unified as $group => $items) {
+    $children = [];
+    foreach ($items as $row) {
+        $parent = $row['parent'] ?? null;
+        if (is_string($parent) && $parent !== '') {
+            $children[$parent][] = $row;
+        }
+    }
+    $ordered = [];
+    $placed = [];
+    foreach ($items as $row) {
+        $key = (string) ($row['adminKey'] ?? $row['userKey'] ?? '');
+        $parent = $row['parent'] ?? null;
+        if (is_string($parent) && $parent !== '') {
+            continue;
+        }
+        if ($key !== '' && isset($placed[$key])) {
+            continue;
+        }
+        $ordered[] = $row;
+        if ($key !== '') {
+            $placed[$key] = true;
+        }
+        foreach ($children[$key] ?? [] as $child) {
+            $ck = (string) ($child['adminKey'] ?? $child['userKey'] ?? '');
+            if ($ck !== '' && isset($placed[$ck])) {
+                continue;
+            }
+            $ordered[] = $child;
+            if ($ck !== '') {
+                $placed[$ck] = true;
+            }
+        }
+    }
+    foreach ($children as $childRows) {
+        foreach ($childRows as $child) {
+            $ck = (string) ($child['adminKey'] ?? $child['userKey'] ?? '');
+            if ($ck !== '' && isset($placed[$ck])) {
+                continue;
+            }
+            $ordered[] = $child;
+            if ($ck !== '') {
+                $placed[$ck] = true;
+            }
+        }
+    }
+    $unified[$group] = $ordered;
 }
 
 // Ensure customer-only groups still appear under a clear group name on both tabs.
@@ -109,18 +161,23 @@ $renderMatrix = static function (array $matrix, string $tabKey) use ($activeTab)
                                 $featKey = $it[$keyField] ?? null;
                                 $enabled = !empty($it[$enabledField]);
                                 $hasKey = is_string($featKey) && $featKey !== '';
+                                $isTab = !empty($it['parent']);
                                 ?>
                                 <tr<?= $hasKey ? '' : ' class="table-secondary"' ?>>
                                     <td>
                                         <?php if ($hasKey): ?>
                                             <input type="checkbox" class="form-check-input" name="features[<?= e($featKey) ?>]" value="1"
                                                 <?= $enabled ? ' checked' : '' ?>
-                                                data-feat-toggle data-feat-tab="<?= e($tabKey) ?>">
+                                                data-feat-toggle data-feat-tab="<?= e($tabKey) ?>"
+                                                <?= $isTab ? ' data-feat-parent="' . e((string) $it['parent']) . '"' : '' ?>>
                                         <?php else: ?>
                                             <input type="checkbox" class="form-check-input" disabled title="Not available for this group" aria-label="Not available for this group">
                                         <?php endif; ?>
                                     </td>
                                     <td>
+                                        <?php if ($isTab): ?>
+                                            <span class="text-muted me-1">↳</span><span class="small text-muted">Tab ·</span>
+                                        <?php endif; ?>
                                         <?= e($it['label']) ?>
                                         <?php if (!$hasKey): ?>
                                             <span class="small text-muted ms-1">(not for this group)</span>
@@ -154,7 +211,7 @@ $renderMatrix = static function (array $matrix, string $tabKey) use ($activeTab)
     <div class="os-report-filters mb-0">
         <div class="os-report-filters-head">
             <div class="os-form-section-kicker">Visibility matrix</div>
-            <p class="os-form-section-lead mb-0">Uncheck an option to hide it from that group. Direct URLs are blocked too. Admins can further restrict their sub-users under Settings → User Access. Saving keeps both tabs.</p>
+            <p class="os-form-section-lead mb-0">Uncheck an option to hide it from that group. Nested <strong>Tab</strong> rows (e.g. System Tools → Firewall) can be allowed one-by-one. Direct URLs are blocked too. Admins can further restrict sub-users under Settings → User Access. Saving keeps both tabs.</p>
         </div>
         <div class="d-flex flex-wrap gap-2">
             <button type="submit" class="btn btn-primary btn-sm" data-once><i class="bi bi-check2 me-1"></i>Save visibility</button>

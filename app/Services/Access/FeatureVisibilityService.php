@@ -33,11 +33,22 @@ final class FeatureVisibilityService
     {
     }
 
+    /** System Tools page tabs → feature keys (sub-menu toggles under Access). */
+    public const SYSTEM_TOOLS_TABS = [
+        'disk' => 'menu.settings.system_tools.disk',
+        'restart' => 'menu.settings.system_tools.restart',
+        'api' => 'menu.settings.system_tools.api',
+        'cron' => 'menu.settings.system_tools.cron',
+        'firewall' => 'menu.settings.system_tools.firewall',
+        'wipe' => 'menu.settings.system_tools.wipe',
+    ];
+
     /**
      * Catalog of toggleable features.
-     * Each entry: key => [label, audience(admin|customer), path_prefix|null, group]
+     * Each entry: key => [label, audience(admin|customer), path_prefix|null, group, parentKey|null]
+     * parentKey nests a row under another menu (e.g. System Tools → Firewall tab).
      *
-     * @return array<string, array{0:string,1:string,2:?string,3:string}>
+     * @return array<string, array{0:string,1:string,2:?string,3:string,4?:?string}>
      */
     public static function catalog(): array
     {
@@ -91,12 +102,14 @@ final class FeatureVisibilityService
             'menu.settings.cli' => ['CLI Restriction', 'admin', '/cli-restrictions', 'Settings'],
             'menu.settings.callerid' => ['CallerID', 'admin', '/callerid-groups', 'Settings'],
             'menu.settings.dnc' => ['DNC', 'admin', '/dnc', 'Settings'],
-            'menu.settings.firewall' => ['Firewall', 'admin', '/settings/system-tools?tab=firewall', 'Settings'],
             'menu.settings.system_tools' => ['System Tools', 'admin', '/settings/system-tools', 'Settings'],
-            'menu.settings.disk_clean' => ['Disk Clean (legacy)', 'admin', '/settings/disk-clean', 'Settings'],
-            'menu.settings.restart' => ['Restart (legacy)', 'admin', '/settings/restart', 'Settings'],
+            'menu.settings.system_tools.disk' => ['Disk Clean', 'admin', '/settings/system-tools?tab=disk', 'Settings', 'menu.settings.system_tools'],
+            'menu.settings.system_tools.restart' => ['Restart', 'admin', '/settings/system-tools?tab=restart', 'Settings', 'menu.settings.system_tools'],
+            'menu.settings.system_tools.api' => ['API', 'admin', '/settings/system-tools?tab=api', 'Settings', 'menu.settings.system_tools'],
+            'menu.settings.system_tools.cron' => ['Cron', 'admin', '/settings/system-tools?tab=cron', 'Settings', 'menu.settings.system_tools'],
+            'menu.settings.system_tools.firewall' => ['Firewall', 'admin', '/settings/system-tools?tab=firewall', 'Settings', 'menu.settings.system_tools'],
+            'menu.settings.system_tools.wipe' => ['Wipe Reports', 'admin', '/settings/system-tools?tab=wipe', 'Settings', 'menu.settings.system_tools'],
             'menu.settings.backup' => ['Backup/Restore', 'admin', '/settings/backup', 'Settings'],
-            'menu.settings.api' => ['API (legacy)', 'admin', '/settings/api', 'Settings'],
             'menu.settings.version' => ['Update', 'admin', '/settings/version', 'Settings'],
             'menu.settings.system_status' => ['System Status', 'admin', '/system/status', 'Settings'],
             'menu.settings.user_access' => ['User Access', 'admin', '/settings/user-access', 'Settings'],
@@ -187,17 +200,56 @@ final class FeatureVisibilityService
             '/cli-restrictions' => 'menu.settings.cli',
             '/callerid-groups' => 'menu.settings.callerid',
             '/dnc' => 'menu.settings.dnc',
-            '/settings/firewall' => 'menu.settings.firewall',
+            '/settings/firewall' => 'menu.settings.system_tools.firewall',
             '/settings/system-tools' => 'menu.settings.system_tools',
-            '/settings/disk-clean' => 'menu.settings.system_tools',
-            '/settings/restart' => 'menu.settings.system_tools',
+            '/settings/disk-clean' => 'menu.settings.system_tools.disk',
+            '/settings/restart' => 'menu.settings.system_tools.restart',
             '/settings/backup' => 'menu.settings.backup',
-            '/settings/api' => 'menu.settings.system_tools',
+            '/settings/api' => 'menu.settings.system_tools.api',
             '/settings/payments' => 'menu.settings.payments',
             '/settings/version' => 'menu.settings.version',
             '/system/status' => 'menu.settings.system_status',
             '/settings/user-access' => 'menu.settings.user_access',
         ];
+    }
+
+    /**
+     * Action / sub-paths that belong to a specific System Tools tab (POST helpers, legacy URLs).
+     *
+     * @return array<string, string> path prefix => feature key
+     */
+    public static function systemToolsActionMap(): array
+    {
+        return [
+            '/settings/system-tools/disk-clean' => 'menu.settings.system_tools.disk',
+            '/settings/system-tools/cron' => 'menu.settings.system_tools.cron',
+            '/settings/system-tools/wipe-reports' => 'menu.settings.system_tools.wipe',
+            '/settings/firewall' => 'menu.settings.system_tools.firewall',
+            '/settings/disk-clean' => 'menu.settings.system_tools.disk',
+            '/settings/restart' => 'menu.settings.system_tools.restart',
+            '/settings/api' => 'menu.settings.system_tools.api',
+        ];
+    }
+
+    /** @return list<string> */
+    public function allowedSystemToolsTabs(?array $user): array
+    {
+        if (!self::isVendorUser($user) && !$this->canSee($user, 'menu.settings.system_tools')) {
+            return [];
+        }
+        $out = [];
+        foreach (self::SYSTEM_TOOLS_TABS as $tab => $key) {
+            if ($this->canSee($user, $key)) {
+                $out[] = $tab;
+            }
+        }
+        return $out;
+    }
+
+    public function firstAllowedSystemToolsTab(?array $user): ?string
+    {
+        $tabs = $this->allowedSystemToolsTabs($user);
+        return $tabs[0] ?? null;
     }
 
     /** Pages only the vendor operator may open (Access matrix). Not assignable to admins. */
@@ -292,6 +344,34 @@ final class FeatureVisibilityService
                      ) AS x
                    )"
             );
+            // Carry prior flat toggles into System Tools tab keys.
+            $tabMigrations = [
+                'menu.settings.system_tools.firewall' => ['menu.settings.firewall'],
+                'menu.settings.system_tools.disk' => ['menu.settings.disk_clean'],
+                'menu.settings.system_tools.restart' => ['menu.settings.restart'],
+                'menu.settings.system_tools.api' => ['menu.settings.api'],
+            ];
+            foreach ($tabMigrations as $newKey => $oldKeys) {
+                $pdo = $this->pdo;
+                $in = implode(',', array_map(static fn ($k) => $pdo->quote($k), $oldKeys));
+                $pdo->exec(
+                    "UPDATE feature_visibility fv
+                     SET fv.enabled = (
+                       SELECT enabled FROM (
+                         SELECT enabled FROM feature_visibility
+                         WHERE feature_key IN ({$in})
+                         ORDER BY enabled ASC
+                         LIMIT 1
+                       ) AS oldv
+                     )
+                     WHERE fv.feature_key = " . $pdo->quote($newKey) . "
+                       AND EXISTS (
+                         SELECT 1 FROM (
+                           SELECT 1 AS x FROM feature_visibility WHERE feature_key IN ({$in})
+                         ) AS has_old
+                       )"
+                );
+            }
         } catch (\Throwable $e) {
             error_log('[ownswitch] feature seed: ' . $e->getMessage());
         }
@@ -443,8 +523,10 @@ final class FeatureVisibilityService
     /**
      * Whether the current user may open this request path.
      * Vendor always allowed. Account/password always allowed.
+     *
+     * @param array<string,mixed> $query request query (used for ?tab= on multi-tab pages)
      */
-    public function pathAllowed(?array $user, string $path): bool
+    public function pathAllowed(?array $user, string $path, array $query = []): bool
     {
         if (self::isVendorUser($user)) {
             return true;
@@ -452,7 +534,7 @@ final class FeatureVisibilityService
         if (self::isVendorOnlyPath($path)) {
             return false;
         }
-        $path = '/' . ltrim($path, '/');
+        $path = '/' . ltrim((string) strtok($path, '?'), '/');
         if ($path === '/' || $path === '') {
             return true;
         }
@@ -473,6 +555,18 @@ final class FeatureVisibilityService
         }
         if (str_starts_with($path, '/reports/') && $isCustomer) {
             return $this->canSee($user, 'menu.customer.reports');
+        }
+
+        // System Tools tabs / action endpoints (before generic longest-prefix match).
+        $tabGate = $this->systemToolsPathKey($path, $query);
+        if ($tabGate !== null) {
+            if ($tabGate === '') {
+                // Parent page with no usable tab — allow only if at least one tab is visible.
+                return $this->canSee($user, 'menu.settings.system_tools')
+                    && $this->firstAllowedSystemToolsTab($user) !== null;
+            }
+            return $this->canSee($user, 'menu.settings.system_tools')
+                && $this->canSee($user, $tabGate);
         }
 
         // Prefer exact / longest path map match
@@ -518,7 +612,36 @@ final class FeatureVisibilityService
             }
         }
 
+        // Parent menu with nested tabs: visible only when at least one child tab is allowed.
+        if ($best === 'menu.settings.system_tools') {
+            return $this->canSee($user, $best) && $this->firstAllowedSystemToolsTab($user) !== null;
+        }
+
         return $this->canSee($user, $best);
+    }
+
+    /**
+     * Resolve System Tools path/query to a tab feature key.
+     * Returns null when path is unrelated; '' when parent page with no specific tab;
+     * otherwise the tab feature key.
+     *
+     * @param array<string,mixed> $query
+     */
+    private function systemToolsPathKey(string $path, array $query): ?string
+    {
+        foreach (self::systemToolsActionMap() as $prefix => $key) {
+            if ($path === $prefix || str_starts_with($path, $prefix . '/')) {
+                return $key;
+            }
+        }
+        if ($path !== '/settings/system-tools') {
+            return null;
+        }
+        $tab = strtolower(trim((string) ($query['tab'] ?? '')));
+        if ($tab === '') {
+            return '';
+        }
+        return self::SYSTEM_TOOLS_TABS[$tab] ?? '';
     }
 
     /** Menu path visible for this role/user. */
