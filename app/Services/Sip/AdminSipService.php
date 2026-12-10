@@ -48,6 +48,26 @@ final class AdminSipService
         } catch (\Throwable $e) {
             error_log('[ownswitch] admin sip customer_id null: ' . $e->getMessage());
         }
+        try {
+            $st = $this->db->query(
+                "SELECT COUNT(*) FROM information_schema.COLUMNS
+                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sip_accounts' AND COLUMN_NAME = 'admin_phone_type'"
+            );
+            if ((int) $st->fetchColumn() === 0) {
+                $this->db->exec(
+                    "ALTER TABLE sip_accounts ADD COLUMN admin_phone_type VARCHAR(16) NOT NULL DEFAULT 'webphone'
+                     COMMENT 'webphone|udp' AFTER is_admin_sip"
+                );
+            }
+        } catch (\Throwable $e) {
+            error_log('[ownswitch] admin sip admin_phone_type: ' . $e->getMessage());
+        }
+    }
+
+    public static function normalizePhoneType(string $type): string
+    {
+        $type = strtolower(trim($type));
+        return $type === 'udp' ? 'udp' : 'webphone';
     }
 
     /** @return list<array<string,mixed>> */
@@ -57,6 +77,7 @@ final class AdminSipService
         try {
             $st = $this->db->query(
                 "SELECT id, username, domain, status, notes, max_channels, created_at, updated_at,
+                        COALESCE(NULLIF(TRIM(admin_phone_type), ''), 'webphone') AS admin_phone_type,
                         CASE WHEN password_enc IS NOT NULL AND TRIM(password_enc) <> '' THEN 1 ELSE 0 END AS has_password
                  FROM sip_accounts
                  WHERE COALESCE(is_admin_sip, 0) = 1
@@ -101,15 +122,16 @@ final class AdminSipService
     }
 
     /**
-     * @return array{ok:true,id:int,username:string,password:string}|array{ok:false,error:string}
+     * @return array{ok:true,id:int,username:string,password:string,phone_type:string}|array{ok:false,error:string}
      */
-    public function create(string $username, string $password = '', string $notes = ''): array
+    public function create(string $username, string $password = '', string $notes = '', string $phoneType = 'webphone'): array
     {
         $this->ensureSchema();
         $username = trim($username);
         if (!preg_match('/^[A-Za-z0-9._-]{3,64}$/', $username)) {
             return ['ok' => false, 'error' => 'SIP user must be 3–64 letters, digits, dot, underscore, or hyphen.'];
         }
+        $phoneType = self::normalizePhoneType($phoneType);
         $st = $this->db->prepare('SELECT id FROM sip_accounts WHERE username = ? LIMIT 1');
         $st->execute([$username]);
         if ($st->fetchColumn()) {
@@ -132,13 +154,14 @@ final class AdminSipService
         try {
             $st = $this->db->prepare(
                 "INSERT INTO sip_accounts
-                    (reseller_id, customer_id, is_admin_sip, username, domain, ha1, ha1b, password_enc,
+                    (reseller_id, customer_id, is_admin_sip, admin_phone_type, username, domain, ha1, ha1b, password_enc,
                      connection_mode, sip_host, sip_port, media_policy, max_channels, max_cps, status, notes, password_changed_at)
                  VALUES
-                    (NULL, NULL, 1, ?, ?, ?, ?, ?,
+                    (NULL, NULL, 1, ?, ?, ?, ?, ?, ?,
                      'dynamic', 'dynamic', 5060, 'relay', 1, 1, 'active', ?, UTC_TIMESTAMP())"
             );
             $st->execute([
+                $phoneType,
                 $username,
                 $domain,
                 $ha1,
@@ -154,12 +177,35 @@ final class AdminSipService
         if ($row === null) {
             return ['ok' => false, 'error' => 'Created but could not reload the account.'];
         }
-        $out = ['ok' => true, 'id' => $id, 'username' => $username, 'password' => $password];
+        $out = [
+            'ok' => true,
+            'id' => $id,
+            'username' => $username,
+            'password' => $password,
+            'phone_type' => $phoneType,
+        ];
         $provMsg = $this->provision($row, $password);
         if ($provMsg !== null) {
             $out['warning'] = $provMsg;
         }
         return $out;
+    }
+
+    /**
+     * @return array{ok:true,phone_type:string}|array{ok:false,error:string}
+     */
+    public function setPhoneType(int $id, string $phoneType): array
+    {
+        $row = $this->find($id);
+        if ($row === null) {
+            return ['ok' => false, 'error' => 'Admin SIP not found.'];
+        }
+        $phoneType = self::normalizePhoneType($phoneType);
+        $st = $this->db->prepare(
+            'UPDATE sip_accounts SET admin_phone_type = ? WHERE id = ? AND COALESCE(is_admin_sip, 0) = 1'
+        );
+        $st->execute([$phoneType, $id]);
+        return ['ok' => true, 'phone_type' => $phoneType];
     }
 
     /**

@@ -49,9 +49,15 @@ $filterQs = http_build_query(array_filter([
             <?php if ($adminSipAccounts !== []): ?>
                 <select class="form-select form-select-sm os-mono" id="monitor_ext" name="monitor_ext">
                     <option value="">— select Admin SIP —</option>
-                    <?php foreach ($adminSipAccounts as $a): ?>
-                        <option value="<?= e((string) ($a['username'] ?? '')) ?>"<?= $monitorExt === (string) ($a['username'] ?? '') ? ' selected' : '' ?>>
-                            <?= e((string) ($a['username'] ?? '')) ?>
+                    <?php foreach ($adminSipAccounts as $a):
+                        $uname = (string) ($a['username'] ?? '');
+                        $ptype = \Ownswitch\Services\Sip\AdminSipService::normalizePhoneType((string) ($a['admin_phone_type'] ?? 'webphone'));
+                        $ptypeLabel = $ptype === 'udp' ? 'UDP softphone' : 'Webphone';
+                        ?>
+                        <option value="<?= e($uname) ?>"
+                                data-phone-type="<?= e($ptype) ?>"
+                            <?= $monitorExt === $uname ? ' selected' : '' ?>>
+                            <?= e($uname) ?> (<?= e($ptypeLabel) ?>)
                         </option>
                     <?php endforeach; ?>
                 </select>
@@ -66,13 +72,13 @@ $filterQs = http_build_query(array_filter([
             ?>
             <a class="btn btn-primary btn-sm" id="os-spy-open-phone" href="<?= e($spyPhoneHref) ?>"
                target="ownswitch_spy_phone" rel="noopener">
-                <i class="bi bi-headphones me-1"></i>Open spy phone
+                <i class="bi bi-headphones me-1"></i>Open webphone
             </a>
         </div>
-        <div class="col-auto small text-muted">
-            Admin only · listen only (spy). Create SIPs under
-            <a href="<?= e(url('/settings/system-tools?tab=admin-sip')) ?>">System Tools → Admin SIP</a>
-            (no portal user needed). Call media must use relay/record.
+        <div class="col-auto small text-muted" id="os-spy-hint">
+            Admin only · listen only. Webphone → open browser phone; UDP → register Eyebeam/X-Lite first.
+            <a href="<?= e(url('/settings/system-tools?tab=admin-sip')) ?>">Admin SIP</a>
+            · call media must be relay/record.
         </div>
     </div>
 </form>
@@ -283,16 +289,35 @@ $refreshUrl = url('/calls-online?' . http_build_query(array_filter([
     if (openBtn) openBtn.setAttribute('href', href);
     spyWin = window.open(href, 'ownswitch_spy_phone');
     if (!spyWin) {
-      showToast('Popup blocked — use Open spy phone (or allow popups for this site).', false);
+      showToast('Popup blocked — use Open webphone (or allow popups for this site).', false);
     }
     return spyWin;
   }
   var openBtn = document.getElementById('os-spy-open-phone');
   var extSel = document.getElementById('monitor_ext');
+  var spyHint = document.getElementById('os-spy-hint');
+  function selectedPhoneType() {
+    if (!extSel || extSel.tagName !== 'SELECT') return 'webphone';
+    var opt = extSel.options[extSel.selectedIndex];
+    if (!opt) return 'webphone';
+    return String(opt.getAttribute('data-phone-type') || 'webphone');
+  }
   function syncSpyLink() {
     if (!openBtn) return;
     var ext = extSel ? String(extSel.value || '').trim() : '';
+    var ptype = selectedPhoneType();
     openBtn.setAttribute('href', spyPhoneUrl(ext));
+    if (ptype === 'udp') {
+      openBtn.classList.add('d-none');
+      if (spyHint) {
+        spyHint.innerHTML = 'UDP softphone selected — register this SIP in Eyebeam/X-Lite (port 5060), then click Spy. Softphone must be online. <a href="<?= e(url('/settings/system-tools?tab=admin-sip')) ?>">Admin SIP</a>';
+      }
+    } else {
+      openBtn.classList.remove('d-none');
+      if (spyHint) {
+        spyHint.innerHTML = 'Webphone selected — open browser phone and Connect, then Spy. Call media must be relay/record. <a href="<?= e(url('/settings/system-tools?tab=admin-sip')) ?>">Admin SIP</a>';
+      }
+    }
   }
   if (extSel) {
     extSel.addEventListener('change', syncSpyLink);
@@ -300,8 +325,12 @@ $refreshUrl = url('/calls-online?' . http_build_query(array_filter([
   }
   if (openBtn) {
     openBtn.addEventListener('click', function (ev) {
-      // Prefer named window so Spy clicks can reuse it; fall back to normal nav if blocked.
       var ext = extSel ? String(extSel.value || '').trim() : '';
+      if (selectedPhoneType() === 'udp') {
+        ev.preventDefault();
+        showToast('This Admin SIP is UDP softphone — register it in Eyebeam/X-Lite instead of the browser phone.', false);
+        return;
+      }
       var w = window.open(spyPhoneUrl(ext), 'ownswitch_spy_phone');
       if (w) {
         spyWin = w;
@@ -317,7 +346,8 @@ $refreshUrl = url('/calls-online?' . http_build_query(array_filter([
         showToast('Select an Admin SIP above first (System Tools → Admin SIP).', false);
         return;
       }
-      if (!spyWin || spyWin.closed) {
+      var ptype = selectedPhoneType();
+      if (ptype !== 'udp' && (!spyWin || spyWin.closed)) {
         openSpyPhone(ext);
       }
       var body = new FormData();
@@ -361,9 +391,9 @@ $refreshUrl = url('/calls-online?' . http_build_query(array_filter([
                 window.clearInterval(iv);
               }
             }, 200);
-            showToast(data.detail || 'Spy offer sent to spy phone — listening…', true);
+            showToast(data.detail || 'Spy offer sent to webphone — listening…', true);
           } else if (data.ok) {
-            showToast(data.detail || 'Spy started — listen in the spy phone window.', true);
+            showToast(data.detail || 'Spy INVITE sent to softphone — answer/auto-answer on Eyebeam/X-Lite.', true);
           } else {
             showToast(data.error || data.detail || 'Spy failed', false);
           }

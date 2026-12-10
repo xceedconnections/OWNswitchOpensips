@@ -1567,13 +1567,18 @@ final class OpensipsProvisioner
      * Classic UDP softphones still get a SIP INVITE with the subscribe SDP.
      * Requires the call to be on RTPengine (relay/record).
      *
-     * @return array{ok:bool,detail:string,webrtc?:bool,sdp?:string,call_id?:string,to_tag?:string}
+     * @param string $preferredType webphone|udp|auto — hint from Admin SIP type; live registration wins
+     * @return array{ok:bool,detail:string,webrtc?:bool,sdp?:string,call_id?:string,to_tag?:string,phone_type?:string}
      */
-    public function monitorCall(string $callId, string $monitorExt, string $mode = 'spy'): array
+    public function monitorCall(string $callId, string $monitorExt, string $mode = 'spy', string $preferredType = 'auto'): array
     {
         $callId = trim($callId);
         $monitorExt = trim($monitorExt);
         $mode = strtolower(trim($mode));
+        $preferredType = strtolower(trim($preferredType));
+        if (!in_array($preferredType, ['webphone', 'udp', 'auto'], true)) {
+            $preferredType = 'auto';
+        }
         if ($callId === '') {
             return ['ok' => false, 'detail' => 'Missing Call-ID'];
         }
@@ -1594,14 +1599,20 @@ final class OpensipsProvisioner
         $contacts = $this->registeredContacts();
         $info = $contacts[strtolower($extUser)] ?? null;
         if ($info === null) {
-            return ['ok' => false, 'detail' => "Spy phone {$extUser} is not registered — open/connect the spy phone first"];
+            $hint = $preferredType === 'udp'
+                ? "UDP softphone {$extUser} is not registered — register it in Eyebeam/X-Lite (UDP 5060) first"
+                : ($preferredType === 'webphone'
+                    ? "Webphone {$extUser} is not registered — open/connect the browser spy phone first"
+                    : "Spy phone {$extUser} is not registered — connect webphone or register softphone first");
+            return ['ok' => false, 'detail' => $hint];
         }
         $contact = trim((string) ($info['contact'] ?? ''));
         $received = trim((string) ($info['received'] ?? ''));
         if ($contact === '' || !preg_match('#^sips?:#i', $contact)) {
             return ['ok' => false, 'detail' => "No SIP Contact for {$extUser}"];
         }
-        $isWebRtc = (bool) preg_match('/transport=ws|invalid/i', $contact . ';' . $received);
+        // Live registration transport decides the spy path (ws → WebRTC, else UDP INVITE).
+        $isWebRtc = (bool) preg_match('/transport=ws/i', $contact . ';' . $received);
 
         $rt = $this->rtpengineClient();
         if ($rt === null) {
@@ -1677,15 +1688,16 @@ final class OpensipsProvisioner
             $offer = $this->normalizeSubscribeSdpForWebRtc($offer);
             return [
                 'ok' => true,
-                'detail' => 'Spy offer ready — listen in the spy phone window',
+                'detail' => 'Spy offer ready — listen in the browser webphone',
                 'webrtc' => true,
+                'phone_type' => 'webphone',
                 'sdp' => $offer,
                 'call_id' => $callId,
                 'to_tag' => $toTag,
             ];
         }
 
-        // Classic UDP softphone path.
+        // Classic UDP softphone path (Eyebeam / X-Lite / Zoiper).
         $requestUri = $contact;
         if ($received !== '' && preg_match('#sip:(.+)#i', $received, $rm)) {
             if (preg_match('#^(sips?:)([^@;>]+)@#i', $contact, $cm)) {
@@ -1703,22 +1715,27 @@ final class OpensipsProvisioner
                 $rt->command('unsubscribe', ['call-id' => $callId, 'to-tag' => $toTag]);
             } catch (\Throwable) {
             }
-            return ['ok' => false, 'detail' => $inv['detail']];
+            return ['ok' => false, 'detail' => $inv['detail'], 'phone_type' => 'udp'];
         }
 
-        $ans = $this->monitorAnswer($callId, $toTag, (string) $inv['sdp']);
+        $ans = $this->monitorAnswer($callId, $toTag, (string) $inv['sdp'], false);
         if (!$ans['ok']) {
+            $ans['phone_type'] = 'udp';
             return $ans;
         }
-        return ['ok' => true, 'detail' => "Spy started — ringing/bridged to {$extUser}"];
+        return [
+            'ok' => true,
+            'detail' => "Spy INVITE sent to softphone {$extUser} — answer/auto-answer on Eyebeam/X-Lite",
+            'phone_type' => 'udp',
+        ];
     }
 
     /**
-     * Complete a WebRTC spy session after the browser answers the subscribe SDP offer.
+     * Complete a spy session after the spy phone answers the subscribe SDP offer.
      *
-     * @return array{ok:bool,detail:string}
+     * @return array{ok:bool,detail:string,phone_type?:string}
      */
-    public function monitorAnswer(string $callId, string $toTag, string $answerSdp): array
+    public function monitorAnswer(string $callId, string $toTag, string $answerSdp, bool $webrtc = true): array
     {
         $callId = trim($callId);
         $toTag = trim($toTag);
@@ -1730,12 +1747,16 @@ final class OpensipsProvisioner
         if ($rt === null) {
             return ['ok' => false, 'detail' => 'RTPengine is not configured'];
         }
+        $flags = ['trust address', 'allow transcoding'];
+        if ($webrtc) {
+            array_push($flags, 'ICE=force', 'DTLS=active', 'SDES-off');
+        }
         try {
             $ans = $rt->command('subscribe answer', [
                 'call-id' => $callId,
                 'to-tag' => $toTag,
                 'sdp' => $answerSdp,
-                'flags' => ['trust address', 'allow transcoding', 'ICE=force', 'DTLS=active', 'SDES-off'],
+                'flags' => $flags,
             ]);
         } catch (\Throwable $e) {
             return ['ok' => false, 'detail' => 'RTPengine subscribe answer failed: ' . $e->getMessage()];
@@ -1744,7 +1765,7 @@ final class OpensipsProvisioner
             $why = (string) ($ans['error-reason'] ?? $ans['error'] ?? 'unknown');
             return ['ok' => false, 'detail' => 'RTPengine subscribe answer refused: ' . $why];
         }
-        return ['ok' => true, 'detail' => 'Spy listening'];
+        return ['ok' => true, 'detail' => 'Spy listening', 'phone_type' => $webrtc ? 'webphone' : 'udp'];
     }
 
     private function rtpengineClient(): ?\Ownswitch\Integrations\RTPengine\RtpengineClient

@@ -11,6 +11,7 @@ use Ownswitch\Services\Desktop\DesktopApiGate;
 use Ownswitch\Services\Sip\AdminSipService;
 use Ownswitch\Services\System\DiskCleanService;
 use Ownswitch\Services\System\RestartService;
+use Ownswitch\Services\System\SslService;
 use Ownswitch\Services\System\SystemToolsService;
 
 final class SystemToolsController extends BaseController
@@ -61,14 +62,20 @@ final class SystemToolsController extends BaseController
         $adminSip = [];
         $adminSipPlain = '';
         $adminSipUserShown = '';
+        $adminSipPhoneType = 'webphone';
+        $adminSipHost = '';
         if ($tab === 'admin-sip') {
             $svc = new AdminSipService($this->db());
             $svc->ensureSchema();
             $adminSip = $svc->list();
+            $adminSipHost = $this->adminSipHost();
             if ((string) $r->query('sip_pw', '') === '1') {
                 $adminSipPlain = (string) ($_SESSION['admin_sip_plain'] ?? '');
                 $adminSipUserShown = (string) ($_SESSION['admin_sip_user'] ?? '');
-                unset($_SESSION['admin_sip_plain'], $_SESSION['admin_sip_user']);
+                $adminSipPhoneType = AdminSipService::normalizePhoneType(
+                    (string) ($_SESSION['admin_sip_phone_type'] ?? 'webphone')
+                );
+                unset($_SESSION['admin_sip_plain'], $_SESSION['admin_sip_user'], $_SESSION['admin_sip_phone_type']);
             }
         }
 
@@ -92,6 +99,8 @@ final class SystemToolsController extends BaseController
             'adminSip' => $adminSip,
             'adminSipPlain' => $adminSipPlain,
             'adminSipUserShown' => $adminSipUserShown,
+            'adminSipPhoneType' => $adminSipPhoneType,
+            'adminSipHost' => $adminSipHost,
         ]);
     }
 
@@ -105,16 +114,19 @@ final class SystemToolsController extends BaseController
         $res = $svc->create(
             (string) $r->input('username', ''),
             (string) $r->input('password', ''),
-            (string) $r->input('notes', '')
+            (string) $r->input('notes', ''),
+            (string) $r->input('phone_type', 'webphone')
         );
         if (empty($res['ok'])) {
             return $this->redirect($r, '/settings/system-tools?tab=admin-sip', (string) ($res['error'] ?? 'Create failed'), 'danger');
         }
         $_SESSION['admin_sip_plain'] = (string) ($res['password'] ?? '');
         $_SESSION['admin_sip_user'] = (string) ($res['username'] ?? '');
+        $_SESSION['admin_sip_phone_type'] = (string) ($res['phone_type'] ?? 'webphone');
         try {
             $this->audit($r, 'admin_sip_create', 'sip_accounts', (int) ($res['id'] ?? 0), null, [
                 'username' => (string) ($res['username'] ?? ''),
+                'phone_type' => (string) ($res['phone_type'] ?? 'webphone'),
             ]);
         } catch (\Throwable) {
         }
@@ -130,6 +142,22 @@ final class SystemToolsController extends BaseController
             $flash,
             $type
         );
+    }
+
+    public function adminSipSetType(Request $r, array $p = []): Response
+    {
+        $gate = $this->adminSipGate($r);
+        if ($gate !== null) {
+            return $gate;
+        }
+        $id = (int) $r->input('id', 0);
+        $svc = new AdminSipService($this->db());
+        $res = $svc->setPhoneType($id, (string) $r->input('phone_type', 'webphone'));
+        if (empty($res['ok'])) {
+            return $this->redirect($r, '/settings/system-tools?tab=admin-sip', (string) ($res['error'] ?? 'Update failed'), 'danger');
+        }
+        $label = ($res['phone_type'] ?? '') === 'udp' ? 'UDP softphone' : 'WebRTC webphone';
+        return $this->redirect($r, '/settings/system-tools?tab=admin-sip', 'Phone type set to ' . $label . '.', 'success');
     }
 
     public function adminSipReset(Request $r, array $p = []): Response
@@ -148,6 +176,9 @@ final class SystemToolsController extends BaseController
         $user = (string) ($row['username'] ?? '');
         $_SESSION['admin_sip_plain'] = (string) ($res['password'] ?? '');
         $_SESSION['admin_sip_user'] = $user;
+        $_SESSION['admin_sip_phone_type'] = AdminSipService::normalizePhoneType(
+            (string) ($row['admin_phone_type'] ?? 'webphone')
+        );
         try {
             $this->audit($r, 'admin_sip_reset', 'sip_accounts', $id, null, ['username' => $user]);
         } catch (\Throwable) {
@@ -186,6 +217,24 @@ final class SystemToolsController extends BaseController
         } catch (\Throwable) {
         }
         return $this->redirect($r, '/settings/system-tools?tab=admin-sip', 'Admin SIP deleted.', 'success');
+    }
+
+    private function adminSipHost(): string
+    {
+        try {
+            $ssl = (new SslService())->status();
+            $domain = strtolower(trim((string) ($ssl['domain'] ?? '')));
+            if ($domain !== '' && preg_match('/^[a-z0-9.-]+$/', $domain)) {
+                return $domain;
+            }
+        } catch (\Throwable) {
+        }
+        $cfg = (string) \Ownswitch\App::config('app.integrations.opensips.sip_domain', '');
+        $cfg = strtolower(trim($cfg));
+        if ($cfg !== '' && preg_match('/^[a-z0-9.-]+$/', $cfg)) {
+            return $cfg;
+        }
+        return '';
     }
 
     private function adminSipGate(Request $r): ?Response

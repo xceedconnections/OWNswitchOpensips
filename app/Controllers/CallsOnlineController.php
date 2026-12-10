@@ -300,13 +300,15 @@ final class CallsOnlineController extends BaseController
                 ? Response::json(['ok' => false, 'error' => 'Missing Call-ID for spy.'], 422)
                 : $this->redirect($r, '/calls-online', 'Missing Call-ID for spy.', 'danger');
         }
-        $res = $prov->monitorCall($callId, $ext, $mode);
+        $preferredType = AdminSipService::normalizePhoneType((string) ($admin['admin_phone_type'] ?? 'webphone'));
+        $res = $prov->monitorCall($callId, $ext, $mode, $preferredType);
         if ($wantJson) {
             $payload = [
                 'ok' => !empty($res['ok']),
                 'detail' => (string) ($res['detail'] ?? ''),
                 'error' => empty($res['ok']) ? (string) ($res['detail'] ?? 'Spy failed') : null,
                 'monitor_ext' => $ext,
+                'phone_type' => (string) ($res['phone_type'] ?? $preferredType),
             ];
             if (!empty($res['webrtc'])) {
                 $payload['webrtc'] = true;

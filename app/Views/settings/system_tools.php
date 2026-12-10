@@ -539,6 +539,8 @@ sudo bash /opt/ownswitch-src/deploy/install-disk-clean-helper.sh</pre>
     $adminSip = is_array($adminSip ?? null) ? $adminSip : [];
     $adminSipPlain = (string) ($adminSipPlain ?? '');
     $adminSipUserShown = (string) ($adminSipUserShown ?? '');
+    $adminSipPhoneType = (string) ($adminSipPhoneType ?? 'webphone');
+    $adminSipHost = (string) ($adminSipHost ?? '');
     include __DIR__ . '/admin_sip.php';
     ?>
 <?php endif; ?>
