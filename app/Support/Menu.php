@@ -104,6 +104,7 @@ final class Menu
                 ['CallerID', '/callerid-groups', self::STAFF],
                 ['DNC', '/dnc', self::STAFF],
                 ['Firewall', '/settings/firewall', self::STAFF],
+                ['Disk Clean', '/settings/disk-clean', self::STAFF],
                 ['Restart', '/settings/restart', self::STAFF],
                 ['Backup/Restore', '/settings/backup', self::STAFF],
                 ['API', '/settings/api', self::STAFF],

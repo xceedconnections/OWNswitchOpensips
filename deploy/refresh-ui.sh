@@ -179,6 +179,9 @@ fi
 if [[ -f "$SRC/deploy/install-ssl-webrtc-helpers.sh" ]]; then
   bash "$SRC/deploy/install-ssl-webrtc-helpers.sh" >/dev/null 2>&1 || true
 fi
+if [[ -f "$SRC/deploy/install-disk-clean-helper.sh" ]]; then
+  bash "$SRC/deploy/install-disk-clean-helper.sh" >/dev/null 2>&1 || true
+fi
 if [[ -f "$SRC/deploy/install-backup-helper.sh" ]]; then
   bash "$SRC/deploy/install-backup-helper.sh" >/dev/null 2>&1 || true
 fi
