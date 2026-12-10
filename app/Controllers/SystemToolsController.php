@@ -23,7 +23,8 @@ final class SystemToolsController extends BaseController
         }
         $tools = new SystemToolsService();
         $diskSvc = new DiskCleanService();
-        $cron = $tools->cronStatus();
+        $viewerTz = $this->userTimezone($r);
+        $cron = $tools->cronStatus($viewerTz);
         $restart = (new RestartService())->status();
         $apiEnabled = (new DesktopApiGate($this->db()))->isEnabled();
         $wipeStatus = [];
@@ -49,6 +50,7 @@ final class SystemToolsController extends BaseController
             'cron' => $cron,
             'reportIntervals' => SystemToolsService::REPORT_INTERVALS,
             'reportIntervalMin' => (int) ($cron['report_interval_min'] ?? 5),
+            'viewerTimezone' => $viewerTz,
             'restartStatus' => $restart,
             'apiEnabled' => $apiEnabled,
             'wipeStatus' => $wipeStatus,
@@ -148,7 +150,11 @@ final class SystemToolsController extends BaseController
         }
 
         $hm = trim((string) $r->input('backup_time', ''));
-        $tz = trim((string) $r->input('backup_timezone', 'Asia/Karachi'));
+        // Prefer posted TZ; otherwise the admin's profile timezone (Karachi / London / US…).
+        $tz = trim((string) $r->input('backup_timezone', ''));
+        if ($tz === '') {
+            $tz = $this->userTimezone($r);
+        }
         $res = $tools->setBackupSchedule($hm, $tz);
         try {
             $this->audit($r, 'system_tools_cron_save', 'system', null, null, [

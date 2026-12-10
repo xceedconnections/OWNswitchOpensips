@@ -32,7 +32,7 @@ $basePath = '/reports/' . $slug;
         <p class="os-page-sub">
             <?= e($blurb !== '' ? $blurb : 'Call summary') ?> · stored every 5 min from CDRs (survive CDR purge) · <?= e(tz_label()) ?>
             <?php if ($lastRollupAt !== ''): ?>
-                · last sync <?= e($lastRollupAt) ?> UTC
+                · last sync <?= e(fmt_local($lastRollupAt)) ?>
             <?php endif; ?>
         </p>
     </div>
@@ -108,7 +108,7 @@ $basePath = '/reports/' . $slug;
                 The 5‑minute sync has not run yet
                 <?= $canRollup ? '— click <strong>Sync from CDRs</strong> above while CDRs still exist.' : '.' ?>
             <?php else: ?>
-                Last sync was <?= e($lastRollupAt) ?> UTC — try a wider date range, or sync again if CDRs are newer.
+                Last sync was <?= e(fmt_local($lastRollupAt)) ?> — try a wider date range, or sync again if CDRs are newer.
             <?php endif; ?>
         </div>
     </div>

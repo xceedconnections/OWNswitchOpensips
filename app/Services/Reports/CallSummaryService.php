@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ownswitch\Services\Reports;
 
 use Ownswitch\Support\TenantScope;
+use Ownswitch\Support\Timezone;
 use PDO;
 
 /**
@@ -96,7 +97,7 @@ final class CallSummaryService
     }
 
     /**
-     * @return array{rows:list<array<string,mixed>>,totals:array<string,mixed>,show_cost:bool,columns:list<string>}
+     * @return array{rows:list<array<string,mixed>>,totals:array<string,mixed>,show_cost:bool,columns:list<string>,meta?:array,source?:string,timezone?:string}
      */
     public function run(string $slug, TenantScope $scope, string $from, string $to, string $tz = 'UTC'): array
     {
@@ -107,6 +108,19 @@ final class CallSummaryService
             }
             $meta['staff_only'] = false;
         }
+
+        $viewerTz = Timezone::normalize($tz);
+        $storageTz = $this->storageTimezone();
+        // Profile TZ != rollup TZ: day/month buckets must follow the viewer's calendar.
+        if (
+            $viewerTz !== $storageTz
+            && ($meta['bucket'] === 'day' || $meta['bucket'] === 'month')
+            && ($meta['dim'] === null || $meta['dim'] === 'customer' || $meta['dim'] === 'trunk')
+        ) {
+            return $this->runLiveForViewerTz($meta, $scope, $from, $to, $viewerTz);
+        }
+
+        [$storeFrom, $storeTo] = Timezone::overlappingYmdRange($from, $to, $viewerTz, $storageTz);
 
         $showCost = $scope->isStaff();
         $columns = [];
@@ -145,7 +159,6 @@ final class CallSummaryService
             $columns[] = 'Destination';
             [$tenantSql, $tenantParams] = $this->tenantWhere($scope, 's');
         } else {
-            // Totals: staff use global day table; tenants sum their user rows.
             if (!$scope->isGlobal()) {
                 $table = 'cdr_summary_day_user';
                 [$tenantSql, $tenantParams] = $this->tenantWhere($scope, 's');
@@ -184,10 +197,125 @@ final class CallSummaryService
             . $groupSql . $order . ' LIMIT 2000';
 
         $st = $this->pdo->prepare($sql);
-        $st->execute([...$tenantParams, $from, $to]);
+        $st->execute([...$tenantParams, $storeFrom, $storeTo]);
+        return $this->finalizeRows(
+            $st->fetchAll(PDO::FETCH_ASSOC) ?: [],
+            $showCost,
+            $columns,
+            $meta,
+            'cdr_summary',
+            $viewerTz
+        );
+    }
+
+    /** Timezone used when freezing cdr_summary_* day buckets (system setting). */
+    private function storageTimezone(): string
+    {
+        try {
+            $st = $this->pdo->prepare('SELECT v FROM cdr_summary_meta WHERE k = ? LIMIT 1');
+            $st->execute(['rollup_tz']);
+            $v = trim((string) ($st->fetchColumn() ?: ''));
+            if ($v !== '') {
+                return Timezone::normalize($v);
+            }
+        } catch (\Throwable) {
+        }
+        return Timezone::systemDefault();
+    }
+
+    /**
+     * Live CDR aggregation in the viewer's timezone (when it differs from rollup TZ).
+     *
+     * @param array{title:string,bucket:?string,dim:?string,staff_only:bool,blurb:string} $meta
+     * @return array{rows:list<array<string,mixed>>,totals:array<string,mixed>,show_cost:bool,columns:list<string>,meta:array,source:string,timezone:string}
+     */
+    private function runLiveForViewerTz(array $meta, TenantScope $scope, string $from, string $to, string $viewerTz): array
+    {
+        $showCost = $scope->isStaff();
+        $columns = [];
+        [$fromUtc, $toUtc] = Timezone::localDayRangeToUtc($from, $to, $viewerTz);
+        $offset = Timezone::offsetSeconds($viewerTz);
+        $dayExpr = 'DATE(DATE_ADD(c.setup_at, INTERVAL ' . (int) $offset . ' SECOND))';
+
+        $select = [];
+        $group = [];
+        if ($meta['bucket'] === 'day') {
+            $select[] = "{$dayExpr} AS bucket";
+            $group[] = $dayExpr;
+            $columns[] = 'Day';
+        } elseif ($meta['bucket'] === 'month') {
+            $select[] = "DATE_FORMAT({$dayExpr}, '%Y-%m') AS bucket";
+            $group[] = "DATE_FORMAT({$dayExpr}, '%Y-%m')";
+            $columns[] = 'Month';
+        } else {
+            $select[] = "'Total' AS bucket";
+            $columns[] = 'Period';
+        }
+
+        $tenantSql = '1 = 1';
+        $tenantParams = [];
+        $joins = '';
+        if ($meta['dim'] === 'customer') {
+            $joins = ' LEFT JOIN customers cu ON cu.id = c.customer_id';
+            $select[] = "COALESCE(NULLIF(TRIM(cu.name), ''), CONCAT('Customer #', c.customer_id)) AS dim_label";
+            $group[] = 'c.customer_id';
+            $columns[] = 'User';
+            [$tenantSql, $tenantParams] = $this->tenantWhereCdr($scope);
+        } elseif ($meta['dim'] === 'trunk') {
+            $joins = ' LEFT JOIN carrier_trunks t ON t.id = c.carrier_trunk_id'
+                . ' LEFT JOIN carriers ca ON ca.id = COALESCE(c.carrier_id, t.carrier_id)';
+            $select[] = "COALESCE(NULLIF(TRIM(t.name), ''), NULLIF(TRIM(ca.name), ''), CONCAT('Trunk #', COALESCE(c.carrier_trunk_id,0))) AS dim_label";
+            $group[] = 'COALESCE(c.carrier_trunk_id, 0)';
+            $columns[] = 'Trunk';
+        } elseif (!$scope->isGlobal()) {
+            [$tenantSql, $tenantParams] = $this->tenantWhereCdr($scope);
+        }
+
+        $answered = "SUM(CASE WHEN c.disposition = 'ANSWERED' AND c.duration_actual > 0 THEN 1 ELSE 0 END)";
+        $talk = "COALESCE(SUM(CASE WHEN c.disposition = 'ANSWERED' AND c.duration_actual > 0 THEN c.duration_actual ELSE 0 END),0)";
+        $metrics = "COUNT(*) AS calls,
+            {$answered} AS answered,
+            (COUNT(*) - {$answered}) AS failed,
+            {$talk} AS session_time,
+            COALESCE(SUM(c.customer_charge),0) AS sell,
+            COALESCE(SUM(c.carrier_cost),0) AS buy,
+            COALESCE(SUM(c.customer_charge),0) - COALESCE(SUM(c.carrier_cost),0) AS profit";
+
+        $groupSql = $group !== [] ? ' GROUP BY ' . implode(', ', $group) : '';
+        $order = ($meta['bucket'] === 'day' || $meta['bucket'] === 'month')
+            ? ' ORDER BY bucket DESC'
+            : ' ORDER BY session_time DESC';
+        if ($meta['dim'] !== null) {
+            $order .= ', dim_label ASC';
+        }
+
+        $sql = 'SELECT ' . implode(', ', $select) . ', ' . $metrics
+            . ' FROM cdrs c' . $joins
+            . " WHERE ({$tenantSql}) AND c.setup_at >= ? AND c.setup_at < ?"
+            . $groupSql . $order . ' LIMIT 2000';
+        $st = $this->pdo->prepare($sql);
+        $st->execute([...$tenantParams, $fromUtc, $toUtc]);
+        return $this->finalizeRows(
+            $st->fetchAll(PDO::FETCH_ASSOC) ?: [],
+            $showCost,
+            $columns,
+            $meta,
+            'cdrs_live',
+            $viewerTz
+        );
+    }
+
+    /**
+     * @param list<array<string,mixed>> $raw
+     * @param list<string> $columns
+     * @param array<string,mixed> $meta
+     * @return array{rows:list<array<string,mixed>>,totals:array<string,mixed>,show_cost:bool,columns:list<string>,meta:array,source:string,timezone:string}
+     */
+    private function finalizeRows(array $raw, bool $showCost, array $columns, array $meta, string $source, string $viewerTz): array
+    {
         $rows = [];
         $tot = ['calls' => 0, 'failed' => 0, 'answered' => 0, 'session_time' => 0, 'duration_min' => '0.00', 'sell' => '0', 'buy' => '0', 'profit' => '0'];
-        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+        foreach ($raw as $r) {
             $calls = (int) $r['calls'];
             $answered = (int) $r['answered'];
             $failed = (int) ($r['failed'] ?? max(0, $calls - $answered));
@@ -233,8 +361,24 @@ final class CallSummaryService
             'show_cost' => $showCost,
             'columns' => $columns,
             'meta' => $meta,
-            'source' => 'cdr_summary',
+            'source' => $source,
+            'timezone' => $viewerTz,
         ];
+    }
+
+    /** @return array{0:string,1:list<mixed>} */
+    private function tenantWhereCdr(TenantScope $scope): array
+    {
+        if ($scope->isGlobal()) {
+            return ['1 = 1', []];
+        }
+        if ($scope->customerId !== null && ($scope->isCustomerRole() || $scope->role === 'reporter')) {
+            return ['c.customer_id = ?', [$scope->customerId]];
+        }
+        if ($scope->resellerId !== null && ($scope->role === 'reseller' || $scope->role === 'reporter')) {
+            return ['c.reseller_id = ?', [$scope->resellerId]];
+        }
+        return ['1 = 0', []];
     }
 
     /** @return array{0:string,1:list<mixed>} */

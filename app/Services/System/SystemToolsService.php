@@ -6,6 +6,7 @@ namespace Ownswitch\Services\System;
 
 use Ownswitch\App;
 use Ownswitch\Services\Reports\CallSummaryRollupService;
+use Ownswitch\Support\Timezone;
 
 /**
  * Settings → System Tools (Disk Clean + Cron schedule + binlog info).
@@ -70,15 +71,20 @@ final class SystemToolsService
      *   report_interval_min:int
      * }
      */
-    public function cronStatus(): array
+    /**
+     * @param string|null $viewerTz Admin profile timezone for Last/Next display (falls back to system).
+     */
+    public function cronStatus(?string $viewerTz = null): array
     {
+        $viewerTz = Timezone::normalize($viewerTz ?: Timezone::systemDefault());
         $reportMin = $this->savedReportInterval();
         if (!is_file(self::BIN)) {
             $miss = $this->missingHelper('Cron');
             return $miss + [
-                'jobs' => $this->fallbackJobs($reportMin),
+                'jobs' => $this->fallbackJobs($reportMin, $viewerTz),
                 'binlog' => [],
                 'report_interval_min' => $reportMin,
+                'viewer_timezone' => $viewerTz,
             ];
         }
         $cron = SudoHelper::run(self::BIN, ['cron-list']);
@@ -90,7 +96,7 @@ final class SystemToolsService
             if (preg_match('#([A-Za-z]+/[A-Za-z_]+)#', $cal, $mTz)) {
                 $tz = $mTz[1];
             } else {
-                $tz = 'Asia/Karachi';
+                $tz = $viewerTz !== '' ? $viewerTz : 'Asia/Karachi';
             }
         }
         if (isset($f['report_interval_min']) && ctype_digit((string) $f['report_interval_min'])) {
@@ -109,13 +115,13 @@ final class SystemToolsService
             'time_hm' => $this->extractHm($cal),
             'active' => (string) ($f['backup_timer_active'] ?? ''),
             'enabled' => (string) ($f['backup_timer_enabled'] ?? ''),
-            'next' => $this->formatSystemdTime((string) ($f['backup_next'] ?? '')),
-            'last' => $this->formatSystemdTime((string) ($f['backup_last'] ?? '')),
+            'next' => Timezone::formatAny((string) ($f['backup_next'] ?? ''), $viewerTz),
+            'last' => Timezone::formatAny((string) ($f['backup_last'] ?? ''), $viewerTz),
             'editable' => '1',
             'runnable' => '1',
         ];
-        $reportLast = $this->reportLastRollupDisplay();
-        $reportNext = $this->reportNextRunDisplay($reportMin);
+        $reportLast = $this->reportLastRollupDisplay($viewerTz);
+        $reportNext = $this->reportNextRunDisplay($reportMin, $viewerTz);
         $logLine = trim((string) ($f['report_last_line'] ?? ''));
         if ($reportLast === '' && $logLine !== '') {
             $reportLast = $logLine;
@@ -124,7 +130,7 @@ final class SystemToolsService
             'id' => 'report_rollup',
             'name' => 'CDR → Reports rollup',
             'schedule' => self::REPORT_INTERVALS[$reportMin] ?? ('Every ' . $reportMin . ' minutes'),
-            'timezone' => 'system',
+            'timezone' => $viewerTz,
             'time_hm' => '',
             'interval_min' => (string) $reportMin,
             'active' => (string) ($f['report_cron_active'] ?? (is_file('/etc/cron.d/ownswitch-report-rollup') ? 'active' : 'unknown')),
@@ -138,11 +144,11 @@ final class SystemToolsService
             'id' => 'scheduler',
             'name' => 'Portal scheduler',
             'schedule' => 'Every minute (honors report interval)',
-            'timezone' => 'UTC',
+            'timezone' => $viewerTz,
             'time_hm' => '',
             'active' => (string) ($f['scheduler_active'] ?? ''),
             'enabled' => '',
-            'next' => $this->formatSystemdTime((string) ($f['scheduler_next'] ?? '')),
+            'next' => Timezone::formatAny((string) ($f['scheduler_next'] ?? ''), $viewerTz),
             'last' => '',
             'editable' => '0',
             'runnable' => '0',
@@ -151,7 +157,7 @@ final class SystemToolsService
             'id' => 'autotune',
             'name' => 'Autotune',
             'schedule' => 'Timer-based',
-            'timezone' => 'UTC',
+            'timezone' => $viewerTz,
             'time_hm' => '',
             'active' => (string) ($f['autotune_active'] ?? ''),
             'enabled' => '',
@@ -171,7 +177,7 @@ final class SystemToolsService
                     'id' => 'cron_' . $cf,
                     'name' => 'cron.d/' . $cf,
                     'schedule' => 'See /etc/cron.d/' . $cf,
-                    'timezone' => 'system',
+                    'timezone' => $viewerTz,
                     'time_hm' => '',
                     'active' => 'file',
                     'enabled' => '',
@@ -203,6 +209,7 @@ final class SystemToolsService
             'binlog' => $binlog,
             'fields' => $f,
             'report_interval_min' => $reportMin,
+            'viewer_timezone' => $viewerTz,
         ];
     }
 
@@ -280,25 +287,26 @@ final class SystemToolsService
         }
     }
 
-    /** Last successful CDR→Reports rollup from meta (UTC display). */
-    private function reportLastRollupDisplay(): string
+    /** Last successful CDR→Reports rollup, shown in the admin's profile timezone. */
+    private function reportLastRollupDisplay(string $viewerTz): string
     {
         try {
             $at = (new CallSummaryRollupService(App::db()))->lastRollupAt();
             if ($at === '') {
                 return '';
             }
-            return $at . ' UTC';
+            return Timezone::formatAny($at, $viewerTz);
         } catch (\Throwable) {
             return '';
         }
     }
 
-    /** Next wall-clock cron slot for an every-N-minute schedule (UTC). */
-    private function reportNextRunDisplay(int $intervalMin): string
+    /** Next every-N-minute cron slot, shown in the admin's profile timezone. */
+    private function reportNextRunDisplay(int $intervalMin, string $viewerTz): string
     {
         $intervalMin = max(1, $intervalMin);
         try {
+            // cron.d */N is wall-clock in the server timezone; Ownswitch servers run cron in UTC.
             $now = new \DateTimeImmutable('now', new \DateTimeZone('UTC'));
             $mins = ((int) $now->format('H')) * 60 + (int) $now->format('i');
             $mod = $mins % $intervalMin;
@@ -306,9 +314,9 @@ final class SystemToolsService
             if ($add === 0) {
                 $add = $intervalMin;
             }
-            $next = $now->setTime((int) $now->format('H'), (int) $now->format('i'), 0)
+            $nextUtc = $now->setTime((int) $now->format('H'), (int) $now->format('i'), 0)
                 ->modify('+' . $add . ' minutes');
-            return $next->format('Y-m-d H:i:s') . ' UTC';
+            return Timezone::formatAny($nextUtc->format('Y-m-d H:i:s'), $viewerTz);
         } catch (\Throwable) {
             return '';
         }
@@ -354,14 +362,15 @@ final class SystemToolsService
     }
 
     /** @return list<array<string,string>> */
-    private function fallbackJobs(int $reportMin): array
+    private function fallbackJobs(int $reportMin, string $viewerTz = 'UTC'): array
     {
+        $viewerTz = Timezone::normalize($viewerTz);
         return [
             [
                 'id' => 'backup',
                 'name' => 'Daily backup',
                 'schedule' => 'Install helper to read timer',
-                'timezone' => 'Asia/Karachi',
+                'timezone' => $viewerTz,
                 'time_hm' => '12:00',
                 'active' => 'unknown',
                 'enabled' => '',
@@ -374,13 +383,13 @@ final class SystemToolsService
                 'id' => 'report_rollup',
                 'name' => 'CDR → Reports rollup',
                 'schedule' => self::REPORT_INTERVALS[$reportMin] ?? 'Every 5 minutes',
-                'timezone' => 'system',
+                'timezone' => $viewerTz,
                 'time_hm' => '',
                 'interval_min' => (string) $reportMin,
                 'active' => 'unknown',
                 'enabled' => '',
-                'next' => $this->reportNextRunDisplay($reportMin),
-                'last' => $this->reportLastRollupDisplay(),
+                'next' => $this->reportNextRunDisplay($reportMin, $viewerTz),
+                'last' => $this->reportLastRollupDisplay($viewerTz),
                 'editable' => '1',
                 'runnable' => '1',
             ],

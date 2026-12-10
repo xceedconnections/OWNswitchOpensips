@@ -25,16 +25,15 @@ foreach ($jobs as $j) {
         $reportJob = $j;
     }
 }
+$viewerTimezone = \Ownswitch\Support\Timezone::normalize((string) ($viewerTimezone ?? user_timezone()));
 $backupHm = (string) ($backupJob['time_hm'] ?? '12:00');
-$backupTz = (string) ($backupJob['timezone'] ?? 'Asia/Karachi');
+$backupTz = (string) ($backupJob['timezone'] ?? '');
 if ($backupHm === '') {
     $backupHm = '12:00';
 }
-if ($backupTz === '' || $backupTz === 'UTC') {
-    // Prefer Karachi when timer has not reported a TZ yet (matches server default).
-    if (($backupJob['schedule'] ?? '') === '' || stripos((string) ($backupJob['schedule'] ?? ''), 'Karachi') !== false) {
-        $backupTz = 'Asia/Karachi';
-    }
+// Default backup schedule timezone to this admin's profile (System → Karachi, or London/US…).
+if ($backupTz === '' || !isset(\Ownswitch\Support\Timezone::OPTIONS[$backupTz])) {
+    $backupTz = $viewerTimezone;
 }
 $reportIntervals = is_array($reportIntervals ?? null) ? $reportIntervals : \Ownswitch\Services\System\SystemToolsService::REPORT_INTERVALS;
 $reportIntervalMin = (int) ($reportIntervalMin ?? ($reportJob['interval_min'] ?? 5));
@@ -257,8 +256,9 @@ sudo bash /opt/ownswitch-src/deploy/install-disk-clean-helper.sh</pre>
 
 <?php elseif ($tab === 'cron'): ?>
     <div class="os-panel p-0 mb-3">
-        <div class="p-3 border-bottom">
+            <div class="p-3 border-bottom d-flex flex-wrap justify-content-between align-items-center gap-2">
             <h2 class="h6 mb-0">Scheduled jobs</h2>
+            <span class="small text-muted">Times shown in <?= e(tz_label($viewerTimezone)) ?></span>
         </div>
         <div class="table-responsive">
             <table class="table table-sm mb-0 os-table align-middle">
@@ -376,7 +376,8 @@ sudo bash /opt/ownswitch-src/deploy/install-disk-clean-helper.sh</pre>
                     </form>
                 </div>
                 <p class="small text-muted mb-3">
-                    Daily at the time below (default <strong>12:00 PM Asia/Karachi</strong>).
+                    Daily at the time below in the timezone you choose (defaults to your profile:
+                    <strong><?= e(tz_label($viewerTimezone)) ?></strong>).
                     Saved on <span class="os-mono">ownswitch-backup.timer</span>.
                 </p>
                 <form method="post" action="<?= e(url('/settings/system-tools/cron')) ?>">
@@ -390,17 +391,12 @@ sudo bash /opt/ownswitch-src/deploy/install-disk-clean-helper.sh</pre>
                         <div class="col-sm-5">
                             <label class="form-label small mb-1" for="backup_timezone">Timezone</label>
                             <select class="form-select" id="backup_timezone" name="backup_timezone"<?= !$helper ? ' disabled' : '' ?>>
-                                <?php
-                                $tzOpts = [
-                                    'Asia/Karachi' => 'Pakistan (Asia/Karachi)',
-                                    'America/Los_Angeles' => 'PST/PDT (America/Los_Angeles)',
-                                    'America/New_York' => 'EST/EDT (America/New_York)',
-                                    'UTC' => 'UTC',
-                                    'Europe/London' => 'Europe/London',
-                                ];
-                                foreach ($tzOpts as $k => $label):
-                                    ?>
-                                    <option value="<?= e($k) ?>"<?= $backupTz === $k ? ' selected' : '' ?>><?= e($label) ?></option>
+                                <?php foreach (\Ownswitch\Support\Timezone::GROUPS as $group => $opts): ?>
+                                    <optgroup label="<?= e((string) $group) ?>">
+                                        <?php foreach ($opts as $k => $label): ?>
+                                            <option value="<?= e((string) $k) ?>"<?= $backupTz === $k ? ' selected' : '' ?>><?= e((string) $label) ?></option>
+                                        <?php endforeach; ?>
+                                    </optgroup>
                                 <?php endforeach; ?>
                             </select>
                         </div>
@@ -512,10 +508,10 @@ sudo bash /opt/ownswitch-src/deploy/install-disk-clean-helper.sh</pre>
             New calls will fill reports again automatically (on ingest and on the Cron rollup).
         </p>
         <?php if (($wipeStatus['last_rollup'] ?? '') !== ''): ?>
-            <p class="small text-muted mb-2">Last report sync: <span class="os-mono"><?= e((string) $wipeStatus['last_rollup']) ?></span> UTC</p>
+            <p class="small text-muted mb-2">Last report sync: <span class="os-mono"><?= e(fmt_local((string) $wipeStatus['last_rollup'])) ?></span></p>
         <?php endif; ?>
         <?php if (($wipeStatus['last_wipe'] ?? '') !== ''): ?>
-            <p class="small text-muted mb-3">Last wipe: <span class="os-mono"><?= e((string) $wipeStatus['last_wipe']) ?></span> UTC</p>
+            <p class="small text-muted mb-3">Last wipe: <span class="os-mono"><?= e(fmt_local((string) $wipeStatus['last_wipe'])) ?></span></p>
         <?php endif; ?>
         <form method="post" action="<?= e(url('/settings/system-tools/wipe-reports')) ?>"
               data-confirm="Wipe ALL report summaries? CDRs will stay. Type WIPE to confirm on the form.">
