@@ -13,10 +13,13 @@ $opensipsActive = !empty($rs['opensips_active']);
 $opensipsState = (string) ($rs['opensips_state'] ?? 'unknown');
 $uptime = (string) ($rs['host_uptime'] ?? '');
 $backupJob = null;
+$reportJob = null;
 foreach ($jobs as $j) {
     if (($j['id'] ?? '') === 'backup') {
         $backupJob = $j;
-        break;
+    }
+    if (($j['id'] ?? '') === 'report_rollup') {
+        $reportJob = $j;
     }
 }
 $backupHm = (string) ($backupJob['time_hm'] ?? '12:00');
@@ -29,6 +32,11 @@ if ($backupTz === '' || $backupTz === 'UTC') {
     if (($backupJob['schedule'] ?? '') === '' || stripos((string) ($backupJob['schedule'] ?? ''), 'Karachi') !== false) {
         $backupTz = 'Asia/Karachi';
     }
+}
+$reportIntervals = is_array($reportIntervals ?? null) ? $reportIntervals : \Ownswitch\Services\System\SystemToolsService::REPORT_INTERVALS;
+$reportIntervalMin = (int) ($reportIntervalMin ?? ($reportJob['interval_min'] ?? 5));
+if (!isset($reportIntervals[$reportIntervalMin])) {
+    $reportIntervalMin = 5;
 }
 ?>
 <div class="os-page-head">
@@ -255,11 +263,12 @@ sudo bash /opt/ownswitch-src/deploy/install-disk-clean-helper.sh</pre>
                     <th>Schedule</th>
                     <th>Status</th>
                     <th>Next / last</th>
+                    <th class="text-end">Run</th>
                 </tr>
                 </thead>
                 <tbody>
                 <?php if ($jobs === []): ?>
-                    <tr><td colspan="4" class="text-muted p-3">No job data yet. Install the System Tools helper.</td></tr>
+                    <tr><td colspan="5" class="text-muted p-3">No job data yet. Install the System Tools helper.</td></tr>
                 <?php else: ?>
                     <?php foreach ($jobs as $j): ?>
                         <tr>
@@ -277,6 +286,21 @@ sudo bash /opt/ownswitch-src/deploy/install-disk-clean-helper.sh</pre>
                                 <?php if (($j['last'] ?? '') !== ''): ?>Last: <?= e((string) $j['last']) ?><?php endif; ?>
                                 <?php if (($j['next'] ?? '') === '' && ($j['last'] ?? '') === ''): ?>—<?php endif; ?>
                             </td>
+                            <td class="text-end">
+                                <?php if (!empty($j['runnable'])): ?>
+                                    <form method="post" action="<?= e(url('/settings/system-tools/cron/run')) ?>" class="d-inline">
+                                        <?= csrf_field() ?>
+                                        <input type="hidden" name="job" value="<?= e((string) ($j['id'] === 'report_rollup' ? 'report' : $j['id'])) ?>">
+                                        <button type="submit" class="btn btn-sm btn-outline-primary" title="Run now"
+                                                data-once
+                                                data-confirm="<?= e(($j['id'] ?? '') === 'backup' ? 'Create a full backup now?' : 'Pull CDRs into report summaries now?') ?>">
+                                            <i class="bi bi-play-fill"></i>
+                                        </button>
+                                    </form>
+                                <?php else: ?>
+                                    <span class="text-muted">—</span>
+                                <?php endif; ?>
+                            </td>
                         </tr>
                     <?php endforeach; ?>
                 <?php endif; ?>
@@ -285,16 +309,63 @@ sudo bash /opt/ownswitch-src/deploy/install-disk-clean-helper.sh</pre>
         </div>
     </div>
 
-    <div class="row g-3">
+    <div class="row g-3 mb-3">
         <div class="col-lg-6">
             <div class="os-panel p-3 h-100">
-                <h2 class="h6 mb-2">Backup schedule</h2>
+                <div class="d-flex justify-content-between align-items-start gap-2 mb-2">
+                    <h2 class="h6 mb-0">Report rollup (CDR → Reports)</h2>
+                    <form method="post" action="<?= e(url('/settings/system-tools/cron/run')) ?>" class="d-inline">
+                        <?= csrf_field() ?>
+                        <input type="hidden" name="job" value="report">
+                        <button type="submit" class="btn btn-sm btn-outline-primary" title="Run now" data-once
+                                data-confirm="Pull CDRs into report summaries now?">
+                            <i class="bi bi-play-fill me-1"></i>Run now
+                        </button>
+                    </form>
+                </div>
                 <p class="small text-muted mb-3">
-                    Default: <strong>12:00 PM Asia/Karachi</strong> (Pakistan time).
+                    Copies live Call History into Summary / PDD / SIP report tables on this interval.
+                    Deleting CDRs freezes those days first so reports keep totals.
+                </p>
+                <form method="post" action="<?= e(url('/settings/system-tools/cron')) ?>">
+                    <?= csrf_field() ?>
+                    <input type="hidden" name="job" value="report">
+                    <div class="row g-2 align-items-end">
+                        <div class="col-sm-8">
+                            <label class="form-label small mb-1" for="report_interval_min">Interval</label>
+                            <select class="form-select" id="report_interval_min" name="report_interval_min">
+                                <?php foreach ($reportIntervals as $mins => $label): ?>
+                                    <option value="<?= (int) $mins ?>"<?= $reportIntervalMin === (int) $mins ? ' selected' : '' ?>><?= e($label) ?></option>
+                                <?php endforeach; ?>
+                            </select>
+                        </div>
+                        <div class="col-sm-4">
+                            <button type="submit" class="btn btn-primary w-100" data-once>Save</button>
+                        </div>
+                    </div>
+                </form>
+            </div>
+        </div>
+        <div class="col-lg-6">
+            <div class="os-panel p-3 h-100">
+                <div class="d-flex justify-content-between align-items-start gap-2 mb-2">
+                    <h2 class="h6 mb-0">Backup schedule</h2>
+                    <form method="post" action="<?= e(url('/settings/system-tools/cron/run')) ?>" class="d-inline">
+                        <?= csrf_field() ?>
+                        <input type="hidden" name="job" value="backup">
+                        <button type="submit" class="btn btn-sm btn-outline-primary" title="Run now" data-once
+                                data-confirm="Create a full backup now? Large databases can take a few minutes.">
+                            <i class="bi bi-play-fill me-1"></i>Run now
+                        </button>
+                    </form>
+                </div>
+                <p class="small text-muted mb-3">
+                    Daily at the time below (default <strong>12:00 PM Asia/Karachi</strong>).
                     Saved on <span class="os-mono">ownswitch-backup.timer</span>.
                 </p>
                 <form method="post" action="<?= e(url('/settings/system-tools/cron')) ?>">
                     <?= csrf_field() ?>
+                    <input type="hidden" name="job" value="backup">
                     <div class="row g-2 align-items-end">
                         <div class="col-sm-4">
                             <label class="form-label small mb-1" for="backup_time">Time (24h)</label>
@@ -324,38 +395,37 @@ sudo bash /opt/ownswitch-src/deploy/install-disk-clean-helper.sh</pre>
                 </form>
                 <?php if (!$helper): ?>
                     <div class="alert alert-warning mt-3 mb-0 small">
-                        Install System Tools helper to edit cron:
+                        Install System Tools helper to change backup timer:
                         <span class="os-mono">sudo bash /opt/ownswitch-src/deploy/install-system-tools-helper.sh</span>
                     </div>
                 <?php endif; ?>
             </div>
         </div>
-        <div class="col-lg-6">
-            <div class="os-panel p-3 h-100">
-                <h2 class="h6 mb-2">MySQL binary log (binlog)</h2>
-                <p class="small text-muted mb-3">Retention after each daily backup (~1 day). Not packed inside backup archives.</p>
-                <table class="table table-sm mb-0 os-table">
-                    <tr>
-                        <td class="text-muted">Expire after</td>
-                        <td class="fw-semibold">
-                            <?php if (($binlog['expire_days'] ?? '') !== ''): ?>
-                                <?= e((string) $binlog['expire_days']) ?> days
-                                <span class="small text-muted">(<?= e((string) $binlog['expire_seconds']) ?>s)</span>
-                            <?php else: ?>
-                                —
-                            <?php endif; ?>
-                        </td>
-                    </tr>
-                    <tr>
-                        <td class="text-muted">Max binlog size</td>
-                        <td class="os-mono"><?= e(($binlog['max_size'] ?? '') !== '' ? (string) $binlog['max_size'] : '—') ?></td>
-                    </tr>
-                    <tr>
-                        <td class="text-muted">Files on disk</td>
-                        <td class="os-mono"><?= e((string) ($binlog['file_count'] ?? '0')) ?></td>
-                    </tr>
-                </table>
-            </div>
-        </div>
+    </div>
+
+    <div class="os-panel p-3">
+        <h2 class="h6 mb-2">MySQL binary log (binlog)</h2>
+        <p class="small text-muted mb-3">Retention after each daily backup (~1 day). Not packed inside backup archives.</p>
+        <table class="table table-sm mb-0 os-table" style="max-width:28rem">
+            <tr>
+                <td class="text-muted">Expire after</td>
+                <td class="fw-semibold">
+                    <?php if (($binlog['expire_days'] ?? '') !== ''): ?>
+                        <?= e((string) $binlog['expire_days']) ?> days
+                        <span class="small text-muted">(<?= e((string) $binlog['expire_seconds']) ?>s)</span>
+                    <?php else: ?>
+                        —
+                    <?php endif; ?>
+                </td>
+            </tr>
+            <tr>
+                <td class="text-muted">Max binlog size</td>
+                <td class="os-mono"><?= e(($binlog['max_size'] ?? '') !== '' ? (string) $binlog['max_size'] : '—') ?></td>
+            </tr>
+            <tr>
+                <td class="text-muted">Files on disk</td>
+                <td class="os-mono"><?= e((string) ($binlog['file_count'] ?? '0')) ?></td>
+            </tr>
+        </table>
     </div>
 <?php endif; ?>

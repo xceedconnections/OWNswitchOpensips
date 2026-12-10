@@ -35,6 +35,8 @@ final class SystemToolsController extends BaseController
             'diskJustCleaned' => (string) $r->query('cleaned', '') === '1',
             'diskFreed' => (string) $r->query('freed', ''),
             'cron' => $cron,
+            'reportIntervals' => SystemToolsService::REPORT_INTERVALS,
+            'reportIntervalMin' => (int) ($cron['report_interval_min'] ?? 5),
             'restartStatus' => $restart,
             'apiEnabled' => $apiEnabled,
         ]);
@@ -74,11 +76,33 @@ final class SystemToolsController extends BaseController
 
     public function saveCron(Request $r, array $p = []): Response
     {
+        $job = strtolower(trim((string) $r->input('job', 'backup')));
+        $tools = new SystemToolsService();
+        if ($job === 'report' || $job === 'report_rollup') {
+            $mins = (int) $r->input('report_interval_min', 5);
+            $res = $tools->setReportSchedule($mins);
+            try {
+                $this->audit($r, 'system_tools_cron_save', 'system', null, null, [
+                    'job' => 'report',
+                    'ok' => $res['ok'],
+                    'interval_min' => $mins,
+                ]);
+            } catch (\Throwable) {
+            }
+            return $this->redirect(
+                $r,
+                '/settings/system-tools?tab=cron',
+                $res['detail'],
+                $res['ok'] ? 'success' : 'danger'
+            );
+        }
+
         $hm = trim((string) $r->input('backup_time', ''));
         $tz = trim((string) $r->input('backup_timezone', 'Asia/Karachi'));
-        $res = (new SystemToolsService())->setBackupSchedule($hm, $tz);
+        $res = $tools->setBackupSchedule($hm, $tz);
         try {
             $this->audit($r, 'system_tools_cron_save', 'system', null, null, [
+                'job' => 'backup',
                 'ok' => $res['ok'],
                 'time' => $hm,
                 'timezone' => $tz,
@@ -91,5 +115,44 @@ final class SystemToolsController extends BaseController
             $res['detail'],
             $res['ok'] ? 'success' : 'danger'
         );
+    }
+
+    public function runCron(Request $r, array $p = []): Response
+    {
+        $job = strtolower(trim((string) $r->input('job', '')));
+        $tools = new SystemToolsService();
+        if ($job === 'backup') {
+            $res = $tools->runBackupNow();
+            try {
+                $this->audit($r, 'system_tools_cron_run', 'system', null, null, [
+                    'job' => 'backup',
+                    'ok' => $res['ok'],
+                ]);
+            } catch (\Throwable) {
+            }
+            return $this->redirect(
+                $r,
+                '/settings/system-tools?tab=cron',
+                $res['detail'],
+                $res['ok'] ? 'success' : 'danger'
+            );
+        }
+        if ($job === 'report' || $job === 'report_rollup') {
+            $res = $tools->runReportNow();
+            try {
+                $this->audit($r, 'system_tools_cron_run', 'system', null, null, [
+                    'job' => 'report',
+                    'ok' => $res['ok'],
+                ]);
+            } catch (\Throwable) {
+            }
+            return $this->redirect(
+                $r,
+                '/settings/system-tools?tab=cron',
+                $res['detail'],
+                $res['ok'] ? 'success' : 'danger'
+            );
+        }
+        return $this->redirect($r, '/settings/system-tools?tab=cron', 'Unknown cron job.', 'danger');
     }
 }

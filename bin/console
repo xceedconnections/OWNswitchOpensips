@@ -9,7 +9,7 @@ declare(strict_types=1);
  *   php bin/console schedule:run
  *
  * Jobs:
- *   report:rollup — every 5 minutes (CDR → cdr_summary_* for portal reports)
+ *   report:rollup — interval from Settings → System Tools → Cron (default 5 min)
  */
 
 if (PHP_SAPI !== 'cli') {
@@ -27,6 +27,7 @@ require __DIR__ . '/../app/bootstrap.php';
 use Ownswitch\App;
 use Ownswitch\Services\Reports\CallSummaryRollupService;
 use Ownswitch\Services\Reports\StatsRollupService;
+use Ownswitch\Services\System\SystemToolsService;
 
 $pdo = App::db();
 $stateDir = App::basePath('storage/scheduler');
@@ -48,17 +49,24 @@ $due = static function (string $job, int $everySec) use (&$state, $now): bool {
     return ($now - $last) >= $everySec;
 };
 
+$intervalMin = 5;
+try {
+    $intervalMin = (new SystemToolsService())->savedReportInterval();
+} catch (\Throwable) {
+}
+$everySec = max(60, $intervalMin * 60);
+
 $ran = 0;
 
-// Every 5 minutes: freeze open days from live CDRs into report summaries.
-if ($due('report:rollup', 300)) {
+if ($due('report:rollup', $everySec)) {
     try {
         $r = (new CallSummaryRollupService($pdo))->rollup();
         echo gmdate('c') . sprintf(
-            " report:rollup wrote=%d skipped=%d tz=%s\n",
+            " report:rollup wrote=%d skipped=%d tz=%s every=%dm\n",
             $r['wrote'],
             $r['skipped_frozen'],
-            $r['tz']
+            $r['tz'],
+            $intervalMin
         );
         try {
             $utc = new \DateTimeZone('UTC');
@@ -74,8 +82,8 @@ if ($due('report:rollup', 300)) {
         $ran++;
     } catch (\Throwable $e) {
         fwrite(STDERR, 'report:rollup failed: ' . $e->getMessage() . "\n");
-        // Still stamp so a hard DB error does not hammer every minute.
         $state['report:rollup'] = $now;
+        @file_put_contents($stateFile, json_encode($state, JSON_PRETTY_PRINT) . "\n", LOCK_EX);
         exit(1);
     }
 }
@@ -83,6 +91,6 @@ if ($due('report:rollup', 300)) {
 @file_put_contents($stateFile, json_encode($state, JSON_PRETTY_PRINT) . "\n", LOCK_EX);
 
 if ($ran === 0) {
-    echo gmdate('c') . " schedule:run — nothing due\n";
+    echo gmdate('c') . " schedule:run — nothing due (report every {$intervalMin}m)\n";
 }
 exit(0);

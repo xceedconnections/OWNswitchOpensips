@@ -205,14 +205,22 @@ cat >/etc/cron.d/ownswitch-sip-firewall <<'EOF'
 EOF
 chmod 0644 /etc/cron.d/ownswitch-sip-firewall
 
-# Magnus-style CDR report summaries (Summary / PDD / SIP) — every 5 minutes.
-# Also driven by ownswitch-scheduler.timer → bin/console schedule:run (report:rollup).
-cat >/etc/cron.d/ownswitch-report-rollup <<'EOF'
-# Refresh today/yesterday report totals from live CDRs; older days stay frozen.
-# Deleting CDRs freezes those days first so reports keep the snapshot.
+# Magnus-style CDR report summaries — interval from System Tools → Cron (default 5 min).
+# Prefer helper so a previously saved INTERVAL_MIN is preserved across Update.
+if [[ -x /usr/local/sbin/ownswitch-system-tools ]]; then
+  mins="$(grep -E '^INTERVAL_MIN=' /etc/ownswitch/report-rollup.conf 2>/dev/null | head -1 | cut -d= -f2- | tr -d '[:space:]' || true)"
+  case "$mins" in 5|10|15|60|120|360|720) ;; *) mins=5 ;; esac
+  /usr/local/sbin/ownswitch-system-tools cron-set-report "$mins" >/dev/null 2>&1 || true
+elif [[ -f /opt/ownswitch-src/deploy/templates/system-tools/ownswitch-system-tools.sh ]]; then
+  # Helper not installed yet — write default 5-min cron until Settings → Cron saves another interval.
+  cat >/etc/cron.d/ownswitch-report-rollup <<'EOF'
+# Managed by Ownswitch (default). Change under Settings → System Tools → Cron.
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 */5 * * * * ownswitch /usr/bin/php /opt/ownswitch/current/bin/rollup_reports.php >>/var/log/ownswitch/rollup.log 2>&1
 EOF
-chmod 0644 /etc/cron.d/ownswitch-report-rollup
+  chmod 0644 /etc/cron.d/ownswitch-report-rollup
+fi
 # Ensure scheduler can see bin/console (ConditionPathExists) after this deploy.
 systemctl reset-failed ownswitch-scheduler.timer 2>/dev/null || true
 systemctl enable --now ownswitch-scheduler.timer 2>/dev/null || true

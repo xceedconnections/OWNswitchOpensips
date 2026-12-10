@@ -7,6 +7,9 @@
 #   ownswitch-system-tools disk-clean
 #   ownswitch-system-tools cron-list
 #   ownswitch-system-tools cron-set-backup <HH:MM> [Asia/Karachi]
+#   ownswitch-system-tools cron-set-report <minutes>
+#   ownswitch-system-tools cron-run-backup
+#   ownswitch-system-tools cron-run-report
 #   ownswitch-system-tools binlog-status
 set -euo pipefail
 
@@ -19,6 +22,10 @@ LOG_DIR="${OWNSWITCH_LOG_DIR:-/var/log/ownswitch}"
 REC_DIR="${OWNSWITCH_RECORDINGS_DIR:-/var/lib/ownswitch/recordings}"
 TIMER_DROPIN_DIR="/etc/systemd/system/ownswitch-backup.timer.d"
 TIMER_DROPIN="${TIMER_DROPIN_DIR}/schedule.conf"
+REPORT_CONF="/etc/ownswitch/report-rollup.conf"
+REPORT_CRON="/etc/cron.d/ownswitch-report-rollup"
+PHP_BIN="/usr/bin/php"
+APP_BIN="/opt/ownswitch/current/bin"
 
 kv() { printf '%s=%s\n' "$1" "$2"; }
 
@@ -61,7 +68,6 @@ disk_status() {
 }
 
 disk_clean() {
-  local freed=0
   # Temp Ownswitch work dirs older than 1 day
   find /tmp -maxdepth 1 -type d -name 'ownswitch-*' -mtime +0 -print0 2>/dev/null \
     | xargs -0 -r rm -rf -- || true
@@ -91,14 +97,69 @@ disk_clean() {
     find "$REC_DIR" -type f \( -name '*.wav' -o -name '*.mp3' -o -name '*.ogg' \) -mtime +"$ret_days" -delete 2>/dev/null || true
   fi
 
-  # Journal vacuum (keep 7 days / 500M)
   journalctl --vacuum-time=7d --vacuum-size=500M >/dev/null 2>&1 || true
-
-  # apt/cache soft clean (safe)
   apt-get clean >/dev/null 2>&1 || true
 
   disk_status
   kv message "Disk cleanup finished."
+}
+
+report_interval_from_conf() {
+  local mins=5
+  if [[ -f "$REPORT_CONF" ]]; then
+    mins="$(grep -E '^INTERVAL_MIN=' "$REPORT_CONF" 2>/dev/null | head -1 | cut -d= -f2- | tr -d '[:space:]' || true)"
+  fi
+  case "$mins" in
+    5|10|15|60|120|360|720) echo "$mins" ;;
+    *) echo 5 ;;
+  esac
+}
+
+cron_expr_for_minutes() {
+  case "$1" in
+    5) echo '*/5 * * * *' ;;
+    10) echo '*/10 * * * *' ;;
+    15) echo '*/15 * * * *' ;;
+    60) echo '0 * * * *' ;;
+    120) echo '0 */2 * * *' ;;
+    360) echo '0 */6 * * *' ;;
+    720) echo '0 */12 * * *' ;;
+    *) echo '*/5 * * * *' ;;
+  esac
+}
+
+human_report_interval() {
+  case "$1" in
+    5) echo 'Every 5 minutes' ;;
+    10) echo 'Every 10 minutes' ;;
+    15) echo 'Every 15 minutes' ;;
+    60) echo 'Every 60 minutes' ;;
+    120) echo 'Every 2 hours' ;;
+    360) echo 'Every 6 hours' ;;
+    720) echo 'Every 12 hours' ;;
+    *) echo "Every ${1} minutes" ;;
+  esac
+}
+
+write_report_cron() {
+  local mins="$1"
+  local expr
+  expr="$(cron_expr_for_minutes "$mins")"
+  install -d -m 0755 /etc/ownswitch
+  cat >"$REPORT_CONF" <<EOF
+# Managed by Ownswitch System Tools → Cron
+INTERVAL_MIN=${mins}
+UPDATED_AT_UTC=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+EOF
+  chmod 0644 "$REPORT_CONF"
+  cat >"$REPORT_CRON" <<EOF
+# Managed by Ownswitch System Tools → Cron (CDR → Reports rollup)
+# $(human_report_interval "$mins")
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+${expr} ownswitch ${PHP_BIN} ${APP_BIN}/rollup_reports.php >>/var/log/ownswitch/rollup.log 2>&1
+EOF
+  chmod 0644 "$REPORT_CRON"
 }
 
 cron_list() {
@@ -120,7 +181,6 @@ cron_list() {
   elif [[ -f /lib/systemd/system/ownswitch-backup.timer ]]; then
     calendar="$(grep -E '^OnCalendar=' /lib/systemd/system/ownswitch-backup.timer | grep -v '^OnCalendar=$' | tail -1 | cut -d= -f2- || true)"
   fi
-  # OnCalendar may embed TZ: "*-*-* 12:00:00 Asia/Karachi"
   if [[ -z "${tz:-}" || "$tz" == "UTC" ]]; then
     if [[ "$calendar" =~ ([A-Za-z]+/[A-Za-z_]+) ]]; then
       tz="${BASH_REMATCH[1]}"
@@ -137,6 +197,22 @@ cron_list() {
   kv backup_timezone "${tz:-UTC}"
   kv backup_next "${next:-}"
   kv backup_last "${last:-}"
+
+  # Report rollup
+  local report_mins
+  report_mins="$(report_interval_from_conf)"
+  # Bootstrap cron file if missing so Status shows active after Update
+  if [[ ! -f "$REPORT_CRON" ]]; then
+    write_report_cron "$report_mins" || true
+  fi
+  kv report_interval_min "$report_mins"
+  kv report_schedule "$(human_report_interval "$report_mins")"
+  kv report_cron_active "$([[ -f "$REPORT_CRON" ]] && echo active || echo missing)"
+  local report_last=""
+  if [[ -f /var/log/ownswitch/rollup.log ]]; then
+    report_last="$(tail -n 40 /var/log/ownswitch/rollup.log 2>/dev/null | grep -E 'CDR report summaries|report:rollup' | tail -1 || true)"
+  fi
+  kv report_last_line "${report_last}"
 
   # Scheduler + autotune
   kv scheduler_active "$(systemctl is-active ownswitch-scheduler.timer 2>/dev/null || echo unknown)"
@@ -166,14 +242,12 @@ cron_set_backup() {
   local hh mm
   hh="$(printf '%02d' "$(echo "$hm" | cut -d: -f1)")"
   mm="$(printf '%02d' "$(echo "$hm" | cut -d: -f2)")"
-  # Validate timezone exists
   if [[ ! -f "/usr/share/zoneinfo/$tz" && "$tz" != "UTC" ]]; then
     kv ok 0
     kv message "Unknown timezone: $tz"
     exit 1
   fi
   install -d -m 0755 "$TIMER_DROPIN_DIR"
-  # Prefer OnCalendar with embedded TZ (matches installer ownswitch-backup.timer)
   cat >"$TIMER_DROPIN" <<EOF
 # Managed by Ownswitch System Tools → Cron
 [Timer]
@@ -186,6 +260,51 @@ EOF
   systemctl restart ownswitch-backup.timer >/dev/null 2>&1 || true
   cron_list
   kv message "Backup schedule saved: every day at ${hh}:${mm} ${tz}."
+}
+
+cron_set_report() {
+  local mins="${ARG2:-5}"
+  case "$mins" in
+    5|10|15|60|120|360|720) ;;
+    *)
+      kv ok 0
+      kv message "Invalid interval. Use 5, 10, 15, 60, 120, 360, or 720 minutes."
+      exit 1
+      ;;
+  esac
+  write_report_cron "$mins"
+  cron_list
+  kv message "Report rollup schedule saved: $(human_report_interval "$mins")."
+}
+
+cron_run_backup() {
+  if [[ ! -x /usr/local/sbin/ownswitch-backup ]]; then
+    kv ok 0
+    kv message "Backup helper missing. Install via Settings → Update."
+    exit 1
+  fi
+  # Stream helper kv lines, then mark run
+  /usr/local/sbin/ownswitch-backup create
+}
+
+cron_run_report() {
+  local script="${APP_BIN}/rollup_reports.php"
+  if [[ ! -f "$script" ]]; then
+    kv ok 0
+    kv message "rollup_reports.php not found at $script"
+    exit 1
+  fi
+  install -d -m 0755 /var/log/ownswitch
+  local out
+  if ! out="$($PHP_BIN "$script" 2>&1)"; then
+    kv ok 0
+    kv message "Report rollup failed: $(echo "$out" | tr '\n' ' ' | cut -c1-300)"
+    echo "$out" >>/var/log/ownswitch/rollup.log || true
+    exit 1
+  fi
+  echo "$out" >>/var/log/ownswitch/rollup.log || true
+  kv ok 1
+  kv message "Report rollup finished. $(echo "$out" | tr '\n' ' ' | cut -c1-240)"
 }
 
 binlog_status() {
@@ -217,6 +336,12 @@ case "$CMD" in
     [[ -n "$ARG2" ]] || { kv ok 0; kv message "Usage: cron-set-backup HH:MM [Timezone]"; exit 1; }
     cron_set_backup
     ;;
+  cron-set-report)
+    [[ -n "$ARG2" ]] || { kv ok 0; kv message "Usage: cron-set-report MINUTES"; exit 1; }
+    cron_set_report
+    ;;
+  cron-run-backup) cron_run_backup ;;
+  cron-run-report) cron_run_report ;;
   binlog-status) binlog_status ;;
   *)
     kv ok 0

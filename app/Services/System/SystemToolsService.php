@@ -4,12 +4,27 @@ declare(strict_types=1);
 
 namespace Ownswitch\Services\System;
 
+use Ownswitch\App;
+use Ownswitch\Services\Reports\CallSummaryRollupService;
+use Ownswitch\Services\Reports\StatsRollupService;
+
 /**
  * Settings → System Tools (Disk Clean + Cron schedule + binlog info).
  */
 final class SystemToolsService
 {
     private const BIN = '/usr/local/sbin/ownswitch-system-tools';
+
+    /** Allowed report rollup intervals (minutes). */
+    public const REPORT_INTERVALS = [
+        5 => 'Every 5 minutes',
+        10 => 'Every 10 minutes',
+        15 => 'Every 15 minutes',
+        60 => 'Every 60 minutes',
+        120 => 'Every 2 hours',
+        360 => 'Every 6 hours',
+        720 => 'Every 12 hours',
+    ];
 
     public function helperInstalled(): bool
     {
@@ -47,12 +62,25 @@ final class SystemToolsService
         ];
     }
 
-    /** @return array{ok:bool,detail:string,helper:bool,jobs:list<array<string,string>>,binlog:array<string,string>,fields:array<string,string>} */
+    /**
+     * @return array{
+     *   ok:bool,detail:string,helper:bool,
+     *   jobs:list<array<string,string>>,
+     *   binlog:array<string,string>,
+     *   fields:array<string,string>,
+     *   report_interval_min:int
+     * }
+     */
     public function cronStatus(): array
     {
+        $reportMin = $this->savedReportInterval();
         if (!is_file(self::BIN)) {
             $miss = $this->missingHelper('Cron');
-            return $miss + ['jobs' => [], 'binlog' => []];
+            return $miss + [
+                'jobs' => $this->fallbackJobs($reportMin),
+                'binlog' => [],
+                'report_interval_min' => $reportMin,
+            ];
         }
         $cron = SudoHelper::run(self::BIN, ['cron-list']);
         $bin = SudoHelper::run(self::BIN, ['binlog-status']);
@@ -66,6 +94,13 @@ final class SystemToolsService
                 $tz = 'Asia/Karachi';
             }
         }
+        if (isset($f['report_interval_min']) && ctype_digit((string) $f['report_interval_min'])) {
+            $fromHelper = (int) $f['report_interval_min'];
+            if (isset(self::REPORT_INTERVALS[$fromHelper])) {
+                $reportMin = $fromHelper;
+            }
+        }
+
         $jobs = [];
         $jobs[] = [
             'id' => 'backup',
@@ -78,23 +113,26 @@ final class SystemToolsService
             'next' => $this->formatSystemdTime((string) ($f['backup_next'] ?? '')),
             'last' => $this->formatSystemdTime((string) ($f['backup_last'] ?? '')),
             'editable' => '1',
+            'runnable' => '1',
         ];
         $jobs[] = [
             'id' => 'report_rollup',
             'name' => 'CDR → Reports rollup',
-            'schedule' => 'Every 5 minutes',
+            'schedule' => self::REPORT_INTERVALS[$reportMin] ?? ('Every ' . $reportMin . ' minutes'),
             'timezone' => 'system',
             'time_hm' => '',
-            'active' => is_file('/etc/cron.d/ownswitch-report-rollup') ? 'active' : ((string) ($f['scheduler_active'] ?? '') === 'active' ? 'active' : 'unknown'),
+            'interval_min' => (string) $reportMin,
+            'active' => (string) ($f['report_cron_active'] ?? (is_file('/etc/cron.d/ownswitch-report-rollup') ? 'active' : 'unknown')),
             'enabled' => '',
             'next' => '',
-            'last' => '',
-            'editable' => '0',
+            'last' => trim((string) ($f['report_last_line'] ?? '')),
+            'editable' => '1',
+            'runnable' => '1',
         ];
         $jobs[] = [
             'id' => 'scheduler',
             'name' => 'Portal scheduler',
-            'schedule' => 'Every minute (runs report rollup when due)',
+            'schedule' => 'Every minute (honors report interval)',
             'timezone' => 'UTC',
             'time_hm' => '',
             'active' => (string) ($f['scheduler_active'] ?? ''),
@@ -102,6 +140,7 @@ final class SystemToolsService
             'next' => $this->formatSystemdTime((string) ($f['scheduler_next'] ?? '')),
             'last' => '',
             'editable' => '0',
+            'runnable' => '0',
         ];
         $jobs[] = [
             'id' => 'autotune',
@@ -114,13 +153,14 @@ final class SystemToolsService
             'next' => '',
             'last' => '',
             'editable' => '0',
+            'runnable' => '0',
         ];
         $cronFiles = trim((string) ($f['cron_d_files'] ?? ''));
         if ($cronFiles !== '') {
             foreach (explode(',', $cronFiles) as $cf) {
                 $cf = trim($cf);
-                if ($cf === '') {
-                    continue;
+                if ($cf === '' || $cf === 'ownswitch-report-rollup') {
+                    continue; // already shown as report_rollup job
                 }
                 $jobs[] = [
                     'id' => 'cron_' . $cf,
@@ -133,6 +173,7 @@ final class SystemToolsService
                     'next' => '',
                     'last' => '',
                     'editable' => '0',
+                    'runnable' => '0',
                 ];
             }
         }
@@ -152,6 +193,7 @@ final class SystemToolsService
             'jobs' => $jobs,
             'binlog' => $binlog,
             'fields' => $f,
+            'report_interval_min' => $reportMin,
         ];
     }
 
@@ -169,6 +211,145 @@ final class SystemToolsService
         }
         $res = SudoHelper::run(self::BIN, ['cron-set-backup', $hm, $timezone]);
         return ['ok' => $res['ok'], 'detail' => $res['detail']];
+    }
+
+    /** @return array{ok:bool,detail:string} */
+    public function setReportSchedule(int $minutes): array
+    {
+        if (!isset(self::REPORT_INTERVALS[$minutes])) {
+            return ['ok' => false, 'detail' => 'Invalid report interval. Choose 5, 10, 15, 60, 120, 360, or 720 minutes.'];
+        }
+        $this->persistReportInterval($minutes);
+        if (!is_file(self::BIN)) {
+            return [
+                'ok' => true,
+                'detail' => 'Saved interval in portal settings (' . self::REPORT_INTERVALS[$minutes] . '). Install System Tools helper so cron.d is updated on the server.',
+            ];
+        }
+        $res = SudoHelper::run(self::BIN, ['cron-set-report', (string) $minutes]);
+        if ($res['ok']) {
+            return ['ok' => true, 'detail' => $res['detail']];
+        }
+        return [
+            'ok' => false,
+            'detail' => $res['detail'] . ' (portal setting was still saved as ' . self::REPORT_INTERVALS[$minutes] . ' for the scheduler.)',
+        ];
+    }
+
+    /** @return array{ok:bool,detail:string} */
+    public function runBackupNow(): array
+    {
+        @set_time_limit(0);
+        $r = (new BackupRestoreService())->create();
+        return ['ok' => $r['ok'], 'detail' => $r['detail']];
+    }
+
+    /** @return array{ok:bool,detail:string} */
+    public function runReportNow(): array
+    {
+        @set_time_limit(0);
+        if (is_file(self::BIN)) {
+            $res = SudoHelper::run(self::BIN, ['cron-run-report']);
+            if ($res['ok']) {
+                return ['ok' => true, 'detail' => $res['detail']];
+            }
+            // Fall through to in-process rollup if helper is outdated.
+        }
+        try {
+            $pdo = App::db();
+            $r = (new CallSummaryRollupService($pdo))->rollup();
+            try {
+                $utc = new \DateTimeZone('UTC');
+                (new StatsRollupService($pdo))->rollup(
+                    new \DateTimeImmutable('-1 day', $utc),
+                    new \DateTimeImmutable('now', $utc)
+                );
+            } catch (\Throwable) {
+            }
+            return [
+                'ok' => true,
+                'detail' => sprintf(
+                    'Report rollup finished (wrote %d day(s), skipped %d frozen/locked).',
+                    (int) ($r['wrote'] ?? 0),
+                    (int) ($r['skipped_frozen'] ?? 0)
+                ),
+            ];
+        } catch (\Throwable $e) {
+            return ['ok' => false, 'detail' => 'Report rollup failed: ' . mb_substr($e->getMessage(), 0, 300)];
+        }
+    }
+
+    public function savedReportInterval(): int
+    {
+        foreach ([$this->portalIntervalFile(), '/etc/ownswitch/report-rollup.conf'] as $conf) {
+            if (!is_file($conf)) {
+                continue;
+            }
+            $raw = @file_get_contents($conf);
+            if (!is_string($raw)) {
+                continue;
+            }
+            if (preg_match('/^INTERVAL_MIN=(\d+)/m', $raw, $m) || preg_match('/"interval_min"\s*:\s*(\d+)/', $raw, $m)) {
+                $n = (int) $m[1];
+                if (isset(self::REPORT_INTERVALS[$n])) {
+                    return $n;
+                }
+            }
+        }
+        return 5;
+    }
+
+    private function persistReportInterval(int $minutes): void
+    {
+        $path = $this->portalIntervalFile();
+        $dir = dirname($path);
+        if (!is_dir($dir)) {
+            @mkdir($dir, 0770, true);
+        }
+        @file_put_contents(
+            $path,
+            json_encode(['interval_min' => $minutes, 'updated_at_utc' => gmdate('c')], JSON_PRETTY_PRINT) . "\n",
+            LOCK_EX
+        );
+    }
+
+    private function portalIntervalFile(): string
+    {
+        return App::basePath('storage/scheduler/report_interval.json');
+    }
+
+    /** @return list<array<string,string>> */
+    private function fallbackJobs(int $reportMin): array
+    {
+        return [
+            [
+                'id' => 'backup',
+                'name' => 'Daily backup',
+                'schedule' => 'Install helper to read timer',
+                'timezone' => 'Asia/Karachi',
+                'time_hm' => '12:00',
+                'active' => 'unknown',
+                'enabled' => '',
+                'next' => '',
+                'last' => '',
+                'editable' => '1',
+                'runnable' => '1',
+            ],
+            [
+                'id' => 'report_rollup',
+                'name' => 'CDR → Reports rollup',
+                'schedule' => self::REPORT_INTERVALS[$reportMin] ?? 'Every 5 minutes',
+                'timezone' => 'system',
+                'time_hm' => '',
+                'interval_min' => (string) $reportMin,
+                'active' => 'unknown',
+                'enabled' => '',
+                'next' => '',
+                'last' => '',
+                'editable' => '1',
+                'runnable' => '1',
+            ],
+        ];
     }
 
     /** @return array{ok:bool,detail:string,helper:bool,fields:array<string,string>} */
@@ -216,7 +397,6 @@ final class SystemToolsService
 
     private function extractHm(string $calendar): string
     {
-        // e.g. *-*-* 12:00:00  or  Mon *-*-* 02:30:00
         if (preg_match('/\b(\d{1,2}):(\d{2})(?::\d{2})?\b/', $calendar, $m)) {
             return sprintf('%02d:%02d', (int) $m[1], (int) $m[2]);
         }
@@ -229,7 +409,6 @@ final class SystemToolsService
         if ($raw === '' || $raw === 'n/a' || $raw === '0') {
             return '';
         }
-        // Already human from systemctl show sometimes
         if (preg_match('/^\d+$/', $raw)) {
             $ts = (int) substr($raw, 0, 10);
             return $ts > 0 ? gmdate('Y-m-d H:i:s', $ts) . ' UTC' : $raw;

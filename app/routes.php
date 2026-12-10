@@ -415,6 +415,7 @@ $router->group('', ['auth', 'tenant', 'features', 'csrf'], function (Router $r) 
     $r->get('/settings/system-tools', [$sysTools, 'index'], [$STAFF]);
     $r->post('/settings/system-tools/disk-clean', [$sysTools, 'diskClean'], [$STAFF]);
     $r->post('/settings/system-tools/cron', [$sysTools, 'saveCron'], [$STAFF]);
+    $r->post('/settings/system-tools/cron/run', [$sysTools, 'runCron'], [$STAFF]);
 
     $diskClean = new DiskCleanController();
     $r->get('/settings/disk-clean', [$diskClean, 'index'], [$STAFF]);
