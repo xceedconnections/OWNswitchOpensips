@@ -299,7 +299,7 @@ sudo ownswitch-migrate
                 'sections' => [
                     [
                         'heading' => 'Where to configure',
-                        'html' => '<p>Admins open <strong>Settings → Payments</strong> to turn each gateway on/off and enter credentials. Secrets are stored encrypted like SMTP passwords. Leave a secret field blank on save to keep the existing value.</p>
+                        'html' => '<p>Admins open <strong>Settings → Payments</strong> and use the <strong>PayPal</strong> / <strong>Stripe</strong> tabs to turn each gateway on/off and enter credentials. Secrets are stored encrypted like SMTP passwords. Leave a secret field blank on save to keep the existing value.</p>
 <p>Customers use <strong>Billing → Add funds</strong>. A method appears only when it is enabled <em>and</em> fully configured.</p>
 <p>Operator reference: <code>docs/PAYMENTS.md</code>.</p>',
                     ],
@@ -315,7 +315,7 @@ sudo ownswitch-migrate
                         'heading' => 'Stripe webhook',
                         'html' => '<p>Endpoint: <code>{APP_URL}/webhooks/stripe</code><br>
 Event: <code>checkout.session.completed</code><br>
-Paste the signing secret (<code>whsec_…</code>) on Settings → Payments. Return-URL credit still works; the webhook covers browsers that never come back.</p>',
+Paste the signing secret (<code>whsec_…</code>) on Settings → Payments → <strong>Stripe</strong>. Return-URL credit still works; the webhook covers browsers that never come back.</p>',
                     ],
                 ],
             ],

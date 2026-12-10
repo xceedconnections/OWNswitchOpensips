@@ -26,7 +26,7 @@ final class PaymentSettingsController extends BaseController
 
     public function edit(Request $r, array $p = []): Response
     {
-        return $this->render($this->currentValues(), [], 200);
+        return $this->render($this->currentValues(), [], 200, $this->tabFromRequest($r, false));
     }
 
     public function update(Request $r, array $p = []): Response
@@ -34,6 +34,7 @@ final class PaymentSettingsController extends BaseController
         $s = new SettingsService($this->db());
         $errors = [];
         $clean = [];
+        $activeTab = $this->tabFromRequest($r, true);
 
         foreach (self::KEYS as $k) {
             $type = SettingsService::SCHEMA[$k][1] ?? 'text';
@@ -69,7 +70,18 @@ final class PaymentSettingsController extends BaseController
                     $values[$k] = (string) $r->post[$k];
                 }
             }
-            return $this->render($values, $errors, 422);
+            // Prefer the tab that owns the first validation error.
+            foreach (array_keys($errors) as $errKey) {
+                if (str_starts_with($errKey, 'stripe_')) {
+                    $activeTab = 'stripe';
+                    break;
+                }
+                if (str_starts_with($errKey, 'paypal_')) {
+                    $activeTab = 'paypal';
+                    break;
+                }
+            }
+            return $this->render($values, $errors, 422, $activeTab);
         }
 
         $uid = (int) ($this->user($r)['id'] ?? 0) ?: null;
@@ -92,14 +104,18 @@ final class PaymentSettingsController extends BaseController
         if ($notes) {
             $msg .= ' ' . implode(' ', $notes);
         }
-        return $this->redirect($r, '/settings/payments', $msg);
+        $redirect = '/settings/payments';
+        if ($activeTab !== 'paypal') {
+            $redirect .= '?tab=' . rawurlencode($activeTab);
+        }
+        return $this->redirect($r, $redirect, $msg);
     }
 
     /**
      * @param array<string,string> $values
      * @param array<string,string> $errors
      */
-    private function render(array $values, array $errors, int $status): Response
+    private function render(array $values, array $errors, int $status, string $activeTab): Response
     {
         $s = new SettingsService($this->db());
         $cfg = new PaymentGatewayConfig($this->db());
@@ -108,6 +124,7 @@ final class PaymentSettingsController extends BaseController
             'title' => 'Payments',
             'values' => $values,
             'errors' => $errors,
+            'activeTab' => $activeTab,
             'paypalSecretSet' => PaymentSecret::decode((string) $s->get('paypal_client_secret', '')) !== '',
             'stripeSecretSet' => PaymentSecret::decode((string) $s->get('stripe_secret_key', '')) !== '',
             'stripeWebhookSet' => PaymentSecret::decode((string) $s->get('stripe_webhook_secret', '')) !== '',
@@ -116,6 +133,15 @@ final class PaymentSettingsController extends BaseController
             'webhookUrl' => $base !== '' ? $base . '/webhooks/stripe' : '',
             'appUrlSet' => $base !== '',
         ], $status);
+    }
+
+    private function tabFromRequest(Request $r, bool $fromPost): string
+    {
+        $raw = $fromPost
+            ? ($r->post['active_tab'] ?? null)
+            : ($r->query['tab'] ?? null);
+        $tab = is_string($raw) ? $raw : 'paypal';
+        return in_array($tab, ['paypal', 'stripe'], true) ? $tab : 'paypal';
     }
 
     /** @return array<string,string> */
