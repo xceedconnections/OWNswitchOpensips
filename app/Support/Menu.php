@@ -44,6 +44,7 @@ final class Menu
             ['Billing', [
                 ['Refills', '/billing/refill', self::STAFF],
                 ['Payments', '/payments', self::FINANCE],
+                ['Add funds', '/payments/add-funds', self::CUSTOMER],
                 ['Vouchers', '/vouchers', self::STAFF],
                 ['Redeem voucher', '/billing/redeem-voucher', self::CUSTOMER],
                 ['Billing Preview', '/billing/preview', self::STAFF],
@@ -106,6 +107,7 @@ final class Menu
                 ['Restart', '/settings/restart', self::STAFF],
                 ['Backup/Restore', '/settings/backup', self::STAFF],
                 ['API', '/settings/api', self::STAFF],
+                ['Payments', '/settings/payments', self::STAFF],
                 ['Update', '/settings/version', self::STAFF],
                 ['System Status', '/system/status', self::STAFF],
                 ['User Access', '/settings/user-access', self::RESELLER_UP],

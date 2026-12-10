@@ -11,9 +11,14 @@ $basePath = '/payments';
         <h1 class="os-page-title">Payments <span class="os-count"><?= e((string) $result['total']) ?></span></h1>
         <p class="os-page-sub"><?= $isCustomer ? 'Credits added to your account' : 'Credits added to user accounts' ?></p>
     </div>
-    <?php if ($canWrite): ?>
-        <a class="btn btn-primary btn-sm" href="<?= e(url('/payments/create')) ?>"><i class="bi bi-plus-lg me-1"></i>Add payment</a>
-    <?php endif; ?>
+    <div class="d-flex flex-wrap gap-2">
+        <?php if ($isCustomer): ?>
+            <a class="btn btn-primary btn-sm" href="<?= e(url('/payments/add-funds')) ?>"><i class="bi bi-wallet2 me-1"></i>Add funds</a>
+        <?php endif; ?>
+        <?php if ($canWrite): ?>
+            <a class="btn btn-primary btn-sm" href="<?= e(url('/payments/create')) ?>"><i class="bi bi-plus-lg me-1"></i>Add payment</a>
+        <?php endif; ?>
+    </div>
 </div>
 
 <?php if (!$isCustomer): ?>
@@ -38,7 +43,8 @@ $basePath = '/payments';
     <div class="os-empty">
         <div class="os-empty-title">No payments</div>
         <div><?= $isCustomer ? 'No credits have been added to your account yet.' : 'Add a payment to credit a user’s prepaid balance.' ?></div>
-        <?php if ($canWrite): ?><a class="btn btn-primary btn-sm mt-3" href="<?= e(url('/payments/create')) ?>">Add the first payment</a><?php endif; ?>
+        <?php if ($isCustomer): ?><a class="btn btn-primary btn-sm mt-3" href="<?= e(url('/payments/add-funds')) ?>">Add funds</a>
+        <?php elseif ($canWrite): ?><a class="btn btn-primary btn-sm mt-3" href="<?= e(url('/payments/create')) ?>">Add the first payment</a><?php endif; ?>
     </div>
 <?php else: ?>
     <div class="table-responsive"><table class="table table-sm table-hover mb-0 os-table">

@@ -74,7 +74,7 @@ abstract class BaseController
             if ($a === null) {
                 return null;
             }
-            foreach (['password', 'password_hash', 'ha1', 'ha1b', 'auth_secret_enc'] as $k) {
+            foreach (['password', 'password_hash', 'ha1', 'ha1b', 'auth_secret_enc', 'paypal_client_secret', 'stripe_secret_key', 'stripe_webhook_secret', 'smtp_password'] as $k) {
                 unset($a[$k]);   // never write secrets to the audit trail
             }
             return json_encode($a, JSON_UNESCAPED_UNICODE | JSON_PARTIAL_OUTPUT_ON_ERROR) ?: null;

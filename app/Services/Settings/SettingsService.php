@@ -67,6 +67,15 @@ final class SettingsService
             'When on, the Windows Softphone can sign in at /api/desktop/*. When off, login and Bearer tokens are rejected. Managed under Settings → API.',
             'general',
         ],
+        // Payment gateways — edited on Settings → Payments (not the main Settings tabs).
+        'paypal_enabled'              => ['Enable PayPal', 'bool', 'Show PayPal on customer Add funds when credentials are set', 'payments'],
+        'paypal_mode'                 => ['PayPal mode', 'paypal_mode', 'Sandbox for testing; Live for production', 'payments'],
+        'paypal_client_id'            => ['PayPal client ID', 'text', 'REST app Client ID from developer.paypal.com', 'payments'],
+        'paypal_client_secret'        => ['PayPal client secret', 'secret', 'Leave blank on save to keep the current secret', 'payments'],
+        'stripe_enabled'              => ['Enable Stripe', 'bool', 'Show Stripe on customer Add funds when keys are set', 'payments'],
+        'stripe_publishable_key'      => ['Stripe publishable key', 'text', 'pk_test_… or pk_live_…', 'payments'],
+        'stripe_secret_key'           => ['Stripe secret key', 'secret', 'sk_test_… or sk_live_…. Leave blank on save to keep the current key', 'payments'],
+        'stripe_webhook_secret'       => ['Stripe webhook secret', 'secret', 'whsec_… from the Stripe webhook endpoint. Leave blank to keep', 'payments'],
     ];
 
     /** @return array<string,string> */
@@ -76,6 +85,14 @@ final class SettingsService
             'general' => 'General',
             'email' => 'Email',
             'font' => 'Font setting',
+        ];
+    }
+
+    /** Groups edited on dedicated pages (not main Settings tabs). */
+    public static function dedicatedGroups(): array
+    {
+        return [
+            'payments' => 'Payments',
         ];
     }
 
@@ -168,6 +185,8 @@ final class SettingsService
                 return preg_match('/^\d{1,5}$/', $v) && (int) $v >= 1 && (int) $v <= 65535
                     ? [(string) (int) $v, null]
                     : [null, "{$label} must be between 1 and 65535."];
+            case 'paypal_mode':
+                return in_array($v, ['sandbox', 'live'], true) ? [$v, null] : [null, "{$label} must be sandbox or live."];
             case 'int':
                 if ($key === 'failover_max_retries') {
                     return preg_match('/^\d{1,2}$/', $v) && (int) $v >= 1 && (int) $v <= 20
@@ -225,7 +244,8 @@ final class SettingsService
                     return [$norm, null];
                 }
                 $maxLen = $key === 'failover_sip_codes' ? 120 : 80;
-                if ($key === 'smtp_host' || $key === 'smtp_username' || $key === 'smtp_from_name') {
+                if ($key === 'smtp_host' || $key === 'smtp_username' || $key === 'smtp_from_name'
+                    || $key === 'paypal_client_id' || $key === 'stripe_publishable_key') {
                     $maxLen = 190;
                 }
                 if (mb_strlen($v) > $maxLen) {
