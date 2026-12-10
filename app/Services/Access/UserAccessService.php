@@ -9,7 +9,7 @@ use Ownswitch\Services\Auth\AuthService;
 use PDO;
 
 /**
- * Admins create sub-admin portal users and grant a subset of Admin Access features.
+ * Admins create sub-admin portal users and grant a subset of Access matrix features.
  * Sub-admins (managed_by_user_id set) only see keys enabled both globally and on their row.
  */
 final class UserAccessService

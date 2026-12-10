@@ -371,7 +371,9 @@ $router->group('', ['auth', 'tenant', 'features', 'csrf'], function (Router $r) 
     $feat = new FeatureAccessController();
     $r->get('/settings/admin-access', [$feat, 'edit'], [$STAFF]);
     $r->post('/settings/admin-access', [$feat, 'update'], [$STAFF]);
-    // Legacy Feature Access URL
+    // Friendly Access URL + legacy Feature Access alias
+    $r->get('/settings/access', static fn () => Response::redirect(url('/settings/admin-access')));
+    $r->post('/settings/access', [$feat, 'update'], [$STAFF]);
     $r->get('/settings/feature-access', static fn () => Response::redirect(url('/settings/admin-access')));
     $r->post('/settings/feature-access', [$feat, 'update'], [$STAFF]);
     $userAccess = new UserAccessController();

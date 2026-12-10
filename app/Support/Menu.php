@@ -111,7 +111,7 @@ final class Menu
                 ['Update', '/settings/version', self::STAFF],
                 ['System Status', '/system/status', self::STAFF],
                 ['User Access', '/settings/user-access', self::RESELLER_UP],
-                ['Admin Access', '/settings/admin-access', self::STAFF],
+                ['Access', '/settings/admin-access', self::STAFF],
             ]],
         ];
         $features = null;
@@ -125,8 +125,8 @@ final class Menu
         foreach ($sections as [$label, $items]) {
             $visible = [];
             foreach ($items as [$l, $p, $roles]) {
-                // Admin Access matrix stays vendor-only (not assignable via toggles).
-                if (in_array($p, ['/settings/admin-access', '/settings/feature-access'], true) && !$isVendor) {
+                // Access matrix stays vendor-only (not assignable via toggles).
+                if (in_array($p, ['/settings/admin-access', '/settings/feature-access', '/settings/access'], true) && !$isVendor) {
                     continue;
                 }
                 if (!in_array($role, $roles, true)) {

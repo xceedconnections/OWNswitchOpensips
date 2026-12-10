@@ -8,7 +8,7 @@ use Ownswitch\Http\Request;
 use Ownswitch\Http\Response;
 use Ownswitch\Services\Access\FeatureVisibilityService;
 
-/** Vendor-only Admin Access: choose which admin / customer pages and dashboard widgets are visible. */
+/** Vendor-only Access matrix: allow/disallow menus for the admin group and user group. */
 final class FeatureAccessController extends BaseController
 {
     public function edit(Request $r, array $p = []): Response
@@ -30,10 +30,15 @@ final class FeatureAccessController extends BaseController
                 'enabled' => !empty($flags[$key]),
             ];
         }
+        $tab = (string) $r->query('tab', 'admin');
+        if (!in_array($tab, ['admin', 'user'], true)) {
+            $tab = 'admin';
+        }
         return $this->view('settings/feature_access', [
-            'title' => 'Admin Access',
+            'title' => 'Access',
             'groups' => $groups,
             'vendorName' => FeatureVisibilityService::VENDOR_USERNAME,
+            'activeTab' => $tab,
         ]);
     }
 
@@ -61,6 +66,11 @@ final class FeatureAccessController extends BaseController
         }
         $svc->save($map, isset($user['id']) ? (int) $user['id'] : null);
         $this->audit($r, 'admin_access_update', 'feature_visibility', null, null, ['count' => count($map)]);
-        return $this->redirect($r, '/settings/admin-access', 'Admin access visibility saved.', 'success');
+        $tab = (string) $r->input('active_tab', 'admin');
+        if (!in_array($tab, ['admin', 'user'], true)) {
+            $tab = 'admin';
+        }
+        $qs = $tab === 'admin' ? '' : ('?tab=' . rawurlencode($tab));
+        return $this->redirect($r, '/settings/admin-access' . $qs, 'Access visibility saved.', 'success');
     }
 }

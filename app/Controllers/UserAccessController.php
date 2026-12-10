@@ -49,7 +49,8 @@ final class UserAccessController extends BaseController
             'title' => 'New sub-admin',
             'existing' => null,
             'errors' => [],
-            'data' => [
+            // Use "values" not "data" — View::extract(EXTR_SKIP) would skip a key named data.
+            'values' => [
                 'name' => '',
                 'email' => '',
                 'status' => 'active',
@@ -85,7 +86,7 @@ final class UserAccessController extends BaseController
                 'title' => 'New sub-admin',
                 'existing' => null,
                 'errors' => ['_form' => $result['error']],
-                'data' => $data,
+                'values' => $data,
                 'featureGroups' => $this->featureGroups($manager, $data['features']),
                 'asVendor' => FeatureVisibilityService::isVendorUser($manager),
                 'showFeatureGrants' => true,
@@ -116,10 +117,11 @@ final class UserAccessController extends BaseController
             'title' => $isManaged ? 'Edit sub-admin' : 'Edit admin',
             'existing' => $existing,
             'errors' => [],
-            'data' => [
-                'name' => (string) $existing['name'],
-                'email' => (string) $existing['email'],
-                'status' => (string) $existing['status'],
+            // Use "values" not "data" — View::extract(EXTR_SKIP) would skip a key named data.
+            'values' => [
+                'name' => (string) ($existing['name'] ?? ''),
+                'email' => (string) ($existing['email'] ?? ''),
+                'status' => (string) ($existing['status'] ?? 'active'),
                 'password' => '',
             ],
             'featureGroups' => $isManaged ? $this->featureGroups($manager, $grants) : [],
@@ -163,7 +165,7 @@ final class UserAccessController extends BaseController
                 'title' => $isManaged ? 'Edit sub-admin' : 'Edit admin',
                 'existing' => $existing,
                 'errors' => ['_form' => $result['error']],
-                'data' => $data,
+                'values' => $data,
                 'featureGroups' => $isManaged ? $this->featureGroups($manager, $data['features']) : [],
                 'canWrite' => true,
                 'asVendor' => $elevated,

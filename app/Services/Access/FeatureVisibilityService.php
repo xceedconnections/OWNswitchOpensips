@@ -8,7 +8,7 @@ use Ownswitch\Repositories\UserRepository;
 use PDO;
 
 /**
- * Admin Access (vendor): global toggles for which portal pages/widgets admins and customers see.
+ * Access (vendor): global toggles for which portal pages/widgets the admin group and user group see.
  * User Access (admin): per sub-admin grants on top of those global toggles.
  * Vendor users always bypass gates and keep full access.
  *
@@ -196,11 +196,11 @@ final class FeatureVisibilityService
         ];
     }
 
-    /** Pages only the vendor operator may open (Admin Access matrix). Not assignable to admins. */
+    /** Pages only the vendor operator may open (Access matrix). Not assignable to admins. */
     public static function isVendorOnlyPath(string $path): bool
     {
         $path = '/' . ltrim((string) strtok($path, '?'), '/');
-        foreach (['/settings/admin-access', '/settings/feature-access'] as $prefix) {
+        foreach (['/settings/admin-access', '/settings/feature-access', '/settings/access'] as $prefix) {
             if ($path === $prefix || str_starts_with($path, $prefix . '/')) {
                 return true;
             }
@@ -253,7 +253,7 @@ final class FeatureVisibilityService
             $ins = $this->pdo->prepare(
                 'INSERT IGNORE INTO feature_visibility (feature_key, audience, enabled) VALUES (?,?,?)'
             );
-            // Formerly vendor-only pages stay off until xceedconnections enables them in Admin Access.
+            // Formerly vendor-only pages stay off until xceedconnections enables them in Access.
             $defaultOff = [
                 'menu.settings.version' => true,
                 'menu.settings.system_status' => true,
