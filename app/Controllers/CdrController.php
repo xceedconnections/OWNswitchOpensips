@@ -12,18 +12,30 @@ use Ownswitch\Services\Cdr\CdrSearchService;
 final class CdrController extends BaseController
 {
     /** @return array<string,mixed> whitelisted string filters from query or POST */
-    private function filters(Request $r): array
+    private function filters(Request $r, bool $requireDates = true): array
     {
-        [$from, $to] = $this->dateRange($r, 1);
-        $f = ['from' => $from, 'to' => $to, 'tz' => $this->userTimezone($r)];
+        $f = ['tz' => $this->userTimezone($r)];
+        if ($requireDates) {
+            [$from, $to] = $this->dateRange($r, 1);
+            $f['from'] = $from;
+            $f['to'] = $to;
+        }
         foreach (['customer_id', 'carrier_id', 'src', 'dst', 'disposition', 'min_duration', 'from', 'to'] as $k) {
             $v = $r->query($k);
             if (!is_string($v) || $v === '') {
                 $v = $r->input($k, null);
             }
             if (is_string($v) && $v !== '') {
+                if (($k === 'from' || $k === 'to') && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $v)) {
+                    continue;
+                }
                 $f[$k] = $v;
             }
+        }
+        if ($requireDates && empty($f['from'])) {
+            [$from, $to] = $this->dateRange($r, 1);
+            $f['from'] = $from;
+            $f['to'] = $to;
         }
         $f['tz'] = $this->userTimezone($r);
         return $f;
@@ -104,21 +116,25 @@ final class CdrController extends BaseController
     }
 
     /**
-     * Latest CDR — most recent 500 CDRs with pagination (no date filter required).
+     * Latest CDR — most recent 100 CDRs with the same filters as /cdrs (dates optional).
      */
     public function later(Request $r, array $p = []): Response
     {
         $scope = $this->scope($r);
         $svc = new CdrSearchService($this->db());
         $perPage = 25;
-        $cap = 500;
+        $cap = 100;
         $page = max(1, (int) $r->query('page', 1));
         $maxPage = (int) ceil($cap / $perPage);
         if ($page > $maxPage) {
             $page = $maxPage;
         }
-        $f = ['tz' => $this->userTimezone($r)];
-        $res = $svc->search($scope, $f, $page, $perPage, 'setup_at', 'desc');
+        $f = $this->filters($r, false);
+        $sort = is_string($r->query('sort')) ? (string) $r->query('sort') : 'setup_at';
+        $dir = is_string($r->query('dir')) ? (string) $r->query('dir') : 'desc';
+        $sort = in_array($sort, CdrSearchService::SORTABLE, true) ? $sort : 'setup_at';
+        $dir = strtolower($dir) === 'asc' ? 'asc' : 'desc';
+        $res = $svc->search($scope, $f, $page, $perPage, $sort, $dir);
         if ($res['total'] > $cap) {
             $res['total'] = $cap;
             $res['pages'] = $maxPage;
@@ -134,15 +150,25 @@ final class CdrController extends BaseController
                 $customers[$c['id']] = $c['name'];
             }
         }
+        $carriers = [];
+        if ($scope->isGlobal()) {
+            foreach ($this->db()->query('SELECT id, name FROM carriers ORDER BY name LIMIT 500')->fetchAll() as $c) {
+                $carriers[$c['id']] = $c['name'];
+            }
+        }
+        $query = $r->query;
+        $query['sort'] = $sort;
+        $query['dir'] = $dir;
+        $query['page'] = (string) $page;
         return $this->view('cdr/search', [
             'title' => 'Latest CDR',
             'result' => $res,
             'f' => $f,
             'customers' => $customers,
-            'carriers' => [],
+            'carriers' => $carriers,
             'dispositions' => CdrSearchService::DISPOSITION_FILTERS,
             'showCost' => $scope->isStaff(),
-            'query' => ['sort' => 'setup_at', 'dir' => 'desc', 'page' => (string) $page],
+            'query' => $query,
             'canDelete' => false,
             'laterCdr' => true,
             'listBase' => '/reports/latest-cdr',

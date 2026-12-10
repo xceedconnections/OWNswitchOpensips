@@ -13,9 +13,7 @@ $csvQs = http_build_query($exportBase);
 $xlsQs = http_build_query($exportBase + ['format' => 'excel']);
 $sortQuery = $f + ['sort' => $sort, 'dir' => $dir];
 $pageNum = max(1, (int) ($query['page'] ?? $result['page'] ?? 1));
-$listReturnParams = $laterCdr
-    ? array_filter(['page' => $pageNum > 1 ? (string) $pageNum : null])
-    : array_filter($sortQuery + ['page' => $pageNum > 1 ? (string) $pageNum : null], static fn ($v) => $v !== null && $v !== '');
+$listReturnParams = array_filter($sortQuery + ['page' => $pageNum > 1 ? (string) $pageNum : null], static fn ($v) => $v !== null && $v !== '');
 $listReturn = $listBase . ($listReturnParams !== [] ? '?' . http_build_query($listReturnParams) : '');
 $cdrDetailUrl = static function (int $id) use ($listReturn): string {
     return url('/cdrs/' . $id . '?return=' . rawurlencode($listReturn));
@@ -46,7 +44,7 @@ foreach ($result['rows'] as $tmpRow) {
     <div>
         <h1 class="os-page-title"><?= $laterCdr ? 'Latest CDR' : 'Call history' ?> <span class="os-count"><?= e($result['total']) ?></span></h1>
         <p class="os-page-sub"><?= $laterCdr
-            ? 'Most recent 500 CDRs · 25 per page · times in ' . e(tz_label())
+            ? 'Most recent 100 CDRs · filters match Call history · 25 per page · times in ' . e(tz_label())
             : 'Search multiple CallerIDs or destinations · flexible number formats · times in ' . e(tz_label()) ?></p>
     </div>
     <?php if (!$laterCdr): ?>
@@ -60,24 +58,31 @@ foreach ($result['rows'] as $tmpRow) {
 </div>
 
 <div class="os-report-page">
+<?php
+$periodLabel = trim((string) (($f['from'] ?? '') . (($f['from'] ?? '') !== '' || ($f['to'] ?? '') !== '' ? ' → ' : '') . ($f['to'] ?? '')));
+if ($laterCdr && $periodLabel === '') {
+    $periodLabel = 'Last 100';
+}
+?>
 <div class="os-report-hero mb-3">
     <div class="os-report-hero-stat"><span class="lbl">Results</span><span class="val"><?= e(number_format((int) $result['total'])) ?></span></div>
-    <div class="os-report-hero-stat"><span class="lbl"><?= $laterCdr ? 'Window' : 'Period' ?></span><span class="val" style="font-size:1rem"><?= $laterCdr ? 'Last 500' : e(($f['from'] ?? '') . ' → ' . ($f['to'] ?? '')) ?></span></div>
+    <div class="os-report-hero-stat"><span class="lbl"><?= $laterCdr ? 'Window' : 'Period' ?></span><span class="val" style="font-size:1rem"><?= e($periodLabel !== '' ? $periodLabel : '—') ?></span></div>
     <div class="os-report-hero-stat"><span class="lbl">Page answered</span><span class="val"><?= e((string) $answeredN) ?></span></div>
     <div class="os-report-hero-stat"><span class="lbl">Page failed</span><span class="val"><?= e((string) $failedN) ?></span></div>
 </div>
 
-<?php if (!$laterCdr): ?>
 <form method="get" action="<?= e(url($listBase)) ?>" class="os-report-filters mb-3">
     <input type="hidden" name="sort" value="<?= e($sort) ?>">
     <input type="hidden" name="dir" value="<?= e($dir) ?>">
     <div class="os-report-filters-head">
         <div class="os-form-section-kicker">Filters</div>
-        <p class="os-form-section-lead mb-0">Paste one number per line. Formats like <span class="os-mono">+1…</span>, <span class="os-mono">0…</span>, or partial prefixes all match.</p>
+        <p class="os-form-section-lead mb-0"><?= $laterCdr
+            ? 'Same filters as Call history. Leave dates blank to show the most recent 100 CDRs.'
+            : 'Paste one number per line. Formats like <span class="os-mono">+1…</span>, <span class="os-mono">0…</span>, or partial prefixes all match.' ?></p>
     </div>
     <div class="row g-2 align-items-end">
-        <div class="col-6 col-md-2"><label class="form-label small mb-0" for="from">From</label><input type="date" class="form-control form-control-sm" id="from" name="from" value="<?= e($f['from']) ?>"></div>
-        <div class="col-6 col-md-2"><label class="form-label small mb-0" for="to">To</label><input type="date" class="form-control form-control-sm" id="to" name="to" value="<?= e($f['to']) ?>"></div>
+        <div class="col-6 col-md-2"><label class="form-label small mb-0" for="from">From</label><input type="date" class="form-control form-control-sm" id="from" name="from" value="<?= e($f['from'] ?? '') ?>"></div>
+        <div class="col-6 col-md-2"><label class="form-label small mb-0" for="to">To</label><input type="date" class="form-control form-control-sm" id="to" name="to" value="<?= e($f['to'] ?? '') ?>"></div>
         <?php if ($customers): ?>
             <div class="col-6 col-md-3"><label class="form-label small mb-0" for="customer_id">Customer</label>
                 <select class="form-select form-select-sm" id="customer_id" name="customer_id"><option value="">All</option>
@@ -100,7 +105,6 @@ foreach ($result['rows'] as $tmpRow) {
                 <?php endforeach; ?>
             </select></div>
         <div class="col-6 col-md-2"><label class="form-label small mb-0" for="min_duration">Min duration (s)</label><input class="form-control form-control-sm" id="min_duration" name="min_duration" value="<?= e($f['min_duration'] ?? '') ?>" inputmode="numeric" maxlength="7"></div>
-        <div class="col-auto"><button class="btn btn-primary btn-sm" type="submit"><i class="bi bi-funnel me-1"></i>Search</button></div>
     </div>
     <div class="row g-3 mt-1">
         <div class="col-12 col-lg-6">
@@ -115,15 +119,17 @@ foreach ($result['rows'] as $tmpRow) {
                 <label class="form-label mb-1" for="dst">Dialed number(s)</label>
                 <textarea class="form-control" id="dst" name="dst" rows="8" maxlength="8000" placeholder="02138007447&#10;12138007447&#10;1213800"><?= e($dstLines) ?></textarea>
                 <p class="os-report-number-hint mb-0">One dialed number per line</p>
+                <div class="mt-2">
+                    <button class="btn btn-primary btn-sm" type="submit"><i class="bi bi-funnel me-1"></i>Search</button>
+                </div>
             </div>
         </div>
     </div>
 </form>
-<?php endif; ?>
 
 <div class="os-table-wrap os-report-card">
 <?php if ($result['total'] === 0): ?>
-    <div class="os-empty"><div class="os-empty-title">No calls match</div><div><?= $laterCdr ? 'No CDRs yet.' : 'No CDRs in this period for the selected filters.' ?></div></div>
+    <div class="os-empty"><div class="os-empty-title">No calls match</div><div><?= $laterCdr ? 'No CDRs match these filters (or none yet).' : 'No CDRs in this period for the selected filters.' ?></div></div>
 <?php else: ?>
     <form method="post" action="<?= e(url('/cdrs/delete')) ?>" id="cdr-bulk-form" data-confirm="Delete the selected CDRs? This cannot be undone.">
         <?= csrf_field() ?>

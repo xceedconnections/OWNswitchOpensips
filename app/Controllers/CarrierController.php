@@ -87,6 +87,7 @@ final class CarrierController extends CrudController
                 'register' => 'REGISTER',
                 'invite' => 'Invite digest',
             ], 'help' => 'OpenSIPS: IP = no auth (username/password hidden); Register = outbound REGISTER; Invite = digest on outbound only', 'section' => 'General'],
+            ['name' => 'latency_ms', 'label' => 'REG/Latency', 'list' => true, 'list_only' => true, 'section' => 'General'],
             ['name' => 'auth_username', 'label' => 'Username', 'max' => 120, 'help' => 'Required for Register / Invite. Hidden when Auth is IP peer.', 'section' => 'General'],
             ['name' => 'auth_secret', 'label' => 'Password', 'type' => 'password', 'max' => 190, 'help' => 'Required for Register / Invite. Leave blank on edit to keep current. Hidden when Auth is IP peer.', 'section' => 'General'],
             ['name' => 'add_prefix', 'label' => 'Add prefix', 'max' => 32, 'help' => 'Prepended to the dialled number toward the vendor (e.g. 9 → 912138007447)', 'section' => 'Dial & CLI'],
@@ -169,7 +170,6 @@ final class CarrierController extends CrudController
                 'help' => 'Gateway codec preference (G729, G711/ulaw/alaw, GSM, …). Empty keeps Settings default on create. Changing codecs rewrites gateway XML only when the list actually changes.',
                 'section' => 'Media',
             ],
-            ['name' => 'latency_ms', 'label' => 'Reg / Latency', 'list' => true, 'list_only' => true, 'section' => 'General'],
         ];
     }
 
@@ -443,6 +443,22 @@ final class CarrierController extends CrudController
                 if ($user === '' || (!$hasSecret && $existing === null)) {
                     throw new \DomainException('Register / Invite digest modes require Username and Password.');
                 }
+            }
+            // Host/IP may be shared across trunks; only the friendly name must be unique.
+            $name = trim((string) ($data['name'] ?? ''));
+            $host = trim((string) ($data['host'] ?? ''));
+            if ($name !== '') {
+                $dupName = $this->db()->prepare(
+                    'SELECT id FROM carrier_trunks WHERE name = ? AND id <> ? LIMIT 1'
+                );
+                $dupName->execute([$name, (int) ($existing['id'] ?? 0)]);
+                if ($dupName->fetchColumn()) {
+                    throw new \DomainException('A trunk with this name already exists. Use a different name (same IP is allowed).');
+                }
+            }
+            if ($host !== '') {
+                // Explicitly allow duplicate hosts — never treat IP alone as unique.
+                $data['host'] = $host;
             }
         } else {
             $data = $this->autoCode($data, $existing, 'carriers');

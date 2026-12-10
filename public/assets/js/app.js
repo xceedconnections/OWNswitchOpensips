@@ -477,6 +477,16 @@
                     sync();
                 });
             }
+            var removeBtn = row.querySelector('[data-wf-remove]');
+            if (removeBtn && !removeBtn._wfBound) {
+                removeBtn._wfBound = true;
+                removeBtn.addEventListener('click', function (ev) {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    row.remove();
+                    sync();
+                });
+            }
         };
 
         var placeBefore = function (list, target, moving) {
