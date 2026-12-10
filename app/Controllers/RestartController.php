@@ -12,7 +12,7 @@ final class RestartController extends BaseController
 {
     public function index(Request $r, array $p = []): Response
     {
-        // Access gated by Admin Access → Restart via FeatureVisibilityMiddleware.
+        // Access gated by Access → Restart via FeatureVisibilityMiddleware.
         return $this->view('settings/restart', [
             'title' => 'Restart',
             'status' => (new RestartService())->status(),

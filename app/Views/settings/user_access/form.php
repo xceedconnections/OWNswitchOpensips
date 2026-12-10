@@ -2,7 +2,7 @@
 /**
  * @var ?array $existing
  * @var array $errors
- * @var array $data
+ * @var array $values
  * @var array<string, list<array{key:string,label:string,path:?string,enabled:bool}>> $featureGroups
  * @var bool|null $canWrite
  * @var bool|null $showFeatureGrants
@@ -14,6 +14,22 @@ $canWrite = $canWrite ?? true;
 $viewOnly = !$canWrite;
 $showFeatureGrants = $showFeatureGrants ?? true;
 $canDelete = $canDelete ?? $isEdit;
+$values = is_array($values ?? null) ? $values : [];
+// Fallback if an older caller still passed "data" (avoid empty name/email on edit).
+if ($values === [] && isset($data) && is_array($data)) {
+    $values = $data;
+}
+if ($isEdit) {
+    if (($values['name'] ?? '') === '' && isset($existing['name'])) {
+        $values['name'] = (string) $existing['name'];
+    }
+    if (($values['email'] ?? '') === '' && isset($existing['email'])) {
+        $values['email'] = (string) $existing['email'];
+    }
+    if (!isset($values['status']) && isset($existing['status'])) {
+        $values['status'] = (string) $existing['status'];
+    }
+}
 $action = $isEdit
     ? url('/settings/user-access/' . (int) $existing['id'])
     : url('/settings/user-access');
@@ -30,37 +46,45 @@ $action = $isEdit
 <?php if (!empty($errors['_form'])): ?>
     <div class="alert alert-danger"><?= e((string) $errors['_form']) ?></div>
 <?php endif; ?>
-<form method="post" action="<?= e($action) ?>" class="os-panel col-12 p-3 p-md-4">
+<form method="post" action="<?= e($action) ?>" class="os-panel col-12 p-3 p-md-4" autocomplete="off">
     <?= csrf_field() ?>
     <div class="row g-3 mb-3">
         <div class="col-md-6">
-            <label class="form-label fw-semibold" for="name">Name</label>
-            <input class="form-control" id="name" name="name" required maxlength="120" value="<?= e((string) ($data['name'] ?? '')) ?>"<?= $viewOnly ? ' disabled' : '' ?>>
+            <label class="form-label fw-semibold" for="ua_name">Name</label>
+            <input class="form-control" id="ua_name" name="name" required maxlength="120"
+                   value="<?= e((string) ($values['name'] ?? '')) ?>"
+                   autocomplete="off"<?= $viewOnly ? ' disabled' : '' ?>>
         </div>
         <div class="col-md-6">
-            <label class="form-label fw-semibold" for="email">Email (login)</label>
-            <input class="form-control" id="email" name="email" type="email" required maxlength="190" value="<?= e((string) ($data['email'] ?? '')) ?>"<?= $viewOnly ? ' disabled' : '' ?>>
+            <label class="form-label fw-semibold" for="ua_email">Email (login)</label>
+            <input class="form-control" id="ua_email" name="email" type="email" required maxlength="190"
+                   value="<?= e((string) ($values['email'] ?? '')) ?>"
+                   autocomplete="off"<?= $viewOnly ? ' disabled' : '' ?>>
         </div>
         <div class="col-md-6">
-            <label class="form-label fw-semibold" for="status">Status</label>
-            <select class="form-select" id="status" name="status"<?= $viewOnly ? ' disabled' : '' ?>>
-                <option value="active"<?= (($data['status'] ?? 'active') === 'active') ? ' selected' : '' ?>>Active</option>
-                <option value="disabled"<?= (($data['status'] ?? '') === 'disabled') ? ' selected' : '' ?>>Inactive</option>
+            <label class="form-label fw-semibold" for="ua_status">Status</label>
+            <select class="form-select" id="ua_status" name="status"<?= $viewOnly ? ' disabled' : '' ?>>
+                <option value="active"<?= (($values['status'] ?? 'active') === 'active') ? ' selected' : '' ?>>Active</option>
+                <option value="disabled"<?= (($values['status'] ?? '') === 'disabled') ? ' selected' : '' ?>>Inactive</option>
             </select>
         </div>
         <div class="col-md-6">
-            <label class="form-label fw-semibold" for="password">Password<?= $isEdit ? '' : ' *' ?></label>
-            <input class="form-control" id="password" name="password" type="password" autocomplete="new-password"<?= $isEdit ? '' : ' required' ?><?= $viewOnly ? ' disabled' : '' ?> placeholder="<?= $isEdit ? 'Leave blank to keep current' : '' ?>">
-            <div class="form-text">At least 10 characters, with a letter and a number.</div>
+            <label class="form-label fw-semibold" for="ua_password">Password<?= $isEdit ? '' : ' *' ?></label>
+            <input class="form-control" id="ua_password" name="password" type="password" autocomplete="new-password"
+                <?= $isEdit ? '' : ' required' ?><?= $viewOnly ? ' disabled' : '' ?>
+                   placeholder="<?= $isEdit ? '•••••••• (leave blank to keep)' : '' ?>" value="">
+            <div class="form-text"><?= $isEdit
+                ? 'Leave blank to keep the current password. New passwords need at least 10 characters, with a letter and a number.'
+                : 'At least 10 characters, with a letter and a number.' ?></div>
         </div>
     </div>
 
     <?php if ($showFeatureGrants): ?>
     <div class="os-form-section-kicker mb-2">Allowed menus</div>
-    <p class="small text-muted mb-3">Only features you can use (and that Admin Access has enabled) appear here. Unchecked menus are hidden and blocked by URL.</p>
+    <p class="small text-muted mb-3">Only features you can use (and that Access has enabled) appear here. Unchecked menus are hidden and blocked by URL.</p>
 
     <?php if ($featureGroups === []): ?>
-        <div class="alert alert-warning">No assignable menus are available. Ask the vendor to enable features under Settings → Admin Access.</div>
+        <div class="alert alert-warning">No assignable menus are available. Ask the vendor to enable features under Settings → Access.</div>
     <?php else: ?>
         <div class="d-flex flex-wrap gap-2 mb-3">
             <button type="button" class="btn btn-outline-secondary btn-sm" data-feat-all="1"<?= $viewOnly ? ' disabled' : '' ?>>Enable all</button>

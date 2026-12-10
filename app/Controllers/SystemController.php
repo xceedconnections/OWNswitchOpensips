@@ -12,7 +12,7 @@ final class SystemController extends BaseController
 {
     public function status(Request $r, array $p = []): Response
     {
-        // Access gated by Admin Access → System Status via FeatureVisibilityMiddleware.
+        // Access gated by Access → System Status via FeatureVisibilityMiddleware.
         $checks = (new HealthService())->run($this->db());
         $counts = [];
         foreach (['users', 'customers', 'cdrs', 'ledger_entries', 'audit_logs'] as $t) {

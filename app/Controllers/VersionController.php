@@ -12,7 +12,7 @@ final class VersionController extends BaseController
 {
     public function index(Request $r, array $p = []): Response
     {
-        // Access gated by Admin Access → Update (menu.settings.version) via FeatureVisibilityMiddleware.
+        // Access gated by Access → Update (menu.settings.version) via FeatureVisibilityMiddleware.
         $svc = new VersionService();
         return $this->view('settings/version', [
             'title' => 'Update',
