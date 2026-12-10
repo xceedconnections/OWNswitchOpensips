@@ -6,24 +6,26 @@ Customer **Add funds** can top up prepaid balance via PayPal Checkout or Stripe 
 
 1. Ensure `APP_URL` in `/etc/ownswitch` (or portal env) is the public HTTPS base (used for return URLs and webhooks).
 2. Run migrations (`php bin/migrate.php` or the usual install path) so `081_payment_gateways.sql` applies.
-3. Open **Settings → Payments**.
+3. Open **Settings → Payments** (tabs per method: **PayPal** / **Stripe**).
 
 ### PayPal
 
-1. Create a REST app at [developer.paypal.com](https://developer.paypal.com/).
-2. Copy **Client ID** and **Secret**.
-3. Set mode to **Sandbox** (testing) or **Live**.
-4. Enable PayPal and save.
+1. Open the **PayPal** tab.
+2. Create a REST app at [developer.paypal.com](https://developer.paypal.com/).
+3. Copy **Client ID** and **Secret**.
+4. Set mode to **Sandbox** (testing) or **Live**.
+5. Enable PayPal and save.
 
 Users only see PayPal when it is enabled **and** both credentials are present.
 
 ### Stripe
 
-1. From the Stripe Dashboard, copy **Publishable** and **Secret** keys (test or live).
-2. Add a webhook endpoint: `{APP_URL}/webhooks/stripe`
+1. Open the **Stripe** tab.
+2. From the Stripe Dashboard, copy **Publishable** and **Secret** keys (test or live).
+3. Add a webhook endpoint: `{APP_URL}/webhooks/stripe`
    - Event: `checkout.session.completed`
-3. Paste the webhook signing secret (`whsec_…`).
-4. Enable Stripe and save.
+4. Paste the webhook signing secret (`whsec_…`).
+5. Enable Stripe and save.
 
 Return URL credit still works without the webhook; the webhook covers cases where the browser never returns.
 
