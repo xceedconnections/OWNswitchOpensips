@@ -12,7 +12,8 @@ use PDO;
  * Keep OpenSIPS in sync when Settings → Default media policy changes:
  * 1) Patch OWN_DEFAULT_MEDIA fallbacks in opensips.cfg
  * 2) Ensure record-call=yes is present on record rtpengine lines
- * 3) Re-push effective media_policy for portal SIP users that inherit Default
+ * 3) Clear OpenSIPS subscriber.media_policy for portal users that inherit Default
+ *    (empty = follow cfg default; do not stamp resolved relay/direct/record)
  */
 final class MediaPolicyDefaultSync
 {
@@ -25,7 +26,7 @@ final class MediaPolicyDefaultSync
     {
         $policy = MediaPolicy::resolve(null, $this->pdo);
         $patched = $this->patchCfg($policy);
-        $n = $this->resyncDefaultSubscribers($policy);
+        $n = $this->resyncDefaultSubscribers();
         $detail = ($patched['ok'] ? 'cfg:' . $patched['detail'] : 'cfg-skip:' . $patched['detail'])
             . '; subscribers:' . $n;
         return [
@@ -77,7 +78,7 @@ final class MediaPolicyDefaultSync
         return ['ok' => true, 'detail' => 'updated'];
     }
 
-    private function resyncDefaultSubscribers(string $policy): int
+    private function resyncDefaultSubscribers(): int
     {
         $prov = OpensipsProvisioner::fromConfig();
         if (!$prov->enabled()) {
@@ -96,7 +97,9 @@ final class MediaPolicyDefaultSync
         $n = 0;
         foreach ($rows as $row) {
             try {
-                $row['_effective_media'] = $policy;
+                // Force inherit: empty OpenSIPS media_policy → cfg OWN_DEFAULT_MEDIA.
+                $row['media_policy'] = null;
+                unset($row['_effective_media']);
                 $prov->upsertSubscriber(
                     (string) $row['username'],
                     (string) ($row['domain'] ?? ''),

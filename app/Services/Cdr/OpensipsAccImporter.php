@@ -274,11 +274,12 @@ final class OpensipsAccImporter
             $sourceIp = $webIp;
         }
 
-        $mediaPolicy = $this->mediaPolicyForUser($username);
+        [$mediaRequested, $mediaActual] = $this->mediaPoliciesForUser($username);
         // Webphone is always direct on the switch — never attribute media to switch/rtpengine IP.
         if ($webIp !== '' || $fromLoopback) {
-            $mediaPolicy = 'direct';
+            $mediaActual = 'direct';
         }
+        $mediaPolicy = $mediaActual;
         $mediaIp = self::cleanToken((string) ($row['media_ip'] ?? ''));
         if (CallerIp::usable($mediaIp) === '') {
             $mediaIp = '';
@@ -304,8 +305,8 @@ final class OpensipsAccImporter
             'username' => $username,
             'source_ip' => $sourceIp !== '' ? $sourceIp : null,
             'media_ip' => $mediaIp !== '' ? $mediaIp : null,
-            'media_policy_requested' => $mediaPolicy,
-            'media_policy_actual' => $mediaPolicy,
+            'media_policy_requested' => $mediaRequested,
+            'media_policy_actual' => $mediaActual,
             'setup_at' => is_string($setup) ? $setup : gmdate('Y-m-d H:i:s'),
             'end_at' => gmdate('Y-m-d H:i:s'),
             'duration' => $disposition === 'ANSWERED' ? max(0, $duration) : 0,
@@ -326,22 +327,38 @@ final class OpensipsAccImporter
         return $payload;
     }
 
-    private function mediaPolicyForUser(?string $username): string
+    /**
+     * @return array{0:string,1:string} [requested, actual]
+     * requested stays "default" when the SIP user inherits Settings; actual is resolved.
+     */
+    private function mediaPoliciesForUser(?string $username): array
     {
         $u = trim((string) $username);
         if ($u === '') {
-            return 'relay';
+            $actual = \Ownswitch\Support\MediaPolicy::resolve(null, $this->portalDb);
+            return ['default', $actual];
         }
         try {
             $st = $this->portalDb->prepare('SELECT media_policy FROM sip_accounts WHERE username = ? LIMIT 1');
             $st->execute([$u]);
-            $mp = strtolower(trim((string) ($st->fetchColumn() ?: '')));
-            if (in_array($mp, ['direct', 'relay', 'record'], true)) {
-                return $mp;
+            $stored = $st->fetchColumn();
+            $storedStr = is_string($stored) || $stored === null ? $stored : (string) $stored;
+            $actual = \Ownswitch\Support\MediaPolicy::resolve(
+                isset($storedStr) ? (string) $storedStr : null,
+                $this->portalDb
+            );
+            if (\Ownswitch\Support\MediaPolicy::isDefault($storedStr !== null ? (string) $storedStr : null)) {
+                return ['default', $actual];
             }
+            $mp = strtolower(trim((string) $storedStr));
+            if (in_array($mp, ['direct', 'relay', 'record'], true)) {
+                return [$mp, $mp];
+            }
+            return ['default', $actual];
         } catch (\Throwable) {
         }
-        return 'relay';
+        $actual = \Ownswitch\Support\MediaPolicy::resolve(null, $this->portalDb);
+        return ['default', $actual];
     }
 
     /** Last browser IP recorded when the user opened /webphone (DialerController). */

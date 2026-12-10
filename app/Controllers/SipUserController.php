@@ -789,7 +789,8 @@ final class SipUserController extends CrudController
                             isset($row['media_policy']) ? (string) $row['media_policy'] : null,
                             $this->db()
                         );
-                        $row['_effective_media'] = $effective;
+                        // Do not stamp $effective onto OpenSIPS media_policy when user is Default.
+                        unset($row['_effective_media']);
                         if ($connMode === 'ip') {
                             $row['_clear_sip_secret'] = true;
                             $row['connection_mode'] = 'ip';

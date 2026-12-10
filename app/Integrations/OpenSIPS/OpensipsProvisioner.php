@@ -167,19 +167,16 @@ final class OpensipsProvisioner
             $this->ensureSubscriberExtraColumns();
             $cols = $this->columns('subscriber');
             if (in_array('media_policy', $cols, true)) {
-                $mp = strtolower(trim((string) ($account['_effective_media'] ?? '')));
-                if ($mp === '' || $mp === 'default' || $mp === 'inherit') {
-                    $stored = isset($account['media_policy']) ? (string) $account['media_policy'] : null;
-                    try {
-                        $mp = \Ownswitch\Support\MediaPolicy::resolve($stored, $this->db());
-                    } catch (\Throwable) {
-                        $mp = 'relay';
-                    }
+                // Keep portal "Default" as empty on OpenSIPS so cfg OWN_DEFAULT_MEDIA
+                // (Settings → Default media policy) applies live. Never stamp the
+                // resolved relay/direct/record onto inheriting subscribers.
+                $stored = isset($account['media_policy']) ? (string) $account['media_policy'] : null;
+                if (\Ownswitch\Support\MediaPolicy::isDefault($stored)) {
+                    $set['media_policy'] = '';
+                } else {
+                    $mp = strtolower(trim((string) $stored));
+                    $set['media_policy'] = in_array($mp, ['direct', 'relay', 'record'], true) ? $mp : '';
                 }
-                if ($mp === '' || $mp === 'default' || $mp === 'inherit') {
-                    $mp = 'relay';
-                }
-                $set['media_policy'] = in_array($mp, ['direct', 'relay', 'record'], true) ? $mp : 'relay';
             }
             if (in_array('dtmf_pass', $cols, true)) {
                 // opensips.subscriber.dtmf_pass is TINYINT(1); portal stores yes/no.
@@ -325,11 +322,7 @@ final class OpensipsProvisioner
             $st = $portal->prepare("SELECT * FROM sip_accounts WHERE customer_id = ? AND status = 'active'");
             $st->execute([$customerId]);
             foreach ($st->fetchAll(\PDO::FETCH_ASSOC) ?: [] as $row) {
-                $effective = \Ownswitch\Support\MediaPolicy::resolve(
-                    isset($row['media_policy']) ? (string) $row['media_policy'] : null,
-                    $portal
-                );
-                $row['_effective_media'] = $effective;
+                unset($row['_effective_media']);
                 $this->upsertSubscriber(
                     (string) $row['username'],
                     (string) $row['domain'],
