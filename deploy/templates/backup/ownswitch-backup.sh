@@ -129,6 +129,10 @@ EOF
   chmod 0640 "$archive"
   rm -rf "$work"
 
+  # Keep last N days of dated archives (daily noon Asia/Karachi + manual).
+  local keep_days="${OWNSWITCH_BACKUP_RETENTION_DAYS:-14}"
+  find "$BACKUP_DIR" -maxdepth 1 -type f -name 'ownswitch-backup-*.tar.gz' -mtime +"${keep_days}" -delete 2>/dev/null || true
+
   local bytes
   bytes="$(stat -c %s "$archive" 2>/dev/null || wc -c <"$archive")"
   echo "ok=1"

@@ -106,6 +106,7 @@ $can = !empty($s['helper']);
     <?php endif; ?>
 
     <p class="small text-muted mt-3 mb-0">
-        Not included (needs a separate decision): MySQL binlogs and <code>cdr_ingest_queue</code>. Those can free more space but are outside this safe clean.
+        MySQL binlogs are kept ~1 day (daily Settings → Backup dumps replace long PITR). Purge older binlogs after a successful noon backup if disk is still tight.
+        Also not included: <code>cdr_ingest_queue</code>.
     </p>
 </div>

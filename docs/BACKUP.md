@@ -12,23 +12,34 @@
 | `/etc/cgrates`, `/etc/opensips`, `/etc/rtpengine`, nginx vhost, MySQL/Redis drop-ins, TLS, ufw rules, units | files | rebuild the host exactly | ✅ |
 | Call recordings | `/var/lib/ownswitch/recordings` | large; policy-dependent | ❌ default, ✅ with `BACKUP_INCLUDE_RECORDINGS=1` |
 | Application releases | `/opt/ownswitch/releases` | reproducible from git | ❌ |
-| Binary log (PITR) | `/var/lib/mysql/binlog.*` | point-in-time recovery, 7-day retention | ❌ copy off-host separately if you need PITR |
+| Binary log (PITR) | `/var/lib/mysql/binlog.*` | optional crash cushion only (~1 day); not for replica/PITR | ❌ — restore from Settings → Backup instead |
 
 ## How it runs
 
-Installed by stage 95: `/usr/local/sbin/ownswitch-backup`, scheduled by `ownswitch-backup.timer`
-(daily ≈ 02:30 + random delay, `Persistent=true`). Logs: `/var/log/ownswitch/backup.log`.
+### Daily SQL backups (Settings → Backup)
+
+Primary path for this host: portal helper `/usr/local/sbin/ownswitch-backup` writes
+`/var/lib/ownswitch/backups/ownswitch-backup-*.tar.gz` (portal MySQL + OpenSIPS MySQL + `ownswitch.env`).
+Scheduled by `ownswitch-backup.timer` every day at **12:00 Asia/Karachi** (`Persistent=true`).
+Same archives appear under **Settings → Backup** for download / restore. Retention: 14 days.
+Logs: `/var/log/ownswitch/backup.log`.
 
 ```bash
 systemctl list-timers ownswitch-backup.timer
-sudo ownswitch-backup                  # run now
+sudo /usr/local/sbin/ownswitch-backup create   # run now (or use the portal button)
 sudo journalctl -u ownswitch-backup -n 50 --no-pager
+# or: sudo bash /opt/ownswitch-src/deploy/install-backup-helper.sh
 ```
 
-Output: `/var/backups/ownswitch/ownswitch-<host>-<UTC timestamp>.tar.gz.enc` + `.sha256`
-(AES-256-CBC, PBKDF2 600 000 iterations, passphrase file `/etc/ownswitch/secrets/backup_passphrase`).
-The script checks free space first, verifies that the archive decrypts and lists correctly, prunes older than
-`RETENTION_DAYS` (14), and optionally `rsync`s off-site.
+### Optional encrypted full-host archive
+
+`/usr/local/sbin/ownswitch-host-backup` (installed by stage 95) builds an AES-256 encrypted archive under
+`/var/backups/ownswitch/` (MySQL ×3, Redis, `/etc/ownswitch`, …). Run by hand when you need a full host
+rebuild kit. Passphrase: `/etc/ownswitch/secrets/backup_passphrase` (copy offline).
+
+```bash
+sudo ownswitch-host-backup
+```
 
 Settings: `/etc/ownswitch/backup.conf` (`BACKUP_DIR`, `RETENTION_DAYS`, `BACKUP_RSYNC_TARGET`, `BACKUP_INCLUDE_RECORDINGS`).
 
@@ -93,15 +104,17 @@ sudo ./deploy/install.sh --only 99
 7. Reconcile: compare the newest CDR timestamp in `ownswitch.cdrs` vs `cgrates.cdrs`; replay/reprocess the gap with the portal’s
    CDR-ingest tooling (idempotent ingest keys) before re-enabling customer traffic.
 
-## Point-in-time recovery (optional)
+## Point-in-time recovery (optional / off by policy)
 
-Binary logs are enabled (`binlog_expire_logs_seconds=604800`). After restoring the last dump:
+Default MySQL config keeps binlogs only **1 day** (`binlog_expire_logs_seconds=86400`). Daily noon
+Asia/Karachi SQL dumps from Settings → Backup are the recovery path — restore the latest archive from
+the portal instead of replaying binlogs. If you still need PITR, raise expire seconds, ship binlogs
+off-host, and after restoring a dump:
 
 ```bash
 sudo mysqlbinlog --start-datetime="2026-01-01 00:00:00" --stop-datetime="2026-01-01 12:34:00" /path/to/binlog.00000N | sudo mysql -uroot
 ```
 
-Ship binlogs off-host (e.g. `rsync /var/lib/mysql/binlog.* …`) if your RPO is tighter than 24 h.
 Redis AOF (`everysec`) bounds balance loss to ~1 s on a crash, but only a snapshot protects against host loss.
 
 ## Quick manual backups

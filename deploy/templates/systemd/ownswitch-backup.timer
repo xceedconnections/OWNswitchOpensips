@@ -1,10 +1,10 @@
 # Managed by Ownswitch installer - rendered from deploy/templates/systemd/ownswitch-backup.timer
 [Unit]
-Description=Daily Ownswitch backup
+Description=Daily Ownswitch SQL backup (Settings → Backup)
 
 [Timer]
-OnCalendar=*-*-* 02:30:00
-RandomizedDelaySec=15min
+# 12:00 noon Pakistan Standard Time (Asia/Karachi, UTC+5) — same archives as /settings/backup
+OnCalendar=*-*-* 12:00:00 Asia/Karachi
 Persistent=true
 Unit=ownswitch-backup.service
 

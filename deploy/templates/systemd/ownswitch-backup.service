@@ -1,11 +1,12 @@
 # Managed by Ownswitch installer - rendered from deploy/templates/systemd/ownswitch-backup.service
 [Unit]
-Description=Ownswitch encrypted backup (MySQL x3, Redis, configuration)
-After=mysql.service redis-server.service
+Description=Ownswitch SQL backup (portal + OpenSIPS MySQL → /var/lib/ownswitch/backups)
+After=mysql.service
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/sbin/ownswitch-backup
+# `create` matches Settings → Backup helper; encrypted host backup ignores unknown args if still installed.
+ExecStart=/usr/local/sbin/ownswitch-backup create
 Nice=10
 IOSchedulingClass=idle
 TimeoutStartSec=3h

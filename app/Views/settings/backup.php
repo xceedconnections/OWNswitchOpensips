@@ -17,7 +17,7 @@ $fmtBytes = static function (int $n): string {
 <div class="os-page-head">
     <div>
         <h1 class="os-page-title">Backup / Restore</h1>
-        <p class="os-page-sub">Download full MySQL backups (portal + OpenSIPS) and restore them on this or a new Ownswitch host</p>
+        <p class="os-page-sub">Daily SQL dumps (portal + OpenSIPS) at 12:00&nbsp;PM Pakistan time — restore from this page when needed</p>
     </div>
     <a class="btn btn-outline-secondary btn-sm" href="<?= e(url('/settings')) ?>"><i class="bi bi-gear me-1"></i>Settings</a>
 </div>
@@ -30,9 +30,11 @@ $fmtBytes = static function (int $n): string {
     </div>
 <?php else: ?>
     <div class="alert alert-light border small mb-3">
-        Archives are stored under <span class="os-mono"><?= e((string) ($status['backup_dir'] ?? '/var/lib/ownswitch/backups')) ?></span>
-        · <?= e((string) ($status['count'] ?? count($backups))) ?> kept on disk.
+        Automatic schedule: every day at <strong>12:00&nbsp;PM Asia/Karachi</strong> via <span class="os-mono">ownswitch-backup.timer</span>
+        (same archives as Backup now). Stored under <span class="os-mono"><?= e((string) ($status['backup_dir'] ?? '/var/lib/ownswitch/backups')) ?></span>
+        · <?= e((string) ($status['count'] ?? count($backups))) ?> kept on disk (older than 14 days pruned).
         Each backup includes portal MySQL, OpenSIPS MySQL (when configured), and <span class="os-mono">ownswitch.env</span>.
+        Point-in-time recovery / long binlog retention is not required — restore from this list if something goes wrong.
     </div>
 <?php endif; ?>
 
@@ -40,7 +42,7 @@ $fmtBytes = static function (int $n): string {
     <div class="col-lg-6">
         <div class="os-panel p-3 h-100">
             <h2 class="h6 mb-1">Create backup</h2>
-            <p class="small text-muted mb-3">Takes a dated snapshot now. Keep multiple days — today, tomorrow, and older files stay listed until you delete them.</p>
+            <p class="small text-muted mb-3">Takes a dated snapshot now (in addition to the daily noon Pakistan-time run). Older automatic files stay listed until pruned or deleted.</p>
             <form method="post" action="<?= e(url('/settings/backup/create')) ?>" data-confirm="Create a full SQL backup now? Large CDR tables can take a few minutes.">
                 <?= csrf_field() ?>
                 <button type="submit" class="btn btn-primary" data-once<?= !$helper ? ' disabled' : '' ?>>

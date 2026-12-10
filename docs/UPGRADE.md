@@ -4,7 +4,7 @@ Principles: **back up first**, upgrade one layer at a time, re-run the installer
 converge, then read the health report. Never upgrade MySQL/OpenSIPS/CGRateS and the portal in the same maintenance window.
 
 ```bash
-sudo ownswitch-backup                       # always first (see BACKUP.md)
+sudo /usr/local/sbin/ownswitch-backup create   # always first (see BACKUP.md)
 sudo cat /var/lib/ownswitch-install/reports/latest.txt | head -n 30    # known-good baseline
 ```
 
