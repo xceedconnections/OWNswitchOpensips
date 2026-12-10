@@ -270,12 +270,12 @@
             var input = root.querySelector('#osMenuSearch');
             var clearBtn = root.querySelector('[data-os-menu-search-clear]');
             var results = root.querySelector('[data-os-menu-search-results]');
-            var indexNode = root.querySelector('[data-os-menu-search-index]');
-            if (!input || !results || !indexNode) { return; }
+            if (!input || !results) { return; }
 
             var index = [];
             try {
-                index = JSON.parse(indexNode.textContent || '[]');
+                // data-* attributes are entity-decoded by the browser (unlike <script> text).
+                index = JSON.parse(root.getAttribute('data-os-menu-search-index') || '[]');
                 if (!Array.isArray(index)) { index = []; }
             } catch (err) {
                 index = [];

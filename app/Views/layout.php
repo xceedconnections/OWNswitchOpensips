@@ -214,9 +214,10 @@ if ($user && in_array($user['role'] ?? '', ['customer_owner', 'customer_tech'], 
                 'blurb' => (string) ($entry['blurb'] ?? ''),
             ];
         }
+        // Attribute values decode HTML entities; <script> text does not — so keep the index on data-*.
         $menuSearchJson = json_encode($menuSearchOut, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?: '[]';
         ?>
-        <div class="os-menu-search" data-os-menu-search>
+        <div class="os-menu-search" data-os-menu-search data-os-menu-search-index="<?= e($menuSearchJson) ?>">
             <label class="visually-hidden" for="osMenuSearch">Quick search menus and pages</label>
             <div class="os-menu-search-field">
                 <i class="bi bi-search" aria-hidden="true"></i>
@@ -224,7 +225,6 @@ if ($user && in_array($user['role'] ?? '', ['customer_owner', 'customer_tech'], 
                 <button type="button" class="os-menu-search-clear" data-os-menu-search-clear hidden aria-label="Clear search">&times;</button>
             </div>
             <div class="os-menu-search-results" data-os-menu-search-results hidden role="listbox" aria-label="Search results"></div>
-            <script type="application/json" data-os-menu-search-index><?= e($menuSearchJson) ?></script>
         </div>
         <a class="os-side-link<?= $itemActive('/') ? ' is-active' : '' ?>" href="<?= e(url('/')) ?>">
             <i class="bi bi-speedometer2" aria-hidden="true"></i>
