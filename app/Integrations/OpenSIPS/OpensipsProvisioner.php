@@ -1817,11 +1817,11 @@ final class OpensipsProvisioner
             return ['ok' => false, 'detail' => 'Missing softphone URI or SDP'];
         }
         $localIp = $this->publicIp !== '' ? $this->publicIp : '127.0.0.1';
+        // Do NOT set Content-Length — OpenSIPS t_uac_dlg rejects/overrides it.
         $headers = "From: <{$fromUri}>;tag=" . bin2hex(random_bytes(4)) . "\r\n"
             . "To: <{$toUri}>\r\n"
             . "Contact: <sip:monitor@{$localIp}:5060>\r\n"
             . "Content-Type: application/sdp\r\n"
-            . "Content-Length: " . strlen($sdp) . "\r\n"
             . "User-Agent: Ownswitch-Spy/1.0\r\n"
             . "Max-Forwards: 70\r\n"
             . "Allow: INVITE, ACK, CANCEL, BYE, OPTIONS\r\n";
