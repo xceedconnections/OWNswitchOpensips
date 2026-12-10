@@ -3,7 +3,10 @@
  * @var string $title @var string $slug @var string $from @var string $to
  * @var array $res @var list<array{label:string,path:string}> $reportLinks
  * @var array $result @var array $query @var string $sort @var string $dir
+ * @var string $lastRollupAt @var bool $canRollup
  */
+$lastRollupAt = (string) ($lastRollupAt ?? '');
+$canRollup = !empty($canRollup);
 $showCost = !empty($res['show_cost']);
 $moneyLabel = $showCost ? 'Sell' : 'Charged';
 $durLabel = $showCost ? 'Duration/Min' : 'Duration';
@@ -26,8 +29,22 @@ $basePath = '/reports/' . $slug;
 <div class="os-page-head">
     <div>
         <h1 class="os-page-title"><?= e($title) ?></h1>
-        <p class="os-page-sub"><?= e($blurb !== '' ? $blurb : 'Call summary') ?> · stored daily totals (survive CDR purge) · <?= e(tz_label()) ?></p>
+        <p class="os-page-sub">
+            <?= e($blurb !== '' ? $blurb : 'Call summary') ?> · stored every 5 min from CDRs (survive CDR purge) · <?= e(tz_label()) ?>
+            <?php if ($lastRollupAt !== ''): ?>
+                · last sync <?= e($lastRollupAt) ?> UTC
+            <?php endif; ?>
+        </p>
     </div>
+    <?php if ($canRollup): ?>
+        <form method="post" action="<?= e(url('/reports/rollup')) ?>" class="d-inline">
+            <?= csrf_field() ?>
+            <input type="hidden" name="back" value="<?= e('/reports/' . $slug . '?from=' . urlencode($from) . '&to=' . urlencode($to)) ?>">
+            <button type="submit" class="btn btn-outline-primary btn-sm" data-once data-confirm="Pull latest CDRs into report summaries now?">
+                <i class="bi bi-arrow-repeat me-1"></i>Sync from CDRs
+            </button>
+        </form>
+    <?php endif; ?>
 </div>
 
 <div class="os-report-page">
@@ -81,7 +98,16 @@ $basePath = '/reports/' . $slug;
 <?php if (($tot['calls'] ?? 0) === 0): ?>
     <div class="os-empty">
         <div class="os-empty-title">No stored totals in this period</div>
-        <div>Nothing in report summaries for <?= e($from) ?> – <?= e($to) ?>. After deploy, run <code>php bin/rollup_reports.php</code> once while CDRs still exist (cron keeps today/yesterday fresh).</div>
+        <div>
+            Reports read frozen daily summaries (not live Call History).
+            Nothing is stored yet for <?= e($from) ?> – <?= e($to) ?>.
+            <?php if ($lastRollupAt === ''): ?>
+                The 5‑minute sync has not run yet
+                <?= $canRollup ? '— click <strong>Sync from CDRs</strong> above while CDRs still exist.' : '.' ?>
+            <?php else: ?>
+                Last sync was <?= e($lastRollupAt) ?> UTC — try a wider date range, or sync again if CDRs are newer.
+            <?php endif; ?>
+        </div>
     </div>
 <?php else: ?>
     <div class="table-responsive">

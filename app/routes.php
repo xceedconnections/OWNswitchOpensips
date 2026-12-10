@@ -298,6 +298,7 @@ $router->group('', ['auth', 'tenant', 'features', 'csrf'], function (Router $r) 
     $r->get('/reports/sip-response', [$rep, 'sipResponse'], [$all]);
     $r->get('/reports/cdr-reconciliation', [$rep, 'cdrReconciliation'], [$role(Menu::FINANCE)]);
     $r->get('/reports/financial', [$rep, 'financial'], [$role(Menu::FINANCE)]);
+    $r->post('/reports/rollup', [$rep, 'rollupNow'], [$STAFF]);
     // Slugs kept inline so a missing CallSummaryService class cannot 500 the whole app (incl. /login).
     $summaryReports = [
         'summary-day' => false,

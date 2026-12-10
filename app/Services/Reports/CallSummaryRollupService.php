@@ -42,6 +42,11 @@ final class CallSummaryRollupService
         $skipped = 0;
         foreach ($days as $day) {
             $isOpen = in_array($day, $openDays, true);
+            // Locked days (frozen before CDR purge) never recompute from live CDRs.
+            if (!$force && $this->dayLocked($day)) {
+                $skipped++;
+                continue;
+            }
             if (!$force && !$isOpen && $this->dayFrozen($day)) {
                 $skipped++;
                 continue;
@@ -55,6 +60,89 @@ final class CallSummaryRollupService
         $this->setMeta('rollup_tz', $tzName);
 
         return ['days' => $days, 'wrote' => $wrote, 'skipped_frozen' => $skipped, 'tz' => $tzName];
+    }
+
+    /** Last successful rollup timestamp (UTC), or empty. */
+    public function lastRollupAt(): string
+    {
+        try {
+            $st = $this->pdo->prepare('SELECT v FROM cdr_summary_meta WHERE k = ? LIMIT 1');
+            $st->execute(['last_rollup_at']);
+            return (string) ($st->fetchColumn() ?: '');
+        } catch (\Throwable) {
+            return '';
+        }
+    }
+
+    /**
+     * Snapshot local days into report summaries, then lock them so a later open-day
+     * refresh cannot wipe totals after CDRs are deleted.
+     *
+     * @param list<string> $days Y-m-d in system timezone
+     * @return array{wrote:int,locked:int,tz:string}
+     */
+    public function freezeDaysBeforePurge(array $days): array
+    {
+        $tzName = (new SettingsService($this->pdo))->get('system_timezone', 'UTC') ?: 'UTC';
+        $tzName = \Ownswitch\Support\Timezone::normalize((string) $tzName);
+        $days = array_values(array_unique(array_filter(array_map(
+            static fn ($d) => preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) $d) ? (string) $d : '',
+            $days
+        ))));
+        sort($days);
+        $wrote = 0;
+        foreach ($days as $day) {
+            if ($this->rollupDay($day, $tzName)) {
+                $wrote++;
+            }
+            $this->lockDay($day);
+        }
+        if ($days !== []) {
+            $this->setMeta('last_rollup_at', gmdate('Y-m-d H:i:s'));
+            $this->setMeta('rollup_tz', $tzName);
+        }
+        return ['wrote' => $wrote, 'locked' => count($days), 'tz' => $tzName];
+    }
+
+    /** @param list<int> $cdrIds */
+    public function freezeDaysForCdrIds(array $cdrIds): array
+    {
+        $cdrIds = array_values(array_unique(array_filter(array_map('intval', $cdrIds), static fn ($i) => $i > 0)));
+        if ($cdrIds === []) {
+            return ['wrote' => 0, 'locked' => 0, 'tz' => ''];
+        }
+        $tzName = (new SettingsService($this->pdo))->get('system_timezone', 'UTC') ?: 'UTC';
+        $tzName = \Ownswitch\Support\Timezone::normalize((string) $tzName);
+        $ph = implode(',', array_fill(0, count($cdrIds), '?'));
+        $st = $this->pdo->prepare("SELECT setup_at FROM cdrs WHERE id IN ({$ph})");
+        $st->execute($cdrIds);
+        $days = [];
+        $tz = new \DateTimeZone($tzName);
+        foreach ($st->fetchAll(PDO::FETCH_COLUMN) ?: [] as $setup) {
+            try {
+                $days[] = (new \DateTimeImmutable((string) $setup, new \DateTimeZone('UTC')))
+                    ->setTimezone($tz)
+                    ->format('Y-m-d');
+            } catch (\Throwable) {
+            }
+        }
+        return $this->freezeDaysBeforePurge($days);
+    }
+
+    private function dayLocked(string $day): bool
+    {
+        try {
+            $st = $this->pdo->prepare('SELECT 1 FROM cdr_summary_meta WHERE k = ? AND v = ? LIMIT 1');
+            $st->execute(['locked_day:' . $day, '1']);
+            return (bool) $st->fetchColumn();
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
+    private function lockDay(string $day): void
+    {
+        $this->setMeta('locked_day:' . $day, '1');
     }
 
     /** @param list<string> $openDays @return list<string> */

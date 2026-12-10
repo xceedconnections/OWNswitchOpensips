@@ -1,0 +1,88 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+/**
+ * Minimal Ownswitch CLI used by ownswitch-scheduler.timer.
+ *
+ *   php bin/console schedule:run
+ *
+ * Jobs:
+ *   report:rollup — every 5 minutes (CDR → cdr_summary_* for portal reports)
+ */
+
+if (PHP_SAPI !== 'cli') {
+    exit("CLI only\n");
+}
+
+$cmd = $argv[1] ?? '';
+if ($cmd !== 'schedule:run') {
+    fwrite(STDERR, "Usage: php bin/console schedule:run\n");
+    exit(2);
+}
+
+require __DIR__ . '/../app/bootstrap.php';
+
+use Ownswitch\App;
+use Ownswitch\Services\Reports\CallSummaryRollupService;
+use Ownswitch\Services\Reports\StatsRollupService;
+
+$pdo = App::db();
+$stateDir = App::basePath('storage/scheduler');
+if (!is_dir($stateDir)) {
+    @mkdir($stateDir, 0770, true);
+}
+$stateFile = $stateDir . '/last_runs.json';
+$state = [];
+if (is_file($stateFile)) {
+    $raw = json_decode((string) file_get_contents($stateFile), true);
+    if (is_array($raw)) {
+        $state = $raw;
+    }
+}
+
+$now = time();
+$due = static function (string $job, int $everySec) use (&$state, $now): bool {
+    $last = (int) ($state[$job] ?? 0);
+    return ($now - $last) >= $everySec;
+};
+
+$ran = 0;
+
+// Every 5 minutes: freeze open days from live CDRs into report summaries.
+if ($due('report:rollup', 300)) {
+    try {
+        $r = (new CallSummaryRollupService($pdo))->rollup();
+        echo gmdate('c') . sprintf(
+            " report:rollup wrote=%d skipped=%d tz=%s\n",
+            $r['wrote'],
+            $r['skipped_frozen'],
+            $r['tz']
+        );
+        try {
+            $utc = new \DateTimeZone('UTC');
+            $s = (new StatsRollupService($pdo))->rollup(
+                new \DateTimeImmutable('-1 day', $utc),
+                new \DateTimeImmutable('now', $utc)
+            );
+            echo gmdate('c') . sprintf(" report:legacy_stats hourly=%d daily=%d\n", $s['hourly'], $s['daily']);
+        } catch (\Throwable $e) {
+            fwrite(STDERR, 'report:legacy_stats: ' . $e->getMessage() . "\n");
+        }
+        $state['report:rollup'] = $now;
+        $ran++;
+    } catch (\Throwable $e) {
+        fwrite(STDERR, 'report:rollup failed: ' . $e->getMessage() . "\n");
+        // Still stamp so a hard DB error does not hammer every minute.
+        $state['report:rollup'] = $now;
+        exit(1);
+    }
+}
+
+@file_put_contents($stateFile, json_encode($state, JSON_PRETTY_PRINT) . "\n", LOCK_EX);
+
+if ($ran === 0) {
+    echo gmdate('c') . " schedule:run — nothing due\n";
+}
+exit(0);

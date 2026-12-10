@@ -205,13 +205,18 @@ cat >/etc/cron.d/ownswitch-sip-firewall <<'EOF'
 EOF
 chmod 0644 /etc/cron.d/ownswitch-sip-firewall
 
-# Magnus-style CDR report summaries (Summary / PDD / SIP) — freeze closed days.
+# Magnus-style CDR report summaries (Summary / PDD / SIP) — every 5 minutes.
+# Also driven by ownswitch-scheduler.timer → bin/console schedule:run (report:rollup).
 cat >/etc/cron.d/ownswitch-report-rollup <<'EOF'
 # Refresh today/yesterday report totals from live CDRs; older days stay frozen.
-*/10 * * * * ownswitch /usr/bin/php /opt/ownswitch/current/bin/rollup_reports.php >>/var/log/ownswitch/rollup.log 2>&1
+# Deleting CDRs freezes those days first so reports keep the snapshot.
+*/5 * * * * ownswitch /usr/bin/php /opt/ownswitch/current/bin/rollup_reports.php >>/var/log/ownswitch/rollup.log 2>&1
 EOF
 chmod 0644 /etc/cron.d/ownswitch-report-rollup
-# One-shot backfill after deploy (safe: skips already-frozen days)
+# Ensure scheduler can see bin/console (ConditionPathExists) after this deploy.
+systemctl reset-failed ownswitch-scheduler.timer 2>/dev/null || true
+systemctl enable --now ownswitch-scheduler.timer 2>/dev/null || true
+# One-shot backfill after deploy (safe: skips already-frozen / locked days)
 if [[ -f /opt/ownswitch/current/bin/rollup_reports.php ]]; then
   sudo -u ownswitch /usr/bin/php /opt/ownswitch/current/bin/rollup_reports.php >>/var/log/ownswitch/rollup.log 2>&1 || true
 fi

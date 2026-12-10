@@ -80,9 +80,21 @@ final class SystemToolsService
             'editable' => '1',
         ];
         $jobs[] = [
+            'id' => 'report_rollup',
+            'name' => 'CDR → Reports rollup',
+            'schedule' => 'Every 5 minutes',
+            'timezone' => 'system',
+            'time_hm' => '',
+            'active' => is_file('/etc/cron.d/ownswitch-report-rollup') ? 'active' : ((string) ($f['scheduler_active'] ?? '') === 'active' ? 'active' : 'unknown'),
+            'enabled' => '',
+            'next' => '',
+            'last' => '',
+            'editable' => '0',
+        ];
+        $jobs[] = [
             'id' => 'scheduler',
             'name' => 'Portal scheduler',
-            'schedule' => 'Every minute',
+            'schedule' => 'Every minute (runs report rollup when due)',
             'timezone' => 'UTC',
             'time_hm' => '',
             'active' => (string) ($f['scheduler_active'] ?? ''),

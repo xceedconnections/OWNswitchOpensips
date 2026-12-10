@@ -40,6 +40,12 @@ final class ReportController extends BaseController
             $reportLinks[] = ['label' => $rep['title'], 'path' => '/reports/' . $key];
         }
 
+        $lastRollup = '';
+        try {
+            $lastRollup = (new \Ownswitch\Services\Reports\CallSummaryRollupService($this->db()))->lastRollupAt();
+        } catch (\Throwable) {
+        }
+
         return $this->view('reports/call_summary', [
             'title' => $meta['title'],
             'slug' => $slug,
@@ -51,7 +57,45 @@ final class ReportController extends BaseController
             'query' => $query,
             'sort' => (string) ($query['sort'] ?? ''),
             'dir' => (string) ($query['dir'] ?? 'desc'),
+            'lastRollupAt' => $lastRollup,
+            'canRollup' => in_array($role, Menu::STAFF, true) || $scope->isGlobal(),
         ]);
+    }
+
+    /** Staff: pull live CDRs into report summaries now (same as 5‑min cron). */
+    public function rollupNow(Request $r, array $p = []): Response
+    {
+        $scope = $this->scope($r);
+        $role = (string) ($this->user($r)['role'] ?? '');
+        if (!in_array($role, Menu::STAFF, true) && !$scope->isGlobal()) {
+            return $this->forbidden();
+        }
+        try {
+            @set_time_limit(0);
+            $res = (new \Ownswitch\Services\Reports\CallSummaryRollupService($this->db()))->rollup();
+            try {
+                $this->audit($r, 'report_rollup', 'cdr_summary', null, null, $res);
+            } catch (\Throwable) {
+            }
+            $msg = sprintf(
+                'Reports updated from CDRs (wrote %d day(s), skipped %d frozen/locked). Runs automatically every 5 minutes.',
+                (int) ($res['wrote'] ?? 0),
+                (int) ($res['skipped_frozen'] ?? 0)
+            );
+            $back = (string) $r->input('back', '/reports/summary-day');
+            if ($back === '' || !str_starts_with($back, '/reports/')) {
+                $back = '/reports/summary-day';
+            }
+            return $this->redirect($r, $back, $msg, 'success');
+        } catch (\Throwable $e) {
+            error_log('[ownswitch] report rollup: ' . $e->getMessage());
+            return $this->redirect(
+                $r,
+                '/reports/summary-day',
+                'Report rollup failed: ' . mb_substr($e->getMessage(), 0, 240),
+                'danger'
+            );
+        }
     }
 
     /** @deprecated kept for old bookmarks — redirects into call summary */

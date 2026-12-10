@@ -383,6 +383,12 @@ final class CdrSearchService
         if ($ids === []) {
             return 0;
         }
+        // Snapshot into report summaries first so purge does not erase Summary / PDD / SIP totals.
+        try {
+            (new \Ownswitch\Services\Reports\CallSummaryRollupService($this->pdo))->freezeDaysForCdrIds($ids);
+        } catch (\Throwable $e) {
+            error_log('[ownswitch] cdr delete freeze reports: ' . $e->getMessage());
+        }
         [$where, $params] = $this->where($scope, []);
         $ph = implode(',', array_fill(0, count($ids), '?'));
         // where() aliases table as c — use subquery for DELETE
