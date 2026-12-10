@@ -6,12 +6,35 @@ $roleLabels = [
     'customer_owner' => 'Customer', 'customer_tech' => 'Customer Tech', 'reporter' => 'Reporter',
 ];
 $currentPath = \Ownswitch\App::request()?->path ?? '/';
-$itemActive = static function (string $path) use ($currentPath): bool {
-    return $path === '/' ? $currentPath === '/' : str_starts_with($currentPath, $path);
+// Longest menu-path match only — avoids /reports/summary-day lighting up summary-day-trunk too.
+$menuPaths = ['/'];
+foreach ($menu as $section) {
+    foreach ($section['items'] as $item) {
+        $menuPaths[] = (string) ($item['path'] ?? '');
+    }
+}
+$menuPaths = array_values(array_unique(array_filter($menuPaths, static fn ($p) => $p !== '')));
+usort($menuPaths, static fn ($a, $b) => strlen($b) <=> strlen($a));
+$activeMenuPath = null;
+foreach ($menuPaths as $p) {
+    if ($p === '/') {
+        if ($currentPath === '/') {
+            $activeMenuPath = '/';
+            break;
+        }
+        continue;
+    }
+    if ($currentPath === $p || str_starts_with($currentPath, rtrim($p, '/') . '/')) {
+        $activeMenuPath = $p;
+        break;
+    }
+}
+$itemActive = static function (string $path) use ($activeMenuPath): bool {
+    return $activeMenuPath !== null && $path === $activeMenuPath;
 };
 $sectionActive = static function (array $section) use ($itemActive): bool {
     foreach ($section['items'] as $item) {
-        if ($itemActive($item['path'])) {
+        if ($itemActive((string) $item['path'])) {
             return true;
         }
     }
@@ -87,6 +110,76 @@ if ($user && in_array($user['role'] ?? '', ['customer_owner', 'customer_tech'], 
         'Stats' => 'bi-graph-up',
         'Settings' => 'bi-gear',
     ];
+    $subIcons = [
+        '/users' => 'bi-person-badge',
+        '/sip-users' => 'bi-headset',
+        '/web-dialer' => 'bi-phone',
+        '/calls-online' => 'bi-broadcast',
+        '/dial-lab' => 'bi-lightning-charge',
+        '/ip-endpoints' => 'bi-hdd-network',
+        '/did-providers' => 'bi-building',
+        '/dids' => 'bi-telephone-forward',
+        '/did-assignments' => 'bi-telephone-inbound',
+        '/billing/refill' => 'bi-wallet2',
+        '/payments' => 'bi-cash-coin',
+        '/payments/add-funds' => 'bi-plus-circle',
+        '/vouchers' => 'bi-ticket-perforated',
+        '/billing/redeem-voucher' => 'bi-gift',
+        '/billing/preview' => 'bi-calculator',
+        '/rate-plans' => 'bi-journal-text',
+        '/plan-prefixes' => 'bi-diagram-3',
+        '/tariffs' => 'bi-currency-dollar',
+        '/prefixes' => 'bi-hash',
+        '/area-codes' => 'bi-geo-alt',
+        '/custom-rates' => 'bi-sliders',
+        '/tariffs/import' => 'bi-upload',
+        '/prefixes/import' => 'bi-file-earmark-arrow-up',
+        '/area-codes/import' => 'bi-file-earmark-arrow-up',
+        '/cdrs' => 'bi-journal-richtext',
+        '/reports/latest-cdr' => 'bi-clock-history',
+        '/reports/cdr-reconciliation' => 'bi-arrow-left-right',
+        '/reports/summary-day' => 'bi-calendar-day',
+        '/reports/summary-day-user' => 'bi-person-lines-fill',
+        '/reports/summary-day-trunk' => 'bi-hdd-stack',
+        '/reports/summary-month' => 'bi-calendar-month',
+        '/reports/summary-month-user' => 'bi-people',
+        '/reports/summary-month-trunk' => 'bi-diagram-2',
+        '/reports/summary-user' => 'bi-person',
+        '/reports/summary-trunk' => 'bi-share',
+        '/reports/summary-destination' => 'bi-geo',
+        '/reports/summary-month-destination' => 'bi-map',
+        '/reports/pdd' => 'bi-hourglass-split',
+        '/reports/sip-response' => 'bi-chat-left-dots',
+        '/reports/financial' => 'bi-graph-up-arrow',
+        '/recordings' => 'bi-mic',
+        '/fraud' => 'bi-shield-exclamation',
+        '/audit-logs' => 'bi-clipboard-check',
+        '/my-rates' => 'bi-tag',
+        '/providers' => 'bi-buildings',
+        '/trunks' => 'bi-ethernet',
+        '/trunk-groups' => 'bi-collection',
+        '/provider-rates' => 'bi-cash-stack',
+        '/destination-policies' => 'bi-funnel',
+        '/routing/simulate' => 'bi-play-circle',
+        '/stats/users' => 'bi-person-bounding-box',
+        '/stats/carriers' => 'bi-bar-chart-line',
+        '/settings' => 'bi-sliders2',
+        '/docs' => 'bi-book',
+        '/settings/ssl' => 'bi-lock',
+        '/settings/stir-shaken' => 'bi-shield-check',
+        '/settings/webrtc' => 'bi-camera-video',
+        '/cli-restrictions' => 'bi-telephone-x',
+        '/callerid-groups' => 'bi-person-vcard',
+        '/dnc' => 'bi-slash-circle',
+        '/settings/firewall' => 'bi-bricks',
+        '/settings/system-tools' => 'bi-tools',
+        '/settings/backup' => 'bi-cloud-arrow-down',
+        '/settings/payments' => 'bi-credit-card-2-front',
+        '/settings/version' => 'bi-arrow-repeat',
+        '/system/status' => 'bi-heart-pulse',
+        '/settings/user-access' => 'bi-person-lock',
+        '/settings/admin-access' => 'bi-key',
+    ];
 ?>
 <aside class="os-sidebar" id="osSidebar">
     <div class="os-sidebar-brand">
@@ -118,9 +211,13 @@ if ($user && in_array($user['role'] ?? '', ['customer_owner', 'customer_tech'], 
                     <i class="bi bi-chevron-down os-side-chevron" aria-hidden="true"></i>
                 </button>
                 <div class="os-side-sub">
-                    <?php foreach ($section['items'] as $item): ?>
-                        <a class="os-side-sublink<?= $itemActive($item['path']) ? ' is-active' : '' ?>" href="<?= e(url($item['path'])) ?>">
-                            <?= e($item['label']) ?>
+                    <?php foreach ($section['items'] as $item):
+                        $subPath = (string) ($item['path'] ?? '');
+                        $subIcon = $subIcons[$subPath] ?? 'bi-dot';
+                        ?>
+                        <a class="os-side-sublink<?= $itemActive($subPath) ? ' is-active' : '' ?>" href="<?= e(url($subPath)) ?>">
+                            <i class="bi <?= e($subIcon) ?>" aria-hidden="true"></i>
+                            <span><?= e((string) $item['label']) ?></span>
                         </a>
                     <?php endforeach; ?>
                 </div>

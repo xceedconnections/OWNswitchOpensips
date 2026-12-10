@@ -218,21 +218,33 @@ a { text-decoration: none; color: inherit; }
 .os-side-sub { display: none; padding: .1rem 0 .35rem; }
 .os-side-group.is-open .os-side-sub { display: block; }
 .os-side-sublink {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: .55rem;
   margin: .05rem 0;
-  padding: .38rem .7rem .38rem 2.15rem;
+  padding: .38rem .7rem .38rem 1.05rem;
   border-radius: 8px;
   color: var(--os-sidebar-text);
   font-weight: 500;
   font-size: .9rem;
 }
+.os-side-sublink > i {
+  flex: 0 0 auto;
+  width: 1.05rem;
+  text-align: center;
+  font-size: .95rem;
+  opacity: .85;
+}
+.os-side-sublink > span { flex: 1; min-width: 0; }
 .os-side-sublink:hover { background: var(--os-sidebar-hover); color: var(--os-sidebar-text-strong); }
+.os-side-sublink:hover > i { opacity: 1; }
 .os-side-sublink.is-active {
   background: var(--os-sidebar-active);
   color: var(--os-sidebar-text-strong);
   font-weight: 600;
   box-shadow: inset 3px 0 0 var(--os-teal);
 }
+.os-side-sublink.is-active > i { opacity: 1; }
 .os-sidebar-backdrop {
   display: none;
   position: fixed;
