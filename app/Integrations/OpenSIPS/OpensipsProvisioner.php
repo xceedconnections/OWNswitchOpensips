@@ -1729,6 +1729,19 @@ final class OpensipsProvisioner
         // Behind NAT: OpenSIPS must originate the INVITE from :5060 (same hole as REGISTER).
         // Direct PHP UDP from a random port will not reach most softphones.
         if ($behindNat) {
+            $opt = $this->optionsSoftphoneViaOpensips($requestUri, $toUri, $fromUri, 3.5);
+            if (!$opt['ok']) {
+                try {
+                    $rt->command('unsubscribe', ['call-id' => $callId, 'to-tag' => $toTag]);
+                } catch (\Throwable) {
+                }
+                return [
+                    'ok' => false,
+                    'detail' => "X-Lite/softphone {$extUser} is not reachable at {$requestUri}. "
+                        . 'Re-login the account in X-Lite, enable SIP keep-alives, confirm Registered, then Spy again.',
+                    'phone_type' => 'udp',
+                ];
+            }
             $probe = $this->inviteSoftphoneViaOpensips($requestUri, $toUri, $fromUri, $offer, 8.0);
             if (!$probe['ok']) {
                 try {
@@ -1794,6 +1807,57 @@ final class OpensipsProvisioner
             'detail' => "Spy connected to softphone {$extUser} — answer/auto-answer on X-Lite if needed",
             'phone_type' => 'udp',
         ];
+    }
+
+    /**
+     * Fast reachability probe for UDP softphones (NAT hole via OpenSIPS :5060).
+     *
+     * @return array{ok:bool,detail:string,status?:string}
+     */
+    private function optionsSoftphoneViaOpensips(
+        string $requestUri,
+        string $toUri,
+        string $fromUri,
+        float $timeoutSec = 3.5,
+    ): array {
+        $requestUri = SipInviteClient::cleanSipUri($requestUri);
+        $toUri = SipInviteClient::cleanSipUri($toUri);
+        $fromUri = SipInviteClient::cleanSipUri($fromUri);
+        if ($requestUri === '') {
+            return ['ok' => false, 'detail' => 'Missing softphone URI'];
+        }
+        $localIp = $this->publicIp !== '' ? $this->publicIp : '127.0.0.1';
+        $headers = "From: <{$fromUri}>;tag=" . bin2hex(random_bytes(3)) . "\r\n"
+            . "To: <{$toUri}>\r\n"
+            . "Contact: <sip:monitor@{$localIp}:5060>\r\n"
+            . "Max-Forwards: 70\r\n"
+            . "User-Agent: Ownswitch-Spy/1.0\r\n";
+        $r = $this->miCallLong('t_uac_dlg', [
+            'method' => 'OPTIONS',
+            'ruri' => $requestUri,
+            'headers' => $headers,
+        ], max(3.0, $timeoutSec));
+        if ($r === null) {
+            return ['ok' => false, 'detail' => 'OpenSIPS MI unreachable'];
+        }
+        if (isset($r['error'])) {
+            return ['ok' => false, 'detail' => 'OPTIONS failed'];
+        }
+        $node = $r['result'] ?? $r;
+        $status = is_array($node)
+            ? trim((string) ($node['Status'] ?? $node['status'] ?? ''))
+            : trim((string) $node);
+        if ($status === '' && isset($r['Status'])) {
+            $status = trim((string) $r['Status']);
+        }
+        // 200 OK / 501 Not Implemented etc. still prove the UA received the packet.
+        if (preg_match('/^408\b/', $status) || stripos($status, 'timeout') !== false || $status === '') {
+            return ['ok' => false, 'detail' => 'OPTIONS timeout', 'status' => $status];
+        }
+        if (preg_match('/^[56]\d\d\b/', $status) && !preg_match('/^50[01]\b/', $status)) {
+            return ['ok' => false, 'detail' => 'OPTIONS ' . $status, 'status' => $status];
+        }
+        return ['ok' => true, 'detail' => 'OPTIONS ' . $status, 'status' => $status];
     }
 
     /**

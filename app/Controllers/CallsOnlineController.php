@@ -11,6 +11,7 @@ use Ownswitch\Repositories\CustomerRepository;
 use Ownswitch\Services\Dial\CallLimitService;
 use Ownswitch\Services\Dial\LabDialogService;
 use Ownswitch\Services\Sip\AdminSipService;
+use Ownswitch\Services\Sip\SpyOfferStore;
 use Ownswitch\Services\System\SslService;
 use Ownswitch\Services\System\WebrtcService;
 use Ownswitch\Support\CallerIp;
@@ -315,8 +316,19 @@ final class CallsOnlineController extends BaseController
                 $payload['sdp'] = (string) ($res['sdp'] ?? '');
                 $payload['call_id'] = (string) ($res['call_id'] ?? $callId);
                 $payload['to_tag'] = (string) ($res['to_tag'] ?? '');
+                // Persist offer for spy-phone polling (survives popup/postMessage races).
+                try {
+                    $uid = (int) ($this->user($r)['id'] ?? 0);
+                    (new SpyOfferStore())->put($uid, $ext, [
+                        'sdp' => $payload['sdp'],
+                        'call_id' => $payload['call_id'],
+                        'to_tag' => $payload['to_tag'],
+                    ]);
+                } catch (\Throwable $e) {
+                    error_log('[ownswitch] spy offer store: ' . $e->getMessage());
+                }
             }
-            return Response::json($payload, !empty($res['ok']) ? 200 : 422);
+            return Response::json($payload, !empty($res['ok']) ? 200 : 422)->withHeader('Cache-Control', 'no-store');
         }
         if (!empty($res['ok']) && !empty($res['webrtc'])) {
             return $this->redirect(
@@ -360,6 +372,37 @@ final class CallsOnlineController extends BaseController
             'detail' => (string) ($res['detail'] ?? ''),
             'error' => empty($res['ok']) ? (string) ($res['detail'] ?? 'Spy answer failed') : null,
         ], !empty($res['ok']) ? 200 : 422)->withHeader('Cache-Control', 'no-store');
+    }
+
+    /** Spy webphone polls for a pending WebRTC subscribe offer. */
+    public function spyPending(Request $r, array $p = []): Response
+    {
+        $role = (string) ($this->user($r)['role'] ?? '');
+        if (!in_array($role, ['super_admin', 'admin'], true)) {
+            return Response::json(['ok' => false, 'error' => 'Forbidden'], 403);
+        }
+        $ext = trim((string) $r->input('monitor_ext', ''));
+        if ($ext === '') {
+            $ext = trim((string) $r->query('monitor_ext', ''));
+        }
+        if ($ext === '') {
+            $ext = trim((string) ($_SESSION['monitor_extension'] ?? ''));
+        }
+        $uid = (int) ($this->user($r)['id'] ?? 0);
+        $offer = (new SpyOfferStore())->take($uid, $ext, true);
+        if ($offer === null) {
+            return Response::json(['ok' => true, 'pending' => false])->withHeader('Cache-Control', 'no-store');
+        }
+        return Response::json([
+            'ok' => true,
+            'pending' => true,
+            'type' => 'os-spy-offer',
+            'sdp' => (string) ($offer['sdp'] ?? ''),
+            'call_id' => (string) ($offer['call_id'] ?? ''),
+            'to_tag' => (string) ($offer['to_tag'] ?? ''),
+            'monitor_ext' => (string) ($offer['monitor_ext'] ?? $ext),
+            'ts' => (int) ($offer['ts'] ?? 0),
+        ])->withHeader('Cache-Control', 'no-store');
     }
 
     private function sipDomain(Request $r): string

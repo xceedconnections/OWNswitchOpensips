@@ -82,7 +82,7 @@ $filterQs = http_build_query(array_filter([
         </div>
     </div>
 </form>
-<div id="os-spy-toast" class="alert alert-info py-2 px-3 mb-3" hidden></div>
+<div id="os-spy-toast" class="alert alert-info py-2 px-3 mb-3" hidden style="position:fixed;right:1rem;bottom:1rem;z-index:1080;max-width:28rem;box-shadow:0 8px 24px rgba(0,0,0,.18);"></div>
 <?php endif; ?>
 
 <?php if ($error): ?>
@@ -384,73 +384,86 @@ $refreshUrl = url('/calls-online?' . http_build_query(array_filter([
       ensureSpyPhone(ext);
     });
   }
-  document.querySelectorAll('.os-spy-btn').forEach(function (btn) {
-    btn.addEventListener('click', function () {
-      var ext = (extSel && extSel.value) ? String(extSel.value).trim() : (btn.getAttribute('data-monitor-ext') || '');
-      if (!ext) {
-        showToast('Select an Admin SIP above first (System Tools → Admin SIP).', false);
-        return;
-      }
-      pauseRefresh(90000);
-      var ptype = selectedPhoneType();
-      if (ptype !== 'udp') {
-        ensureSpyPhone(ext);
-      }
-      showToast('Starting spy…', true);
-      var body = new FormData();
-      body.append('_csrf', csrf);
-      body.append('ajax', '1');
-      body.append('mode', 'spy');
-      body.append('uuid', btn.getAttribute('data-uuid') || '');
-      body.append('callid', btn.getAttribute('data-callid') || '');
-      body.append('monitor_ext', ext);
-      btn.disabled = true;
-      fetch(monitorUrl, {
-        method: 'POST',
-        body: body,
-        credentials: 'same-origin',
-        headers: { 'Accept': 'application/json' }
-      }).then(function (res) {
-        return res.text().then(function (text) {
-          var data = null;
-          try { data = text ? JSON.parse(text) : null; } catch (e) { data = null; }
-          return { res: res, data: data, text: text };
-        });
-      }).then(function (pack) {
-          btn.disabled = false;
-          var data = pack.data || {};
-          if (!pack.data) {
-            showToast((pack.text && pack.text.slice(0, 180)) || ('Spy failed (HTTP ' + pack.res.status + ')'), false);
-            return;
-          }
-          if (data.ok && data.webrtc && data.sdp) {
-            ensureSpyPhone(ext);
-            var payload = {
-              type: 'os-spy-offer',
-              sdp: data.sdp,
-              call_id: data.call_id || '',
-              to_tag: data.to_tag || '',
-              ts: Date.now()
-            };
+  function runSpy(btn) {
+    var ext = (extSel && extSel.value) ? String(extSel.value).trim() : (btn.getAttribute('data-monitor-ext') || '');
+    if (!ext) {
+      showToast('Select an Admin SIP above first (System Tools → Admin SIP).', false);
+      return;
+    }
+    pauseRefresh(120000);
+    var ptype = selectedPhoneType();
+    showToast(ptype === 'udp' ? 'Spy: contacting X-Lite…' : 'Spy: preparing audio offer…', true);
+    var body = new FormData();
+    body.append('_csrf', csrf);
+    body.append('ajax', '1');
+    body.append('mode', 'spy');
+    body.append('uuid', btn.getAttribute('data-uuid') || '');
+    body.append('callid', btn.getAttribute('data-callid') || '');
+    body.append('monitor_ext', ext);
+    btn.disabled = true;
+    var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    var abortTimer = window.setTimeout(function () {
+      try { if (ctrl) ctrl.abort(); } catch (e) { /* ignore */ }
+    }, 45000);
+    fetch(monitorUrl, {
+      method: 'POST',
+      body: body,
+      credentials: 'same-origin',
+      headers: { 'Accept': 'application/json' },
+      signal: ctrl ? ctrl.signal : undefined
+    }).then(function (res) {
+      return res.text().then(function (text) {
+        var data = null;
+        try { data = text ? JSON.parse(text) : null; } catch (e) { data = null; }
+        return { res: res, data: data, text: text };
+      });
+    }).then(function (pack) {
+        window.clearTimeout(abortTimer);
+        btn.disabled = false;
+        var data = pack.data || {};
+        if (!pack.data) {
+          showToast((pack.text && String(pack.text).replace(/<[^>]+>/g, ' ').slice(0, 180)) || ('Spy failed (HTTP ' + pack.res.status + ')'), false);
+          return;
+        }
+        if (data.ok && data.webrtc && data.sdp) {
+          var payload = {
+            type: 'os-spy-offer',
+            sdp: data.sdp,
+            call_id: data.call_id || '',
+            to_tag: data.to_tag || '',
+            ts: Date.now()
+          };
+          publishSpyOffer(payload);
+          // Open/focus webphone AFTER offer is stored (server queue + localStorage).
+          ensureSpyPhone(ext);
+          var tries = 0;
+          var iv = window.setInterval(function () {
+            tries += 1;
             publishSpyOffer(payload);
-            var tries = 0;
-            var iv = window.setInterval(function () {
-              tries += 1;
-              publishSpyOffer(payload);
-              if (tries >= 25) window.clearInterval(iv);
-            }, 400);
-            showToast(data.detail || 'Spy offer sent — check the spy phone window (Listening).', true);
-          } else if (data.ok) {
-            showToast(data.detail || 'Spy INVITE sent to softphone — answer/auto-answer on Eyebeam/X-Lite.', true);
-          } else {
-            showToast(data.error || data.detail || 'Spy failed', false);
-          }
-        })
-        .catch(function (err) {
-          btn.disabled = false;
-          showToast('Spy request failed: ' + (err && err.message ? err.message : 'network error'), false);
-        });
-    });
+            if (tries >= 20) window.clearInterval(iv);
+          }, 500);
+          showToast('Spy offer ready — spy phone should show Listening. Keep that window open.', true);
+        } else if (data.ok) {
+          showToast(data.detail || 'Spy INVITE sent to softphone — answer/auto-answer on X-Lite.', true);
+        } else {
+          showToast(data.error || data.detail || 'Spy failed', false);
+        }
+      })
+      .catch(function (err) {
+        window.clearTimeout(abortTimer);
+        btn.disabled = false;
+        var msg = (err && err.name === 'AbortError')
+          ? 'Spy timed out waiting for the softphone. Re-register X-Lite and try again.'
+          : ('Spy request failed: ' + (err && err.message ? err.message : 'network error'));
+        showToast(msg, false);
+      });
+  }
+  // Event delegation so Spy keeps working even after partial DOM updates.
+  document.addEventListener('click', function (ev) {
+    var btn = ev.target && ev.target.closest ? ev.target.closest('.os-spy-btn') : null;
+    if (!btn) return;
+    ev.preventDefault();
+    runSpy(btn);
   });
   window.addEventListener('message', function (ev) {
     if (ev.origin !== window.location.origin) return;

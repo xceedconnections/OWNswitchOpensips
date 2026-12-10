@@ -20,6 +20,7 @@
   var csrfEl = root.querySelector('input[name="_csrf"]');
   var credUrl = root.getAttribute('data-cred') || '';
   var answerUrl = root.getAttribute('data-answer') || '';
+  var pendingUrl = root.getAttribute('data-pending') || '';
   var sipDomain = root.getAttribute('data-domain') || '';
 
   var ua = null;
@@ -29,6 +30,7 @@
   var timerIv = 0;
   var listening = false;
   var lastOfferKey = '';
+  var pollIv = 0;
   var spyChannel = null;
   try { spyChannel = new BroadcastChannel('ownswitch-spy'); } catch (e) { spyChannel = null; }
 
@@ -182,6 +184,7 @@
       }
       var pending = readStoredOffer();
       if (pending) consumeOffer(pending);
+      pollPendingOffer();
     });
     ua.on('unregistered', function () {
       registered = false;
@@ -426,11 +429,45 @@
     } catch (e) { /* ignore */ }
   });
 
+  function pollPendingOffer() {
+    if (!pendingUrl || !registered || listening) return;
+    var q = '';
+    if (accountEl && accountEl.options && accountEl.selectedIndex >= 0) {
+      var opt = accountEl.options[accountEl.selectedIndex];
+      var label = opt ? String(opt.textContent || '').trim() : '';
+      if (label) q = '?monitor_ext=' + encodeURIComponent(label);
+    }
+    fetch(pendingUrl + q, {
+      method: 'GET',
+      credentials: 'same-origin',
+      headers: { 'Accept': 'application/json' },
+      cache: 'no-store'
+    }).then(function (res) { return res.json(); }).then(function (data) {
+      if (!data || !data.ok || !data.pending || !data.sdp) return;
+      consumeOffer({
+        type: 'os-spy-offer',
+        sdp: data.sdp,
+        call_id: data.call_id || '',
+        to_tag: data.to_tag || '',
+        ts: data.ts || Date.now()
+      });
+    }).catch(function () { /* ignore poll errors */ });
+  }
+
+  function startOfferPolling() {
+    if (pollIv) return;
+    pollIv = window.setInterval(pollPendingOffer, 1000);
+    pollPendingOffer();
+  }
+
   // Catch an offer that arrived just before this window finished loading.
   window.setTimeout(function () {
     var pending = readStoredOffer();
     if (pending && registered) consumeOffer(pending);
   }, 800);
+
+  // Always poll server queue — most reliable handoff from Calls Online.
+  startOfferPolling();
 
   if (accountEl && accountEl.value) {
     connect();
