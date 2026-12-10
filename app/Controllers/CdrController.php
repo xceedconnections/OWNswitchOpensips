@@ -333,23 +333,37 @@ final class CdrController extends BaseController
         $ids = is_array($raw) ? $raw : (is_string($raw) ? (preg_split('/[\s,]+/', $raw) ?: []) : []);
         $batch = (int) $r->input('batch', 250);
         $res = $svc->deleteChunk($scope, $mode, $filters, array_map('intval', $ids), $batch);
-        $totalHint = (int) $r->input('total', 0);
-        $deletedSoFar = (int) $r->input('deleted_so_far', 0) + (int) ($res['deleted'] ?? 0);
-        if ($totalHint <= 0) {
-            $totalHint = $deletedSoFar + (int) ($res['remaining'] ?? 0);
+        $totalHint = max(0, (int) $r->input('total', 0));
+        $chunkDeleted = max(0, (int) ($res['deleted'] ?? 0));
+        $remaining = max(0, (int) ($res['remaining'] ?? 0));
+        $done = !empty($res['done']) || $remaining === 0;
+
+        // Prefer remaining-based progress for filtered/all (avoids cumulative counter drift).
+        if ($mode === 'filtered' || $mode === 'all') {
+            if ($totalHint <= 0) {
+                $totalHint = $chunkDeleted + $remaining;
+            }
+            $deletedSoFar = $done ? $totalHint : min($totalHint, max(0, $totalHint - $remaining));
+        } else {
+            $deletedSoFar = max(0, (int) $r->input('deleted_so_far', 0)) + $chunkDeleted;
+            if ($totalHint <= 0) {
+                $totalHint = $deletedSoFar + $remaining;
+            }
+            $deletedSoFar = min($totalHint > 0 ? $totalHint : $deletedSoFar, $deletedSoFar);
         }
-        $percent = $totalHint > 0
-            ? (int) min(100, max(0, round(($deletedSoFar / $totalHint) * 100)))
-            : ((!(empty($res['done']))) ? 100 : 0);
-        if (!empty($res['done'])) {
-            $percent = 100;
-        }
+
+        $percent = $done
+            ? 100
+            : ($totalHint > 0
+                ? (int) min(99, max(0, (int) floor(($deletedSoFar / $totalHint) * 100)))
+                : 0);
+
         try {
             $this->audit($r, 'cdr_delete_chunk', 'cdrs', null, null, [
                 'mode' => $mode,
-                'deleted' => $res['deleted'] ?? 0,
-                'remaining' => $res['remaining'] ?? 0,
-                'done' => !empty($res['done']),
+                'deleted' => $chunkDeleted,
+                'remaining' => $remaining,
+                'done' => $done,
             ]);
         } catch (\Throwable) {
         }
@@ -357,14 +371,18 @@ final class CdrController extends BaseController
             'ok' => (bool) ($res['ok'] ?? false),
             'phase' => 'delete',
             'detail' => (string) ($res['detail'] ?? ''),
-            'deleted' => (int) ($res['deleted'] ?? 0),
+            'deleted' => $chunkDeleted,
             'deleted_so_far' => $deletedSoFar,
-            'remaining' => (int) ($res['remaining'] ?? 0),
+            'remaining' => $remaining,
             'total' => $totalHint,
             'percent' => $percent,
-            'done' => !empty($res['done']),
+            'done' => $done,
             'next_ids' => $res['next_ids'] ?? [],
             'batch' => (int) ($res['batch'] ?? $batch),
+            'filters' => ($mode === 'filtered') ? [
+                'from' => $filters['from'] ?? null,
+                'to' => $filters['to'] ?? null,
+            ] : null,
         ]);
     }
 }

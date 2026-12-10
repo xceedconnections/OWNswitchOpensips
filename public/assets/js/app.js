@@ -1412,35 +1412,65 @@
             overlay.hidden = true;
             overlay.innerHTML =
                 '<div class="os-cdr-progress-card">' +
+                '  <button type="button" class="os-cdr-progress-close" data-cdr-progress-close hidden aria-label="Close">&times;</button>' +
                 '  <div class="os-cdr-progress-icon" aria-hidden="true"><i class="bi bi-trash3"></i></div>' +
                 '  <h2 class="os-cdr-progress-title" id="osCdrProgressTitle">Deleting CDRs</h2>' +
                 '  <p class="os-cdr-progress-sub" data-cdr-progress-sub>Preparing…</p>' +
                 '  <div class="os-cdr-progress-pct" data-cdr-progress-pct>0%</div>' +
                 '  <div class="os-cdr-progress-bar" aria-hidden="true"><span data-cdr-progress-bar style="width:0%"></span></div>' +
                 '  <p class="os-cdr-progress-meta" data-cdr-progress-meta></p>' +
+                '  <div class="os-cdr-progress-result" data-cdr-progress-result hidden></div>' +
+                '  <button type="button" class="btn btn-primary btn-sm os-cdr-progress-done-btn" data-cdr-progress-done hidden>Close &amp; refresh</button>' +
                 '</div>';
             document.body.appendChild(overlay);
+            var closeAndRefresh = function () {
+                hideProgress();
+                window.location.reload();
+            };
+            var closeBtn = overlay.querySelector('[data-cdr-progress-close]');
+            var doneBtn = overlay.querySelector('[data-cdr-progress-done]');
+            if (closeBtn) { closeBtn.addEventListener('click', closeAndRefresh); }
+            if (doneBtn) { doneBtn.addEventListener('click', closeAndRefresh); }
             return overlay;
         };
 
-        var setProgress = function (percent, sub, meta) {
+        var setProgress = function (percent, sub, meta, opts) {
+            opts = opts || {};
             var el = ensureOverlay();
             el.hidden = false;
             document.body.classList.add('os-cdr-progress-open');
-            var pct = Math.max(0, Math.min(100, percent | 0));
+            el.classList.toggle('is-done', !!opts.done);
+            var pct = Math.max(0, Math.min(100, Math.round(Number(percent) || 0)));
             var pctEl = el.querySelector('[data-cdr-progress-pct]');
             var barEl = el.querySelector('[data-cdr-progress-bar]');
             var subEl = el.querySelector('[data-cdr-progress-sub]');
             var metaEl = el.querySelector('[data-cdr-progress-meta]');
+            var titleEl = el.querySelector('#osCdrProgressTitle');
+            var resultEl = el.querySelector('[data-cdr-progress-result]');
+            var closeBtn = el.querySelector('[data-cdr-progress-close]');
+            var doneBtn = el.querySelector('[data-cdr-progress-done]');
             if (pctEl) { pctEl.textContent = pct + '%'; }
             if (barEl) { barEl.style.width = pct + '%'; }
             if (subEl && sub) { subEl.textContent = sub; }
             if (metaEl) { metaEl.textContent = meta || ''; }
+            if (titleEl) { titleEl.textContent = opts.done ? 'Delete complete' : 'Deleting CDRs'; }
+            if (resultEl) {
+                if (opts.done && opts.resultHtml) {
+                    resultEl.innerHTML = opts.resultHtml;
+                    resultEl.hidden = false;
+                } else {
+                    resultEl.innerHTML = '';
+                    resultEl.hidden = true;
+                }
+            }
+            if (closeBtn) { closeBtn.hidden = !opts.done; }
+            if (doneBtn) { doneBtn.hidden = !opts.done; }
         };
 
         var hideProgress = function () {
             if (!overlay) { return; }
             overlay.hidden = true;
+            overlay.classList.remove('is-done');
             document.body.classList.remove('os-cdr-progress-open');
         };
 
@@ -1470,7 +1500,6 @@
             bodyBase.set('mode', mode);
 
             // Applied search filters: prefer server snapshot, then URL, then visible filter form.
-            // Ensures Delete filtered uses the same From/To (etc.) as the result table — never all days.
             var filterKeys = ['from', 'to', 'tz', 'customer_id', 'carrier_id', 'src', 'dst', 'disposition', 'min_duration'];
             var appliedFilters = {};
             try {
@@ -1510,12 +1539,10 @@
                 }
             });
 
-            // Collect checked ids for selected mode
             var ids = [];
             form.querySelectorAll('input.cdr-row-check:checked').forEach(function (cb) {
                 if (cb.value) { ids.push(cb.value); }
             });
-            // Also include checkboxes that use form= attribute outside? they're inside form already.
             if (mode === 'selected' && ids.length === 0) {
                 window.alert('Select at least one CDR to delete.');
                 return;
@@ -1544,7 +1571,6 @@
                     }
                     fd.append(k, v);
                 });
-                // Re-assert applied filters last so they cannot be dropped or overwritten.
                 if (mode === 'filtered' || mode === 'all') {
                     filterKeys.forEach(function (k) {
                         if (appliedFilters[k] != null) {
@@ -1581,15 +1607,29 @@
             var total = 0;
             var deletedSoFar = 0;
 
+            var finishOk = function (deletedCount) {
+                var resultHtml =
+                    '<div class="os-cdr-progress-stat"><span class="lbl">Deleted</span><span class="val">' +
+                    Number(deletedCount || 0).toLocaleString() +
+                    '</span></div>' +
+                    (rangeLabel
+                        ? ('<div class="os-cdr-progress-stat"><span class="lbl">Period</span><span class="val">' + rangeLabel + '</span></div>')
+                        : '');
+                setProgress(100, 'Finished successfully.', Number(deletedCount || 0).toLocaleString() + ' CDR(s) removed.', {
+                    done: true,
+                    resultHtml: resultHtml
+                });
+                disabled.forEach(function (b) { b.disabled = false; });
+            };
+
             post({ phase: 'count', 'ids[]': remainingIds })
                 .then(function (countRes) {
-                    total = countRes.total | 0;
+                    total = Math.max(0, Number(countRes.total) || 0);
                     if (countRes.filters && countRes.filters.from && countRes.filters.to) {
                         rangeLabel = countRes.filters.from + ' → ' + countRes.filters.to;
                     }
                     if (total === 0) {
-                        setProgress(100, 'Nothing to delete.', '0 CDRs');
-                        window.setTimeout(function () { window.location.reload(); }, 700);
+                        finishOk(0);
                         return null;
                     }
                     setProgress(
@@ -1605,19 +1645,36 @@
                             batch: 2000,
                             'ids[]': remainingIds
                         }).then(function (res) {
-                            deletedSoFar = res.deleted_so_far | deletedSoFar;
                             if (mode === 'selected' && Array.isArray(res.next_ids)) {
                                 remainingIds = res.next_ids.map(String);
                             }
-                            var pct = res.percent | 0;
-                            var left = res.remaining | 0;
+
+                            var left = Math.max(0, Number(res.remaining) || 0);
+                            // Derive deleted from remaining so the UI never exceeds total.
+                            if (mode === 'filtered' || mode === 'all') {
+                                deletedSoFar = res.done ? total : Math.max(0, Math.min(total, total - left));
+                            } else {
+                                deletedSoFar = Math.max(0, Number(res.deleted_so_far) || 0);
+                                if (total > 0) {
+                                    deletedSoFar = Math.min(total, deletedSoFar);
+                                }
+                            }
+
+                            var pct = (res.done || left === 0)
+                                ? 100
+                                : (total > 0
+                                    ? Math.min(99, Math.floor((deletedSoFar / total) * 100))
+                                    : 0);
+
                             setProgress(
                                 pct,
-                                res.done ? 'Delete complete' : 'Deleting CDRs…',
-                                deletedSoFar.toLocaleString() + ' / ' + total.toLocaleString() + ' deleted · ' + left.toLocaleString() + ' left'
+                                rangeLabel ? ('Deleting CDRs for ' + rangeLabel + '…') : 'Deleting CDRs…',
+                                deletedSoFar.toLocaleString() + ' / ' + total.toLocaleString() +
+                                    ' deleted · ' + left.toLocaleString() + ' left'
                             );
-                            if (res.done) {
-                                window.setTimeout(function () { window.location.reload(); }, 800);
+
+                            if (res.done || left === 0) {
+                                finishOk(total > 0 ? total : deletedSoFar);
                                 return;
                             }
                             return step();
