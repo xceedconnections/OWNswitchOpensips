@@ -33,8 +33,23 @@ final class App
     public static function boot(string $basePath): void
     {
         self::$basePath = rtrim($basePath, '\\/');
-        $envFile = Env::get('OWNSWITCH_ENV_FILE') ?: self::$basePath . '/config/.env';
-        Env::load((string) $envFile);
+        // PHP-FPM sets OWNSWITCH_ENV_FILE; CLI cron must still find the installer env.
+        $envFile = Env::get('OWNSWITCH_ENV_FILE');
+        if (!is_string($envFile) || $envFile === '') {
+            foreach ([
+                '/etc/ownswitch/ownswitch.env',
+                self::$basePath . '/config/.env',
+                self::$basePath . '/.env',
+            ] as $candidate) {
+                if (is_readable($candidate)) {
+                    $envFile = $candidate;
+                    break;
+                }
+            }
+        }
+        if (is_string($envFile) && $envFile !== '') {
+            Env::load($envFile);
+        }
         foreach (['app', 'database', 'security'] as $name) {
             self::$config[$name] = require self::$basePath . "/config/{$name}.php";
         }

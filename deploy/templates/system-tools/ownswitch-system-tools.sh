@@ -157,7 +157,8 @@ EOF
 # $(human_report_interval "$mins")
 SHELL=/bin/bash
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-${expr} ownswitch ${PHP_BIN} ${APP_BIN}/rollup_reports.php >>/var/log/ownswitch/rollup.log 2>&1
+# Match PHP-FPM: load installer DB credentials (CLI has no pool env[]).
+${expr} ownswitch env OWNSWITCH_ENV_FILE=/etc/ownswitch/ownswitch.env ${PHP_BIN} ${APP_BIN}/rollup_reports.php >>/var/log/ownswitch/rollup.log 2>&1
 EOF
   chmod 0644 "$REPORT_CRON"
 }
@@ -296,7 +297,8 @@ cron_run_report() {
   fi
   install -d -m 0755 /var/log/ownswitch
   local out
-  if ! out="$($PHP_BIN "$script" 2>&1)"; then
+  # Same env file PHP-FPM uses — without it CLI falls back to MySQL root and fails (1698).
+  if ! out="$(OWNSWITCH_ENV_FILE=/etc/ownswitch/ownswitch.env $PHP_BIN "$script" 2>&1)"; then
     kv ok 0
     kv message "Report rollup failed: $(echo "$out" | tr '\n' ' ' | cut -c1-300)"
     echo "$out" >>/var/log/ownswitch/rollup.log || true
