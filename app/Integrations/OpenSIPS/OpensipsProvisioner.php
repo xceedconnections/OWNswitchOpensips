@@ -1736,33 +1736,38 @@ final class OpensipsProvisioner
         $toUri = 'sip:' . $extUser . '@' . $domain;
         $behindNat = $received !== '';
 
+        // X-Lite is single-call: a previous spy leg left connected → 486 Busy and no ring.
+        $this->hangupPriorUdpSpyLegs($extUser);
+
         // Behind NAT: OpenSIPS must originate the INVITE from :5060 (same hole as REGISTER).
         // Direct PHP UDP from a random port will not reach most softphones.
         if ($behindNat) {
-            $opt = $this->optionsSoftphoneViaOpensips($requestUri, $toUri, $fromUri, 3.5);
-            if (!$opt['ok']) {
-                try {
-                    $rt->command('unsubscribe', ['call-id' => $callId, 'to-tag' => $toTag]);
-                } catch (\Throwable) {
-                }
-                return [
-                    'ok' => false,
-                    'detail' => "X-Lite/softphone {$extUser} is not reachable at {$requestUri}. "
-                        . 'Re-login the account in X-Lite, enable SIP keep-alives, confirm Registered, then Spy again.',
-                    'phone_type' => 'udp',
-                ];
+            // OPTIONS is a hint only — some NATs answer INVITE but drop OPTIONS.
+            $opt = $this->optionsSoftphoneViaOpensips($requestUri, $toUri, $fromUri, 2.5);
+            $probe = $this->inviteSoftphoneViaOpensips($requestUri, $toUri, $fromUri, $offer, 12.0);
+            if (!$probe['ok'] && str_contains((string) ($probe['detail'] ?? ''), '486')) {
+                // Race: softphone still tearing down — clear again and retry once.
+                $this->hangupPriorUdpSpyLegs($extUser);
+                usleep(400000);
+                $probe = $this->inviteSoftphoneViaOpensips($requestUri, $toUri, $fromUri, $offer, 12.0);
             }
-            $probe = $this->inviteSoftphoneViaOpensips($requestUri, $toUri, $fromUri, $offer, 8.0);
             if (!$probe['ok']) {
                 try {
                     $rt->command('unsubscribe', ['call-id' => $callId, 'to-tag' => $toTag]);
                 } catch (\Throwable) {
                 }
                 $detail = (string) ($probe['detail'] ?? 'Spy INVITE failed');
-                if (str_contains($detail, '408') || str_contains(strtolower($detail), 'timeout') || str_contains(strtolower($detail), 'no reply')) {
-                    $detail = "X-Lite/softphone {$extUser} did not respond at {$requestUri}. "
-                        . 'Registration looks stale — in X-Lite re-login/re-register the account, '
-                        . 'enable SIP keep-alives, confirm status is Registered, then Spy again.';
+                if (str_contains($detail, '486')) {
+                    $detail = "X-Lite {$extUser} is Busy (already on a call). "
+                        . 'Hang up the active call on X-Lite, then Spy again.';
+                } elseif (str_contains($detail, '408') || str_contains(strtolower($detail), 'timeout') || str_contains(strtolower($detail), 'no reply')) {
+                    $detail = "X-Lite {$extUser} did not answer Spy at {$requestUri}. "
+                        . 'OpenSIPS still shows Registered, but the NAT path is dead — in X-Lite '
+                        . 'hang up any call, disable+enable the account (or restart X-Lite), '
+                        . 'wait until Registered, then Spy again.';
+                    if (empty($opt['ok'])) {
+                        $detail .= ' (OPTIONS also failed)';
+                    }
                 }
                 return ['ok' => false, 'detail' => $detail, 'phone_type' => 'udp'];
             }
@@ -1817,6 +1822,59 @@ final class OpensipsProvisioner
             'detail' => "Spy connected to softphone {$extUser} — answer/auto-answer on X-Lite if needed",
             'phone_type' => 'udp',
         ];
+    }
+
+    /**
+     * End leftover monitor→softphone spy dialogs so X-Lite can ring again (avoids 486 Busy).
+     */
+    private function hangupPriorUdpSpyLegs(string $extUser): void
+    {
+        $extUser = strtolower(trim($extUser));
+        if ($extUser === '' || !preg_match('/^[0-9a-z_.\-]+$/', $extUser)) {
+            return;
+        }
+        try {
+            // Prefer a lightweight MI list — full listDialogs() can be huge under load.
+            $r = $this->miCall('dlg_list') ?? $this->miCall('dlg_list_ctx');
+            $result = is_array($r) ? ($r['result'] ?? $r['Dialogs'] ?? $r) : null;
+            $list = is_array($result) ? $this->extractDialogList(is_array($result) ? $result : []) : [];
+            if ($list === [] && is_array($r)) {
+                $list = $this->extractDialogList($r);
+            }
+            $ended = 0;
+            foreach ($list as $d) {
+                if (!is_array($d)) {
+                    continue;
+                }
+                $from = strtolower((string) ($d['from_uri'] ?? $d['caller'] ?? $d['From'] ?? ''));
+                $to = strtolower((string) ($d['to_uri'] ?? $d['callee'] ?? $d['To'] ?? ''));
+                // Only spy legs we originated (From: monitor@… → To: ext@…).
+                if ($from === '' || !str_contains($from, 'sip:monitor@')) {
+                    continue;
+                }
+                if ($to === '' || !preg_match('/sip:' . preg_quote($extUser, '/') . '@/', $to)) {
+                    continue;
+                }
+                $cid = trim((string) ($d['callid'] ?? $d['Call-ID'] ?? $d['call_id'] ?? ''));
+                $did = trim((string) ($d['ID'] ?? $d['id'] ?? $d['dialog_id'] ?? ''));
+                if ($cid === '' && $did === '') {
+                    continue;
+                }
+                try {
+                    $this->endDialog($cid, null, $did !== '' ? $did : null);
+                    $ended++;
+                } catch (\Throwable) {
+                }
+                if ($ended >= 5) {
+                    break;
+                }
+            }
+            if ($ended > 0) {
+                usleep(250000);
+            }
+        } catch (\Throwable $e) {
+            error_log('[ownswitch] hangupPriorUdpSpyLegs: ' . $e->getMessage());
+        }
     }
 
     /**
