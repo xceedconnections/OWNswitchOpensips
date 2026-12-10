@@ -151,6 +151,8 @@ $router->group('', ['auth', 'tenant', 'features', 'csrf'], function (Router $r) 
     $r->post('/calls-online/hangup-bulk', [$callsOnline, 'hangupBulk'], [$role(Menu::SIP_USERS)]);
     $r->post('/calls-online/monitor', [$callsOnline, 'monitor'], [$STAFF]);
     $r->post('/calls-online/monitor-ext', [$callsOnline, 'saveMonitorExt'], [$STAFF]);
+    $r->get('/calls-online/spy-phone', [$callsOnline, 'spyPhone'], [$STAFF]);
+    $r->post('/calls-online/spy-credentials', [$callsOnline, 'spyCredentials'], [$STAFF]);
     $dialLab = new DialLabController();
     $r->get('/dial-lab', [$dialLab, 'index'], [$STAFF]);
     $r->post('/dial-lab/start', [$dialLab, 'start'], [$STAFF]);
@@ -420,6 +422,9 @@ $router->group('', ['auth', 'tenant', 'features', 'csrf'], function (Router $r) 
     $r->post('/settings/system-tools/cron', [$sysTools, 'saveCron'], [$STAFF]);
     $r->post('/settings/system-tools/cron/run', [$sysTools, 'runCron'], [$STAFF]);
     $r->post('/settings/system-tools/wipe-reports', [$sysTools, 'wipeReports'], [$STAFF]);
+    $r->post('/settings/system-tools/admin-sip/create', [$sysTools, 'adminSipCreate'], [$STAFF]);
+    $r->post('/settings/system-tools/admin-sip/reset', [$sysTools, 'adminSipReset'], [$STAFF]);
+    $r->post('/settings/system-tools/admin-sip/delete', [$sysTools, 'adminSipDelete'], [$STAFF]);
 
     $diskClean = new DiskCleanController();
     $r->get('/settings/disk-clean', [$diskClean, 'index'], [$STAFF]);

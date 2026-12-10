@@ -322,6 +322,14 @@ final class Menu
                 'blurb' => 'System Tools → Firewall',
             ],
             [
+                'title' => 'Admin SIP',
+                'path' => '/settings/system-tools?tab=admin-sip',
+                'section' => 'Settings',
+                'type' => 'page',
+                'keywords' => ['admin sip', 'spy', 'monitor', 'listen', 'webphone', 'extension'],
+                'blurb' => 'System Tools → Admin SIP (spy listening)',
+            ],
+            [
                 'title' => 'Wipe Reports',
                 'path' => '/settings/system-tools?tab=wipe',
                 'section' => 'Settings',
@@ -485,6 +493,7 @@ final class Menu
             ['title' => 'Live CPS', 'path' => '/calls-online', 'page' => 'Calls Online', 'keywords' => ['cps', 'live', 'online', 'active']],
             ['title' => 'Dial Lab CPS/CC', 'path' => '/dial-lab', 'page' => 'Dial Lab', 'keywords' => ['cps', 'cc', 'lab', 'test', 'dummy']],
             ['title' => 'Wipe reports', 'path' => '/settings/system-tools?tab=wipe', 'page' => 'System Tools', 'keywords' => ['wipe', 'reports', 'summary', 'rollup']],
+            ['title' => 'Admin SIP (spy)', 'path' => '/settings/system-tools?tab=admin-sip', 'page' => 'System Tools', 'keywords' => ['admin sip', 'spy', 'listen', 'monitor']],
             ['title' => 'Restart OpenSIPS', 'path' => '/settings/system-tools?tab=restart', 'page' => 'System Tools', 'keywords' => ['restart', 'reload', 'opensips']],
             ['title' => 'Desktop API gate', 'path' => '/settings/system-tools?tab=api', 'page' => 'System Tools', 'keywords' => ['api', 'desktop', 'softphone']],
             ['title' => 'Refill balance', 'path' => '/billing/refill', 'page' => 'Refills', 'keywords' => ['refill', 'credit', 'balance', 'topup']],

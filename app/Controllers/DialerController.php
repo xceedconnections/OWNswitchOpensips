@@ -214,6 +214,7 @@ final class DialerController extends BaseController
                 "SELECT s.id, s.username
                  FROM sip_accounts s
                  WHERE s.status = 'active'
+                   AND COALESCE(s.is_admin_sip, 0) = 0
                    AND COALESCE(NULLIF(TRIM(s.connection_mode), ''), 'dynamic') = 'dynamic'
                    AND LOWER(TRIM(COALESCE(s.sip_host, 'dynamic'))) IN ('', 'dynamic')
                    AND s.password_enc IS NOT NULL
@@ -240,7 +241,9 @@ final class DialerController extends BaseController
         $scope = $this->scope($r);
         [$w, $p] = $scope->where('owned', 's');
         $st = $this->db()->prepare(
-            "SELECT s.* FROM sip_accounts s WHERE s.id = ? AND s.status = 'active' AND ({$w}) LIMIT 1"
+            "SELECT s.* FROM sip_accounts s
+             WHERE s.id = ? AND s.status = 'active' AND COALESCE(s.is_admin_sip, 0) = 0 AND ({$w})
+             LIMIT 1"
         );
         $st->execute([$id, ...$p]);
         $row = $st->fetch(\PDO::FETCH_ASSOC);

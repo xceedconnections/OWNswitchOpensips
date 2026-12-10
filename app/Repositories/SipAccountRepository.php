@@ -14,7 +14,7 @@ final class SipAccountRepository extends BaseRepository
             $pdo,
             'sip_accounts',
             [
-                'reseller_id', 'customer_id', 'username', 'domain', 'ha1', 'ha1b', 'password_enc',
+                'reseller_id', 'customer_id', 'is_admin_sip', 'username', 'domain', 'ha1', 'ha1b', 'password_enc',
                 'caller_id', 'caller_id_mode', 'cid_min_len', 'cid_max_len',
                 'sip_host', 'connection_mode', 'sip_port', 'codecs', 'disallow', 'nat', 'directmedia', 'qualify',
                 'routing_plan_id', 'dtmfmode', 'dtmf_pass', 'insecure', 'peer_type', 'allowtransfer',
@@ -35,5 +35,20 @@ final class SipAccountRepository extends BaseRepository
         $st->execute([$username, $domain]);
         $r = $st->fetch(PDO::FETCH_ASSOC);
         return $r === false ? null : $r;
+    }
+
+    /**
+     * Hide System Tools Admin SIP rows from the normal SIP Users CRUD.
+     *
+     * @param array<string,mixed> $filters
+     * @return array{0:string,1:list<mixed>}
+     */
+    protected function buildWhere(\Ownswitch\Support\TenantScope $scope, array $filters, ?string $search): array
+    {
+        [$sql, $params] = parent::buildWhere($scope, $filters, $search);
+        if (!isset($filters['is_admin_sip'])) {
+            $sql .= ' AND COALESCE(is_admin_sip, 0) = 0';
+        }
+        return [$sql, $params];
     }
 }

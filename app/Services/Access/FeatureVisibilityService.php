@@ -41,6 +41,7 @@ final class FeatureVisibilityService
         'cron' => 'menu.settings.system_tools.cron',
         'firewall' => 'menu.settings.system_tools.firewall',
         'wipe' => 'menu.settings.system_tools.wipe',
+        'admin-sip' => 'menu.settings.system_tools.admin_sip',
     ];
 
     /**
@@ -109,6 +110,7 @@ final class FeatureVisibilityService
             'menu.settings.system_tools.cron' => ['Cron', 'admin', '/settings/system-tools?tab=cron', 'Settings', 'menu.settings.system_tools'],
             'menu.settings.system_tools.firewall' => ['Firewall', 'admin', '/settings/system-tools?tab=firewall', 'Settings', 'menu.settings.system_tools'],
             'menu.settings.system_tools.wipe' => ['Wipe Reports', 'admin', '/settings/system-tools?tab=wipe', 'Settings', 'menu.settings.system_tools'],
+            'menu.settings.system_tools.admin_sip' => ['Admin SIP', 'admin', '/settings/system-tools?tab=admin-sip', 'Settings', 'menu.settings.system_tools'],
             'menu.settings.backup' => ['Backup/Restore', 'admin', '/settings/backup', 'Settings'],
             'menu.settings.version' => ['Update', 'admin', '/settings/version', 'Settings'],
             'menu.settings.system_status' => ['System Status', 'admin', '/system/status', 'Settings'],
@@ -224,6 +226,7 @@ final class FeatureVisibilityService
             '/settings/system-tools/disk-clean' => 'menu.settings.system_tools.disk',
             '/settings/system-tools/cron' => 'menu.settings.system_tools.cron',
             '/settings/system-tools/wipe-reports' => 'menu.settings.system_tools.wipe',
+            '/settings/system-tools/admin-sip' => 'menu.settings.system_tools.admin_sip',
             '/settings/firewall' => 'menu.settings.system_tools.firewall',
             '/settings/disk-clean' => 'menu.settings.system_tools.disk',
             '/settings/restart' => 'menu.settings.system_tools.restart',
@@ -301,6 +304,10 @@ final class FeatureVisibilityService
         $this->seedDefaults();
         $this->ensureVendorUser(false);
         $this->ensureDefaultAdminUser(false);
+        try {
+            (new \Ownswitch\Services\Sip\AdminSipService($this->pdo))->ensureSchema();
+        } catch (\Throwable) {
+        }
     }
 
     public function seedDefaults(): void

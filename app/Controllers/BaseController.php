@@ -18,10 +18,18 @@ abstract class BaseController
         return App::db();
     }
 
-    /** @param array<string,mixed> $data */
+    /** @param array<string,mixed> $data pass `_layout` => 'blank'|null to override the default chrome */
     protected function view(string $template, array $data = [], int $status = 200): Response
     {
-        return Response::html(View::render($template, $data), $status);
+        $layout = 'layout';
+        if (array_key_exists('_layout', $data)) {
+            $layout = $data['_layout'];
+            unset($data['_layout']);
+            if ($layout !== null && !is_string($layout)) {
+                $layout = 'layout';
+            }
+        }
+        return Response::html(View::render($template, $data, $layout), $status);
     }
 
     protected function redirect(Request $r, string $path, ?string $flash = null, string $type = 'success'): Response

@@ -1,6 +1,6 @@
 <?php
 /** @var string $tab @var bool $helper @var array $diskStatus @var bool $diskJustCleaned @var string $diskFreed @var array $cron @var array $restartStatus @var bool $apiEnabled */
-$tab = in_array(($tab ?? 'disk'), ['disk', 'restart', 'api', 'cron', 'firewall', 'wipe'], true) ? $tab : 'disk';
+$tab = in_array(($tab ?? 'disk'), ['disk', 'restart', 'api', 'cron', 'firewall', 'wipe', 'admin-sip'], true) ? $tab : 'disk';
 $firewall = is_array($firewall ?? null) ? $firewall : [];
 $wipeStatus = is_array($wipeStatus ?? null) ? $wipeStatus : [];
 $wipeJustDone = !empty($wipeJustDone);
@@ -44,7 +44,7 @@ if (!isset($reportIntervals[$reportIntervalMin])) {
 <div class="os-page-head">
     <div>
         <h1 class="os-page-title">System Tools</h1>
-        <p class="os-page-sub">Disk cleanup, restarts, API gate, cron, firewall, and scheduled jobs</p>
+        <p class="os-page-sub">Disk cleanup, restarts, API gate, cron, firewall, Admin SIP, and scheduled jobs</p>
     </div>
     <a class="btn btn-outline-secondary btn-sm" href="<?= e(url('/settings')) ?>"><i class="bi bi-gear me-1"></i>Settings</a>
 </div>
@@ -67,6 +67,7 @@ sudo bash /opt/ownswitch-src/deploy/install-disk-clean-helper.sh</pre>
         'cron' => ['Cron', 'bi-clock-history'],
         'firewall' => ['Firewall', 'bi-bricks'],
         'wipe' => ['Wipe Reports', 'bi-eraser'],
+        'admin-sip' => ['Admin SIP', 'bi-headset'],
     ];
     $allowedTabs = is_array($allowedTabs ?? null) ? $allowedTabs : array_keys($tabs);
     foreach ($tabs as $id => [$label, $icon]):
@@ -533,4 +534,11 @@ sudo bash /opt/ownswitch-src/deploy/install-disk-clean-helper.sh</pre>
             </div>
         </form>
     </div>
+<?php elseif ($tab === 'admin-sip'): ?>
+    <?php
+    $adminSip = is_array($adminSip ?? null) ? $adminSip : [];
+    $adminSipPlain = (string) ($adminSipPlain ?? '');
+    $adminSipUserShown = (string) ($adminSipUserShown ?? '');
+    include __DIR__ . '/admin_sip.php';
+    ?>
 <?php endif; ?>

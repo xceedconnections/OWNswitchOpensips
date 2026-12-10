@@ -10,6 +10,11 @@ use Ownswitch\Integrations\OpenSIPS\OpensipsProvisioner;
 use Ownswitch\Repositories\CustomerRepository;
 use Ownswitch\Services\Dial\CallLimitService;
 use Ownswitch\Services\Dial\LabDialogService;
+use Ownswitch\Services\Sip\AdminSipService;
+use Ownswitch\Services\System\SslService;
+use Ownswitch\Services\System\WebrtcService;
+use Ownswitch\Support\CallerIp;
+use Ownswitch\Support\Crypto;
 
 /** Live calls from OpenSIPS dialogs — stats, user filter, VICIdial-style colors. */
 final class CallsOnlineController extends BaseController
@@ -59,7 +64,12 @@ final class CallsOnlineController extends BaseController
             }
             // Also offer SIP usernames
             try {
-                foreach ($this->db()->query("SELECT username FROM sip_accounts WHERE status = 'active' ORDER BY username LIMIT 500")->fetchAll(\PDO::FETCH_COLUMN) ?: [] as $u) {
+                (new AdminSipService($this->db()))->ensureSchema();
+                foreach ($this->db()->query(
+                    "SELECT username FROM sip_accounts
+                     WHERE status = 'active' AND COALESCE(is_admin_sip, 0) = 0
+                     ORDER BY username LIMIT 500"
+                )->fetchAll(\PDO::FETCH_COLUMN) ?: [] as $u) {
                     $users['sip:' . $u] = 'SIP ' . $u;
                 }
             } catch (\Throwable) {
@@ -78,10 +88,16 @@ final class CallsOnlineController extends BaseController
         }
         $canMonitor = $isAdmin;
         $monitorExt = '';
+        $adminSipAccounts = [];
         if ($canMonitor) {
             $monitorExt = trim((string) ($_SESSION['monitor_extension'] ?? ''));
             if ($monitorExt === '') {
                 $monitorExt = trim((string) $r->query('monitor_ext', ''));
+            }
+            try {
+                $adminSipAccounts = (new AdminSipService($this->db()))->list();
+            } catch (\Throwable) {
+                $adminSipAccounts = [];
             }
         }
         return $this->view('calls/online', [
@@ -97,11 +113,12 @@ final class CallsOnlineController extends BaseController
             'canHangup' => true,
             'canMonitor' => $canMonitor,
             'monitorExt' => $monitorExt,
+            'adminSipAccounts' => $adminSipAccounts,
             'refresh' => $refresh,
         ]);
     }
 
-    /** Persist preferred monitor SIP extension for Spy/Whisper/Barge. */
+    /** Persist preferred Admin SIP for spy listening. */
     public function saveMonitorExt(Request $r, array $p = []): Response
     {
         $role = (string) ($this->user($r)['role'] ?? '');
@@ -110,45 +127,152 @@ final class CallsOnlineController extends BaseController
         }
         $ext = trim((string) $r->input('monitor_ext', ''));
         if ($ext !== '' && !preg_match('/^[0-9A-Za-z_@.\-\/]+$/', $ext)) {
-            return $this->redirect($r, '/calls-online', 'Invalid monitor extension.', 'danger');
+            return $this->redirect($r, '/calls-online', 'Invalid Admin SIP.', 'danger');
+        }
+        if ($ext !== '') {
+            $svc = new AdminSipService($this->db());
+            $row = $svc->findByUsername($ext);
+            if ($row === null || (string) ($row['status'] ?? '') !== 'active') {
+                return $this->redirect(
+                    $r,
+                    '/calls-online',
+                    'Create an Admin SIP under System Tools → Admin SIP first.',
+                    'danger'
+                );
+            }
+            $_SESSION['monitor_sip_id'] = (int) $row['id'];
+        } else {
+            unset($_SESSION['monitor_sip_id']);
         }
         $_SESSION['monitor_extension'] = $ext;
-        return $this->redirect($r, '/calls-online', $ext !== '' ? 'Monitor extension saved.' : 'Monitor extension cleared.');
+        return $this->redirect($r, '/calls-online', $ext !== '' ? 'Spy SIP saved.' : 'Spy SIP cleared.');
     }
 
-    /** Admin Spy / Whisper / Barge via RTPengine media subscribe + INVITE to monitor extension. */
-    public function monitor(Request $r, array $p = []): Response
+    /** Minimizable spy webphone popup (registers Admin SIP, auto-answers listen INVITEs). */
+    public function spyPhone(Request $r, array $p = []): Response
     {
         $role = (string) ($this->user($r)['role'] ?? '');
         if (!in_array($role, ['super_admin', 'admin'], true)) {
             return $this->forbidden();
         }
-        $mode = strtolower(trim((string) $r->input('mode', 'spy')));
-        if (!in_array($mode, ['spy', 'whisper', 'barge'], true)) {
-            return $this->redirect($r, '/calls-online', 'Invalid monitor mode.', 'danger');
+        $ext = trim((string) ($_SESSION['monitor_extension'] ?? ''));
+        $accounts = (new AdminSipService($this->db()))->list();
+        $webrtc = ['enabled' => false, 'listening' => false];
+        try {
+            $webrtc = (new WebrtcService())->status();
+        } catch (\Throwable) {
         }
+        return $this->view('calls/spy_phone', [
+            'title' => 'Spy phone',
+            'monitorExt' => $ext,
+            'accounts' => $accounts,
+            'webrtc' => $webrtc,
+            'sipDomain' => $this->sipDomain($r),
+            '_layout' => 'blank',
+            'pageScripts' => ['js/jssip.min.js', 'js/spy-phone.js'],
+        ]);
+    }
+
+    /** Credentials for the spy webphone (Admin SIP only). */
+    public function spyCredentials(Request $r, array $p = []): Response
+    {
+        $role = (string) ($this->user($r)['role'] ?? '');
+        if (!in_array($role, ['super_admin', 'admin'], true)) {
+            return Response::json(['ok' => false, 'error' => 'Forbidden'], 403);
+        }
+        $id = (int) $r->input('sip_account_id', 0);
+        $svc = new AdminSipService($this->db());
+        $row = $id > 0 ? $svc->find($id) : null;
+        if ($row === null) {
+            $ext = trim((string) $r->input('monitor_ext', ''));
+            if ($ext === '') {
+                $ext = trim((string) ($_SESSION['monitor_extension'] ?? ''));
+            }
+            if ($ext !== '') {
+                $row = $svc->findByUsername($ext);
+            }
+        }
+        if ($row === null || (string) ($row['status'] ?? '') !== 'active') {
+            return Response::json([
+                'ok' => false,
+                'error' => 'Select an Admin SIP under System Tools → Admin SIP, then save it on Calls Online.',
+            ], 422);
+        }
+        try {
+            $password = Crypto::decrypt((string) ($row['password_enc'] ?? ''));
+        } catch (\Throwable) {
+            $password = '';
+        }
+        if ($password === '') {
+            return Response::json([
+                'ok' => false,
+                'error' => 'This Admin SIP has no saved password. Reset it under System Tools → Admin SIP.',
+            ], 422);
+        }
+        $domain = $this->sipDomain($r);
+        if ($domain === '') {
+            return Response::json([
+                'ok' => false,
+                'error' => 'No SSL domain is set. Install a certificate under Settings → SSL.',
+            ], 422);
+        }
+        $webrtc = (new WebrtcService())->status();
+        $_SESSION['monitor_extension'] = (string) $row['username'];
+        $_SESSION['monitor_sip_id'] = (int) $row['id'];
+        return Response::json([
+            'ok' => true,
+            'username' => (string) $row['username'],
+            'password' => $password,
+            'domain' => $domain,
+            'ws_url' => 'wss://' . $domain . '/sip-ws',
+            'client_ip' => CallerIp::usable($r->ip()),
+            'webrtc_enabled' => !empty($webrtc['enabled']) && !empty($webrtc['listening']),
+        ])->withHeader('Cache-Control', 'no-store');
+    }
+
+    /** Admin Spy via RTPengine media subscribe + INVITE to Admin SIP (JSON or redirect). */
+    public function monitor(Request $r, array $p = []): Response
+    {
+        $role = (string) ($this->user($r)['role'] ?? '');
+        $wantJson = $r->wantsJson() || (string) $r->input('ajax', '') === '1';
+        if (!in_array($role, ['super_admin', 'admin'], true)) {
+            return $wantJson ? Response::json(['ok' => false, 'error' => 'Forbidden'], 403) : $this->forbidden();
+        }
+        $mode = 'spy';
         $callId = trim((string) $r->input('callid', ''));
         $dialogId = trim((string) $r->input('uuid', ''));
         if ($callId === '') {
             $callId = trim((string) $r->input('dialog_id', ''));
         }
         if (strlen($callId) > 256 || ($callId !== '' && !preg_match('/^[\x21-\x7E]+$/', $callId))) {
-            return $this->redirect($r, '/calls-online', 'Invalid Call-ID.', 'danger');
+            return $wantJson
+                ? Response::json(['ok' => false, 'error' => 'Invalid Call-ID.'], 422)
+                : $this->redirect($r, '/calls-online', 'Invalid Call-ID.', 'danger');
         }
         $ext = trim((string) $r->input('monitor_ext', ''));
         if ($ext === '') {
             $ext = trim((string) ($_SESSION['monitor_extension'] ?? ''));
         }
         if ($ext === '' || !preg_match('/^[0-9A-Za-z_@.\-\/]+$/', $ext)) {
-            return $this->redirect($r, '/calls-online', 'Set your monitor extension first.', 'danger');
+            return $wantJson
+                ? Response::json(['ok' => false, 'error' => 'Save an Admin SIP on Calls Online first.'], 422)
+                : $this->redirect($r, '/calls-online', 'Save an Admin SIP on Calls Online first.', 'danger');
+        }
+        $admin = (new AdminSipService($this->db()))->findByUsername($ext);
+        if ($admin === null) {
+            return $wantJson
+                ? Response::json(['ok' => false, 'error' => 'Spy SIP must be an Admin SIP (System Tools → Admin SIP).'], 422)
+                : $this->redirect($r, '/calls-online', 'Spy SIP must be an Admin SIP (System Tools → Admin SIP).', 'danger');
         }
         $_SESSION['monitor_extension'] = $ext;
+        $_SESSION['monitor_sip_id'] = (int) $admin['id'];
 
         $prov = OpensipsProvisioner::fromConfig();
         if (!$prov->enabled()) {
-            return $this->redirect($r, '/calls-online', 'OpenSIPS is not configured.', 'danger');
+            return $wantJson
+                ? Response::json(['ok' => false, 'error' => 'OpenSIPS is not configured.'], 503)
+                : $this->redirect($r, '/calls-online', 'OpenSIPS is not configured.', 'danger');
         }
-        // Resolve Call-ID from live list when the form only posted dialog id
         if ($callId === '' && $dialogId !== '') {
             [$calls] = $this->loadCalls($r, null);
             foreach ($calls as $c) {
@@ -159,15 +283,43 @@ final class CallsOnlineController extends BaseController
             }
         }
         if ($callId === '') {
-            return $this->redirect($r, '/calls-online', 'Missing Call-ID for monitor.', 'danger');
+            return $wantJson
+                ? Response::json(['ok' => false, 'error' => 'Missing Call-ID for spy.'], 422)
+                : $this->redirect($r, '/calls-online', 'Missing Call-ID for spy.', 'danger');
         }
         $res = $prov->monitorCall($callId, $ext, $mode);
+        if ($wantJson) {
+            return Response::json([
+                'ok' => !empty($res['ok']),
+                'detail' => (string) ($res['detail'] ?? ''),
+                'error' => empty($res['ok']) ? (string) ($res['detail'] ?? 'Spy failed') : null,
+                'monitor_ext' => $ext,
+            ], !empty($res['ok']) ? 200 : 422);
+        }
         return $this->redirect(
             $r,
             '/calls-online',
-            $res['ok'] ? $res['detail'] : ('Monitor failed: ' . $res['detail']),
+            $res['ok'] ? $res['detail'] : ('Spy failed: ' . $res['detail']),
             $res['ok'] ? 'success' : 'danger'
         );
+    }
+
+    private function sipDomain(Request $r): string
+    {
+        try {
+            $ssl = (new SslService())->status();
+            $domain = strtolower(trim((string) ($ssl['domain'] ?? '')));
+            if ($domain !== '' && preg_match('/^[a-z0-9.-]+$/', $domain)) {
+                return $domain;
+            }
+        } catch (\Throwable) {
+        }
+        $host = strtolower(trim((string) $r->header('host')));
+        $host = preg_replace('/:\d+$/', '', $host) ?? '';
+        if ($host !== '' && preg_match('/^[a-z0-9.-]+$/', $host)) {
+            return $host;
+        }
+        return '';
     }
 
     public function hangup(Request $r, array $p = []): Response

@@ -1,7 +1,8 @@
 <?php
-/** @var list<array> $calls @var ?string $error @var int $count @var array $stats @var array $users @var array $trunks @var string $filterUser @var string $filterTrunk @var bool $canHangup @var bool $canMonitor @var string $monitorExt @var int $refresh */
+/** @var list<array> $calls @var ?string $error @var int $count @var array $stats @var array $users @var array $trunks @var string $filterUser @var string $filterTrunk @var bool $canHangup @var bool $canMonitor @var string $monitorExt @var list<array> $adminSipAccounts @var int $refresh */
 $canMonitor = !empty($canMonitor);
 $monitorExt = (string) ($monitorExt ?? '');
+$adminSipAccounts = is_array($adminSipAccounts ?? null) ? $adminSipAccounts : [];
 $canHangup = !empty($canHangup);
 $filterTrunk = (string) ($filterTrunk ?? '');
 $trunks = is_array($trunks ?? null) ? $trunks : [];
@@ -40,17 +41,38 @@ $filterQs = http_build_query(array_filter([
 </div>
 
 <?php if ($canMonitor): ?>
-<form method="post" action="<?= e(url('/calls-online/monitor-ext')) ?>" class="os-toolbar mb-3">
+<form method="post" action="<?= e(url('/calls-online/monitor-ext')) ?>" class="os-toolbar mb-3" id="os-spy-ext-form">
     <?= csrf_field() ?>
     <div class="row g-2 align-items-end">
-        <div class="col-md-4">
-            <label class="form-label small mb-0" for="monitor_ext">Monitor extension (Spy / Whisper / Barge)</label>
-            <input type="text" class="form-control form-control-sm os-mono" id="monitor_ext" name="monitor_ext" value="<?= e($monitorExt) ?>" placeholder="e.g. 1001 or user/1001" maxlength="64">
+        <div class="col-md-4 col-lg-3">
+            <label class="form-label small mb-0" for="monitor_ext">Spy Admin SIP</label>
+            <?php if ($adminSipAccounts !== []): ?>
+                <select class="form-select form-select-sm os-mono" id="monitor_ext" name="monitor_ext">
+                    <option value="">— select Admin SIP —</option>
+                    <?php foreach ($adminSipAccounts as $a): ?>
+                        <option value="<?= e((string) ($a['username'] ?? '')) ?>"<?= $monitorExt === (string) ($a['username'] ?? '') ? ' selected' : '' ?>>
+                            <?= e((string) ($a['username'] ?? '')) ?>
+                        </option>
+                    <?php endforeach; ?>
+                </select>
+            <?php else: ?>
+                <input type="text" class="form-control form-control-sm os-mono" id="monitor_ext" name="monitor_ext" value="<?= e($monitorExt) ?>" placeholder="Create Admin SIP first" maxlength="64">
+            <?php endif; ?>
         </div>
         <div class="col-auto"><button class="btn btn-outline-primary btn-sm" type="submit">Save</button></div>
-        <div class="col-auto small text-muted">Admin only · Spy listens · Whisper coaches caller · Barge talks to both (call must use media relay/record)</div>
+        <div class="col-auto">
+            <button type="button" class="btn btn-primary btn-sm" id="os-spy-open-phone"<?= $monitorExt === '' ? ' disabled' : '' ?>>
+                <i class="bi bi-headphones me-1"></i>Open spy phone
+            </button>
+        </div>
+        <div class="col-auto small text-muted">
+            Admin only · listen only (spy). Create SIPs under
+            <a href="<?= e(url('/settings/system-tools?tab=admin-sip')) ?>">System Tools → Admin SIP</a>
+            (no portal user needed). Call media must use relay/record.
+        </div>
     </div>
 </form>
+<div id="os-spy-toast" class="alert alert-info py-2 px-3 mb-3" hidden></div>
 <?php endif; ?>
 
 <?php if ($error): ?>
@@ -172,16 +194,16 @@ $filterQs = http_build_query(array_filter([
                 <td class="text-end text-nowrap">
                     <?php if ($canMonitor):
                         $uuid = (string) ($c['dialog'] ?? $c['uuid'] ?? '');
-                        foreach (['spy' => 'Spy', 'whisper' => 'Whisper', 'barge' => 'Barge'] as $m => $lbl): ?>
-                    <form method="post" action="<?= e(url('/calls-online/monitor')) ?>" class="d-inline" data-os-hangup data-confirm="<?= e($lbl) ?> this call? Your extension <?= e($monitorExt !== '' ? $monitorExt : '(set above)') ?> will ring.">
-                        <?= csrf_field() ?>
-                        <input type="hidden" name="mode" value="<?= e($m) ?>">
-                        <input type="hidden" name="uuid" value="<?= e($uuid) ?>">
-                        <input type="hidden" name="callid" value="<?= e($callId) ?>">
-                        <input type="hidden" name="monitor_ext" value="<?= e($monitorExt) ?>">
-                        <button type="submit" class="btn btn-outline-secondary btn-sm" title="<?= e($lbl) ?>" data-once><?= e($lbl) ?></button>
-                    </form>
-                    <?php endforeach; endif; ?>
+                        ?>
+                    <button type="button"
+                            class="btn btn-outline-secondary btn-sm os-spy-btn"
+                            title="Spy (listen)"
+                            data-uuid="<?= e($uuid) ?>"
+                            data-callid="<?= e($callId) ?>"
+                            data-monitor-ext="<?= e($monitorExt) ?>">
+                        <i class="bi bi-ear me-1"></i>Spy
+                    </button>
+                    <?php endif; ?>
                     <?php if ($canHangup): ?>
                     <form method="post" action="<?= e(url('/calls-online/hangup')) ?>" class="d-inline" data-os-hangup data-confirm="Hang up this call? OpenSIPS will send BYE to both sides.">
                         <?= csrf_field() ?>
@@ -210,6 +232,9 @@ $refreshUrl = url('/calls-online?' . http_build_query(array_filter([
 <script>
 (function () {
   var url = <?= json_encode($refreshUrl, JSON_THROW_ON_ERROR) ?>;
+  var spyPhoneUrl = <?= json_encode(url('/calls-online/spy-phone'), JSON_THROW_ON_ERROR) ?>;
+  var monitorUrl = <?= json_encode(url('/calls-online/monitor'), JSON_THROW_ON_ERROR) ?>;
+  var csrf = <?= json_encode(csrf_token(), JSON_THROW_ON_ERROR) ?>;
   var timer = window.setTimeout(function () { window.location.href = url; }, <?= (int) $refresh * 1000 ?>);
   document.querySelectorAll('form[data-os-hangup]').forEach(function (f) {
     f.addEventListener('submit', function () { window.clearTimeout(timer); });
@@ -235,5 +260,70 @@ $refreshUrl = url('/calls-online?' . http_build_query(array_filter([
   }
   tickLab();
   window.setInterval(tickLab, 1000);
+
+  var spyWin = null;
+  var toast = document.getElementById('os-spy-toast');
+  function showToast(msg, ok) {
+    if (!toast) return;
+    toast.hidden = false;
+    toast.className = 'alert py-2 px-3 mb-3 ' + (ok ? 'alert-success' : 'alert-danger');
+    toast.textContent = msg;
+  }
+  function openSpyPhone() {
+    spyWin = window.open(spyPhoneUrl, 'ownswitch_spy_phone', 'width=380,height=520,menubar=no,toolbar=no,status=no,resizable=yes');
+    if (!spyWin) {
+      showToast('Allow popups for this site to open the spy phone.', false);
+    }
+    return spyWin;
+  }
+  var openBtn = document.getElementById('os-spy-open-phone');
+  if (openBtn) {
+    openBtn.addEventListener('click', function () { openSpyPhone(); });
+  }
+  var extSel = document.getElementById('monitor_ext');
+  if (extSel && openBtn) {
+    extSel.addEventListener('change', function () {
+      openBtn.disabled = !extSel.value;
+    });
+  }
+  document.querySelectorAll('.os-spy-btn').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var ext = btn.getAttribute('data-monitor-ext') || (extSel ? extSel.value : '');
+      if (!ext) {
+        showToast('Save an Admin SIP above first.', false);
+        return;
+      }
+      if (!spyWin || spyWin.closed) {
+        openSpyPhone();
+      }
+      var body = new FormData();
+      body.append('_csrf', csrf);
+      body.append('ajax', '1');
+      body.append('mode', 'spy');
+      body.append('uuid', btn.getAttribute('data-uuid') || '');
+      body.append('callid', btn.getAttribute('data-callid') || '');
+      body.append('monitor_ext', ext);
+      btn.disabled = true;
+      fetch(monitorUrl, {
+        method: 'POST',
+        body: body,
+        credentials: 'same-origin',
+        headers: { 'Accept': 'application/json' }
+      }).then(function (res) { return res.json().then(function (data) { return { res: res, data: data }; }); })
+        .then(function (pack) {
+          btn.disabled = false;
+          var data = pack.data || {};
+          if (data.ok) {
+            showToast(data.detail || 'Spy started — answer/listen in the spy phone.', true);
+          } else {
+            showToast(data.error || data.detail || 'Spy failed', false);
+          }
+        })
+        .catch(function () {
+          btn.disabled = false;
+          showToast('Spy request failed.', false);
+        });
+    });
+  });
 })();
 </script>

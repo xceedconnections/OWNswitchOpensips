@@ -8,13 +8,14 @@ use Ownswitch\Http\Request;
 use Ownswitch\Http\Response;
 use Ownswitch\Services\Access\FeatureVisibilityService;
 use Ownswitch\Services\Desktop\DesktopApiGate;
+use Ownswitch\Services\Sip\AdminSipService;
 use Ownswitch\Services\System\DiskCleanService;
 use Ownswitch\Services\System\RestartService;
 use Ownswitch\Services\System\SystemToolsService;
 
 final class SystemToolsController extends BaseController
 {
-    private const TABS = ['disk', 'restart', 'api', 'cron', 'firewall', 'wipe'];
+    private const TABS = ['disk', 'restart', 'api', 'cron', 'firewall', 'wipe', 'admin-sip'];
 
     public function index(Request $r, array $p = []): Response
     {
@@ -57,6 +58,19 @@ final class SystemToolsController extends BaseController
         if ($tab === 'firewall') {
             $firewall = (new FirewallController())->tabData($r);
         }
+        $adminSip = [];
+        $adminSipPlain = '';
+        $adminSipUserShown = '';
+        if ($tab === 'admin-sip') {
+            $svc = new AdminSipService($this->db());
+            $svc->ensureSchema();
+            $adminSip = $svc->list();
+            if ((string) $r->query('sip_pw', '') === '1') {
+                $adminSipPlain = (string) ($_SESSION['admin_sip_plain'] ?? '');
+                $adminSipUserShown = (string) ($_SESSION['admin_sip_user'] ?? '');
+                unset($_SESSION['admin_sip_plain'], $_SESSION['admin_sip_user']);
+            }
+        }
 
         return $this->view('settings/system_tools', [
             'title' => 'System Tools',
@@ -75,7 +89,116 @@ final class SystemToolsController extends BaseController
             'wipeStatus' => $wipeStatus,
             'wipeJustDone' => (string) $r->query('wiped', '') === '1',
             'firewall' => $firewall,
+            'adminSip' => $adminSip,
+            'adminSipPlain' => $adminSipPlain,
+            'adminSipUserShown' => $adminSipUserShown,
         ]);
+    }
+
+    public function adminSipCreate(Request $r, array $p = []): Response
+    {
+        $gate = $this->adminSipGate($r);
+        if ($gate !== null) {
+            return $gate;
+        }
+        $svc = new AdminSipService($this->db());
+        $res = $svc->create(
+            (string) $r->input('username', ''),
+            (string) $r->input('password', ''),
+            (string) $r->input('notes', '')
+        );
+        if (empty($res['ok'])) {
+            return $this->redirect($r, '/settings/system-tools?tab=admin-sip', (string) ($res['error'] ?? 'Create failed'), 'danger');
+        }
+        $_SESSION['admin_sip_plain'] = (string) ($res['password'] ?? '');
+        $_SESSION['admin_sip_user'] = (string) ($res['username'] ?? '');
+        try {
+            $this->audit($r, 'admin_sip_create', 'sip_accounts', (int) ($res['id'] ?? 0), null, [
+                'username' => (string) ($res['username'] ?? ''),
+            ]);
+        } catch (\Throwable) {
+        }
+        $flash = 'Admin SIP ' . (string) ($res['username'] ?? '') . ' created.';
+        $type = 'success';
+        if (!empty($res['warning'])) {
+            $flash .= ' ' . (string) $res['warning'];
+            $type = 'warning';
+        }
+        return $this->redirect(
+            $r,
+            '/settings/system-tools?tab=admin-sip&sip_pw=1&sip_user=' . rawurlencode((string) ($res['username'] ?? '')),
+            $flash,
+            $type
+        );
+    }
+
+    public function adminSipReset(Request $r, array $p = []): Response
+    {
+        $gate = $this->adminSipGate($r);
+        if ($gate !== null) {
+            return $gate;
+        }
+        $id = (int) $r->input('id', 0);
+        $svc = new AdminSipService($this->db());
+        $row = $svc->find($id);
+        $res = $svc->resetPassword($id, (string) $r->input('password', ''));
+        if (empty($res['ok'])) {
+            return $this->redirect($r, '/settings/system-tools?tab=admin-sip', (string) ($res['error'] ?? 'Reset failed'), 'danger');
+        }
+        $user = (string) ($row['username'] ?? '');
+        $_SESSION['admin_sip_plain'] = (string) ($res['password'] ?? '');
+        $_SESSION['admin_sip_user'] = $user;
+        try {
+            $this->audit($r, 'admin_sip_reset', 'sip_accounts', $id, null, ['username' => $user]);
+        } catch (\Throwable) {
+        }
+        $flash = 'Password reset for ' . $user . '.';
+        $type = 'success';
+        if (!empty($res['warning'])) {
+            $flash .= ' ' . (string) $res['warning'];
+            $type = 'warning';
+        }
+        return $this->redirect(
+            $r,
+            '/settings/system-tools?tab=admin-sip&sip_pw=1&sip_user=' . rawurlencode($user),
+            $flash,
+            $type
+        );
+    }
+
+    public function adminSipDelete(Request $r, array $p = []): Response
+    {
+        $gate = $this->adminSipGate($r);
+        if ($gate !== null) {
+            return $gate;
+        }
+        $id = (int) $r->input('id', 0);
+        $svc = new AdminSipService($this->db());
+        $row = $svc->find($id);
+        $res = $svc->delete($id);
+        if (empty($res['ok'])) {
+            return $this->redirect($r, '/settings/system-tools?tab=admin-sip', (string) ($res['error'] ?? 'Delete failed'), 'danger');
+        }
+        try {
+            $this->audit($r, 'admin_sip_delete', 'sip_accounts', $id, null, [
+                'username' => (string) ($row['username'] ?? ''),
+            ]);
+        } catch (\Throwable) {
+        }
+        return $this->redirect($r, '/settings/system-tools?tab=admin-sip', 'Admin SIP deleted.', 'success');
+    }
+
+    private function adminSipGate(Request $r): ?Response
+    {
+        $role = (string) ($this->user($r)['role'] ?? '');
+        if (!in_array($role, ['super_admin', 'admin'], true)) {
+            return $this->forbidden();
+        }
+        $features = new FeatureVisibilityService($this->db());
+        if (!$features->pathAllowed($this->user($r), '/settings/system-tools', ['tab' => 'admin-sip'])) {
+            return $this->forbidden('403 Forbidden — Admin SIP is disabled for your account.');
+        }
+        return null;
     }
 
     public function wipeReports(Request $r, array $p = []): Response
