@@ -1011,6 +1011,17 @@ final class OpensipsProvisioner
      */
     public function miCall(string $method, array $params = []): ?array
     {
+        return $this->miCallLong($method, $params, 4.0);
+    }
+
+    /**
+     * JSON-RPC MI with a custom HTTP timeout (needed for t_uac_dlg which waits for SIP replies).
+     *
+     * @param array<int|string,mixed> $params
+     * @return array<string,mixed>|null
+     */
+    public function miCallLong(string $method, array $params = [], float $timeoutSec = 4.0): ?array
+    {
         $this->lastMiReachable = false;
         if (!is_string($method) || !preg_match('/^[a-zA-Z0-9_]+$/', $method)) {
             return null;
@@ -1029,11 +1040,12 @@ final class OpensipsProvisioner
                 $urls[] = $fallback;
             }
         }
+        $timeoutSec = max(2.0, $timeoutSec);
         foreach ($urls as $url) {
             $ctx = stream_context_create(['http' => [
                 'method' => 'POST',
                 'header' => "Content-Type: application/json\r\n",
-                'timeout' => 4,
+                'timeout' => $timeoutSec,
                 'ignore_errors' => true,
                 'content' => $payload,
             ]]);
@@ -1698,18 +1710,72 @@ final class OpensipsProvisioner
         }
 
         // Classic UDP softphone path (Eyebeam / X-Lite / Zoiper).
-        $requestUri = $contact;
-        if ($received !== '' && preg_match('#sip:(.+)#i', $received, $rm)) {
-            if (preg_match('#^(sips?:)([^@;>]+)@#i', $contact, $cm)) {
+        $requestUri = SipInviteClient::cleanSipUri($contact);
+        if ($received !== '' && preg_match('#sip:([^;>\s]+)#i', $received, $rm)) {
+            if (preg_match('#^(sips?:)([^@;>]+)@#i', $requestUri, $cm)) {
+                // Prefer NAT-mapped received host:port while keeping the AoR user.
                 $requestUri = $cm[1] . $cm[2] . '@' . $rm[1];
+            } else {
+                $requestUri = 'sip:' . $extUser . '@' . $rm[1];
             }
         }
+        $requestUri = SipInviteClient::cleanSipUri($requestUri);
         $domain = $this->sipDomain !== '' ? $this->sipDomain : ($this->publicIp !== '' ? $this->publicIp : '127.0.0.1');
         $localIp = $this->publicIp !== '' ? $this->publicIp : '127.0.0.1';
         $fromUri = 'sip:monitor@' . $domain;
         $toUri = 'sip:' . $extUser . '@' . $domain;
+        $behindNat = $received !== '';
+
+        // Behind NAT: OpenSIPS must originate the INVITE from :5060 (same hole as REGISTER).
+        // Direct PHP UDP from a random port will not reach most softphones.
+        if ($behindNat) {
+            $probe = $this->inviteSoftphoneViaOpensips($requestUri, $toUri, $fromUri, $offer, 8.0);
+            if (!$probe['ok']) {
+                try {
+                    $rt->command('unsubscribe', ['call-id' => $callId, 'to-tag' => $toTag]);
+                } catch (\Throwable) {
+                }
+                $detail = (string) ($probe['detail'] ?? 'Spy INVITE failed');
+                if (str_contains($detail, '408') || str_contains(strtolower($detail), 'timeout') || str_contains(strtolower($detail), 'no reply')) {
+                    $detail = "X-Lite/softphone {$extUser} did not respond at {$requestUri}. "
+                        . 'Registration looks stale — in X-Lite re-login/re-register the account, '
+                        . 'enable SIP keep-alives, confirm status is Registered, then Spy again.';
+                }
+                return ['ok' => false, 'detail' => $detail, 'phone_type' => 'udp'];
+            }
+            $ansSdp = trim((string) ($probe['sdp'] ?? ''));
+            if ($ansSdp === '') {
+                // Softphone answered to OpenSIPS but MI did not return SDP — try direct capture once.
+                $uac = new SipInviteClient();
+                $inv = $uac->inviteWithSdp($requestUri, $toUri, $fromUri, $offer, $localIp, 8.0);
+                if (!$inv['ok'] || trim((string) $inv['sdp']) === '') {
+                    try {
+                        $rt->command('unsubscribe', ['call-id' => $callId, 'to-tag' => $toTag]);
+                    } catch (\Throwable) {
+                    }
+                    return [
+                        'ok' => false,
+                        'detail' => 'Softphone answered the spy call, but SDP could not be captured. '
+                            . 'Enable auto-answer on X-Lite, or use a WebRTC Admin SIP webphone instead.',
+                        'phone_type' => 'udp',
+                    ];
+                }
+                $ansSdp = (string) $inv['sdp'];
+            }
+            $ans = $this->monitorAnswer($callId, $toTag, $ansSdp, false);
+            if (!$ans['ok']) {
+                $ans['phone_type'] = 'udp';
+                return $ans;
+            }
+            return [
+                'ok' => true,
+                'detail' => "Spy connected to softphone {$extUser} — you should hear the call on X-Lite",
+                'phone_type' => 'udp',
+            ];
+        }
+
         $uac = new SipInviteClient();
-        $inv = $uac->inviteWithSdp($requestUri, $toUri, $fromUri, $offer, $localIp, 12.0);
+        $inv = $uac->inviteWithSdp($requestUri, $toUri, $fromUri, $offer, $localIp, 10.0);
         if (!$inv['ok']) {
             try {
                 $rt->command('unsubscribe', ['call-id' => $callId, 'to-tag' => $toTag]);
@@ -1725,8 +1791,97 @@ final class OpensipsProvisioner
         }
         return [
             'ok' => true,
-            'detail' => "Spy INVITE sent to softphone {$extUser} — answer/auto-answer on Eyebeam/X-Lite",
+            'detail' => "Spy connected to softphone {$extUser} — answer/auto-answer on X-Lite if needed",
             'phone_type' => 'udp',
+        ];
+    }
+
+    /**
+     * Send spy INVITE through OpenSIPS TM (UDP/5060) so NAT softphones receive it.
+     *
+     * @return array{ok:bool,detail:string,sdp?:string,status?:string}
+     */
+    private function inviteSoftphoneViaOpensips(
+        string $requestUri,
+        string $toUri,
+        string $fromUri,
+        string $sdp,
+        float $timeoutSec = 8.0,
+    ): array {
+        $requestUri = SipInviteClient::cleanSipUri($requestUri);
+        $toUri = SipInviteClient::cleanSipUri($toUri);
+        $fromUri = SipInviteClient::cleanSipUri($fromUri);
+        $sdp = trim(str_replace("\r\n", "\n", $sdp));
+        $sdp = str_replace("\n", "\r\n", $sdp);
+        if ($requestUri === '' || $sdp === '') {
+            return ['ok' => false, 'detail' => 'Missing softphone URI or SDP'];
+        }
+        $localIp = $this->publicIp !== '' ? $this->publicIp : '127.0.0.1';
+        $headers = "From: <{$fromUri}>;tag=" . bin2hex(random_bytes(4)) . "\r\n"
+            . "To: <{$toUri}>\r\n"
+            . "Contact: <sip:monitor@{$localIp}:5060>\r\n"
+            . "Content-Type: application/sdp\r\n"
+            . "Content-Length: " . strlen($sdp) . "\r\n"
+            . "User-Agent: Ownswitch-Spy/1.0\r\n"
+            . "Max-Forwards: 70\r\n"
+            . "Allow: INVITE, ACK, CANCEL, BYE, OPTIONS\r\n";
+
+        // Block until TM finishes (needs longer than default MI HTTP timeout).
+        $r = $this->miCallLong('t_uac_dlg', [
+            'method' => 'INVITE',
+            'ruri' => $requestUri,
+            'headers' => $headers,
+            'body' => $sdp,
+        ], max(6.0, $timeoutSec + 2.0));
+        if ($r === null) {
+            return ['ok' => false, 'detail' => 'OpenSIPS MI t_uac_dlg unreachable'];
+        }
+        if (isset($r['error'])) {
+            $msg = is_array($r['error']) ? (string) ($r['error']['message'] ?? json_encode($r['error'])) : (string) $r['error'];
+            return ['ok' => false, 'detail' => 'OpenSIPS spy INVITE error: ' . $msg];
+        }
+        // Result may be {"Status":"408 Request Timeout"} or {"result":{"Status":"200 OK",...}}
+        $status = '';
+        $body = '';
+        $node = $r['result'] ?? $r;
+        if (is_array($node)) {
+            $status = trim((string) ($node['Status'] ?? $node['status'] ?? ''));
+            foreach (['body', 'Body', 'message', 'Message', 'sdp', 'SDP'] as $k) {
+                if (!empty($node[$k]) && is_string($node[$k])) {
+                    $body = trim($node[$k]);
+                    break;
+                }
+            }
+        } elseif (is_string($node)) {
+            $status = trim($node);
+        }
+        if ($status === '' && isset($r['Status'])) {
+            $status = trim((string) $r['Status']);
+        }
+        if ($status === '') {
+            return ['ok' => false, 'detail' => 'OpenSIPS spy INVITE returned no status: ' . json_encode($r)];
+        }
+        if (preg_match('/^408\b/', $status) || stripos($status, 'timeout') !== false) {
+            return ['ok' => false, 'detail' => '408 Timeout — softphone did not respond', 'status' => $status];
+        }
+        if (preg_match('/^[3456]\d\d\b/', $status)) {
+            return ['ok' => false, 'detail' => 'Softphone rejected spy INVITE (' . $status . ')', 'status' => $status];
+        }
+        // 1xx shouldn't be final; treat unexpected
+        if (preg_match('/^1\d\d\b/', $status)) {
+            return ['ok' => false, 'detail' => 'Softphone did not answer (' . $status . ')', 'status' => $status];
+        }
+        $sdpOut = '';
+        if ($body !== '' && str_starts_with($body, 'v=')) {
+            $sdpOut = $body;
+        } elseif ($body !== '' && preg_match('/\r?\n\r?\n(v=.*)$/s', $body, $bm)) {
+            $sdpOut = trim($bm[1]);
+        }
+        return [
+            'ok' => true,
+            'detail' => 'Softphone responded via OpenSIPS (' . $status . ')',
+            'status' => $status,
+            'sdp' => $sdpOut,
         ];
     }
 

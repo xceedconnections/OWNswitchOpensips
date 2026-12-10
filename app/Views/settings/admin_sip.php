@@ -25,6 +25,8 @@ $adminSipHost = trim((string) ($adminSipHost ?? ''));
                     <li>Port: <strong class="os-mono">5060</strong> · Transport: <strong>UDP</strong></li>
                     <li>Username / Auth: <strong class="os-mono user-select-all"><?= e($adminSipUserShown) ?></strong></li>
                     <li>Password: same as above</li>
+                    <li>Enable <strong>SIP keep-alives</strong> / re-register every 60–120s so Spy can reach you behind NAT</li>
+                    <li>Enable <strong>auto-answer</strong> (or answer the spy call when it rings)</li>
                 </ul>
             <?php else: ?>
                 — open <a href="<?= e(url('/calls-online')) ?>">Calls Online</a> → <em>Open spy phone</em> and Connect.

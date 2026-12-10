@@ -359,7 +359,7 @@ $refreshUrl = url('/calls-online?' . http_build_query(array_filter([
     if (ptype === 'udp') {
       openBtn.classList.add('d-none');
       if (spyHint) {
-        spyHint.innerHTML = 'UDP softphone selected — register this SIP in Eyebeam/X-Lite (port 5060), then click Spy. Softphone must be online. <a href="<?= e(url('/settings/system-tools?tab=admin-sip')) ?>">Admin SIP</a>';
+        spyHint.innerHTML = 'UDP softphone — X-Lite must show Registered (keep-alives on). If Spy times out, re-login the account then retry. <a href="<?= e(url('/settings/system-tools?tab=admin-sip')) ?>">Admin SIP</a>';
       }
     } else {
       openBtn.classList.remove('d-none');
