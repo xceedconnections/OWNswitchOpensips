@@ -301,12 +301,19 @@ final class CdrController extends BaseController
         }
 
         if ($phase === 'count') {
-            if ($mode === 'selected') {
-                $raw = $r->input('ids', []);
-                $ids = is_array($raw) ? $raw : (is_string($raw) ? (preg_split('/[\s,]+/', $raw) ?: []) : []);
-                $total = count(array_unique(array_filter(array_map('intval', $ids), static fn ($i) => $i > 0)));
-            } else {
-                $total = $svc->countMatching($scope, $filters);
+            try {
+                if ($mode === 'selected') {
+                    $raw = $r->input('ids', []);
+                    $ids = is_array($raw) ? $raw : (is_string($raw) ? (preg_split('/[\s,]+/', $raw) ?: []) : []);
+                    $total = count(array_unique(array_filter(array_map('intval', $ids), static fn ($i) => $i > 0)));
+                } else {
+                    $total = $svc->countMatching($scope, $filters);
+                }
+            } catch (\Throwable $e) {
+                return Response::json([
+                    'ok' => false,
+                    'detail' => 'Count failed: ' . $e->getMessage(),
+                ], 500);
             }
             $rangeNote = ($mode === 'filtered' && isset($filters['from'], $filters['to']))
                 ? " ({$filters['from']} → {$filters['to']})"
@@ -329,15 +336,24 @@ final class CdrController extends BaseController
             ]);
         }
 
-        // Multi-round deletes can run several seconds per request.
+        // One chunk per request (10k) — short enough for proxy/PHP limits.
         if (\function_exists('set_time_limit')) {
-            @set_time_limit(180);
+            @set_time_limit(120);
         }
         $raw = $r->input('ids', []);
         $ids = is_array($raw) ? $raw : (is_string($raw) ? (preg_split('/[\s,]+/', $raw) ?: []) : []);
-        $batch = (int) $r->input('batch', 15000);
-        $rounds = (int) $r->input('rounds', 5);
-        $res = $svc->deleteChunk($scope, $mode, $filters, array_map('intval', $ids), $batch, $rounds);
+        $batch = (int) $r->input('batch', 10000);
+        if ($batch > 10000) {
+            $batch = 10000;
+        }
+        try {
+            $res = $svc->deleteChunk($scope, $mode, $filters, array_map('intval', $ids), $batch);
+        } catch (\Throwable $e) {
+            return Response::json([
+                'ok' => false,
+                'detail' => 'Delete chunk failed: ' . $e->getMessage(),
+            ], 500);
+        }
         $totalHint = max(0, (int) $r->input('total', 0));
         $chunkDeleted = max(0, (int) ($res['deleted'] ?? 0));
         $priorDeleted = max(0, (int) $r->input('deleted_so_far', 0));

@@ -266,24 +266,22 @@ final class CdrSearchService
     }
 
     /**
-     * Delete one or more chunks and report progress. Call repeatedly until done=true.
+     * Delete one chunk (default 10k rows) and report progress. Call repeatedly until done=true.
      *
      * @param list<int> $ids used when mode=selected
-     * @return array{ok:bool,detail:string,deleted:int,remaining:int,done:bool,batch:int,next_ids?:list<int>}
+     * @return array{ok:bool,detail:string,deleted:int,remaining:int,done:bool,batch:int,next_ids?:list<int>,estimate_remaining?:bool}
      */
-    public function deleteChunk(TenantScope $scope, string $mode, array $filters, array $ids = [], int $batch = 250, int $rounds = 1): array
+    public function deleteChunk(TenantScope $scope, string $mode, array $filters, array $ids = [], int $batch = 10000): array
     {
-        // Larger batches + multi-round per request cut HTTP/COUNT overhead on big purges.
-        $batch = max(500, min(25000, $batch));
-        $rounds = max(1, min(8, $rounds));
+        // One HTTP request = one chunk of up to 10k (keeps under proxy/PHP timeouts).
+        $batch = max(500, min(10000, $batch));
         $mode = strtolower(trim($mode));
         if ($mode === 'selected') {
             $ids = array_values(array_unique(array_filter(array_map('intval', $ids), static fn ($i) => $i > 0)));
             if ($ids === []) {
                 return ['ok' => true, 'detail' => 'Nothing selected.', 'deleted' => 0, 'remaining' => 0, 'done' => true, 'batch' => $batch];
             }
-            $take = min(count($ids), $batch * $rounds);
-            $chunk = array_slice($ids, 0, $take);
+            $chunk = array_slice($ids, 0, $batch);
             $n = $this->deleteByIds($scope, $chunk);
             $left = max(0, count($ids) - count($chunk));
             return [
@@ -321,40 +319,20 @@ final class CdrSearchService
 
         [$where, $params] = $this->where($scope, $filters);
         // No ORDER BY — delete does not need sorted ids and sorting large matches is expensive.
-        $selSql = "SELECT c.id FROM cdrs c WHERE {$where} LIMIT " . (int) $batch;
-        $sel = $this->pdo->prepare($selSql);
-
-        $deleted = 0;
-        $shortBatch = false;
-        for ($r = 0; $r < $rounds; $r++) {
-            $sel->execute($params);
-            $chunk = array_map('intval', $sel->fetchAll(PDO::FETCH_COLUMN) ?: []);
-            if ($chunk === []) {
-                $shortBatch = true;
-                break;
-            }
-            if (count($chunk) < $batch) {
-                $shortBatch = true;
-            }
-            // IDs already tenant-scoped by SELECT — skip the heavy scoped subquery on DELETE.
-            $deleted += $this->deleteIdsRaw($chunk);
-            if ($shortBatch) {
-                break;
-            }
-        }
-
-        if ($deleted === 0 && $shortBatch) {
+        $st = $this->pdo->prepare("SELECT c.id FROM cdrs c WHERE {$where} LIMIT " . (int) $batch);
+        $st->execute($params);
+        $chunk = array_map('intval', $st->fetchAll(PDO::FETCH_COLUMN) ?: []);
+        if ($chunk === []) {
             return ['ok' => true, 'detail' => 'Nothing left to delete.', 'deleted' => 0, 'remaining' => 0, 'done' => true, 'batch' => $batch];
         }
-
-        // Avoid a full COUNT(*) every request (very slow on large CDR tables).
-        // When the last SELECT returned a short page, we are done; otherwise more remain.
-        $left = $shortBatch ? 0 : 1;
+        // IDs already tenant-scoped by SELECT — skip the heavy scoped subquery on DELETE.
+        $deleted = $this->deleteIdsRaw($chunk);
+        $shortBatch = count($chunk) < $batch;
         return [
             'ok' => true,
             'detail' => "Deleted {$deleted}.",
             'deleted' => $deleted,
-            'remaining' => $left,
+            'remaining' => $shortBatch ? 0 : 1,
             'done' => $shortBatch,
             'batch' => $batch,
             'estimate_remaining' => true,

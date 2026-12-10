@@ -1790,7 +1790,19 @@
                     credentials: 'same-origin',
                     headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' }
                 }).then(function (res) {
-                    return res.json().then(function (data) {
+                    return res.text().then(function (text) {
+                        var data = null;
+                        var raw = String(text || '').trim();
+                        if (raw) {
+                            try {
+                                data = JSON.parse(raw);
+                            } catch (parseErr) {
+                                var hint = (res.status === 502 || res.status === 504)
+                                    ? 'Server timed out while deleting. Refresh and retry — some rows may already be gone.'
+                                    : ('Server returned non-JSON (HTTP ' + res.status + ').');
+                                throw new Error(hint);
+                            }
+                        }
                         if (!res.ok || !data || data.ok === false) {
                             throw new Error((data && data.detail) || ('HTTP ' + res.status));
                         }
@@ -1838,8 +1850,7 @@
                             phase: 'delete',
                             total: total,
                             deleted_so_far: deletedSoFar,
-                            batch: 15000,
-                            rounds: 5,
+                            batch: 10000,
                             'ids[]': remainingIds
                         }).then(function (res) {
                             if (mode === 'selected' && Array.isArray(res.next_ids)) {
