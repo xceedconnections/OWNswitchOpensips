@@ -337,7 +337,32 @@ $refreshUrl = url('/calls-online?' . http_build_query(array_filter([
         .then(function (pack) {
           btn.disabled = false;
           var data = pack.data || {};
-          if (data.ok) {
+          if (data.ok && data.webrtc && data.sdp) {
+            if (!spyWin || spyWin.closed) {
+              openSpyPhone(ext);
+            }
+            var payload = {
+              type: 'os-spy-offer',
+              sdp: data.sdp,
+              call_id: data.call_id || '',
+              to_tag: data.to_tag || ''
+            };
+            try { sessionStorage.setItem('os_spy_offer', JSON.stringify(payload)); } catch (e) { /* ignore */ }
+            var tries = 0;
+            var iv = window.setInterval(function () {
+              tries += 1;
+              if (spyWin && !spyWin.closed) {
+                try {
+                  spyWin.postMessage(payload, window.location.origin);
+                  window.clearInterval(iv);
+                } catch (e) { /* keep trying */ }
+              }
+              if (tries >= 40) {
+                window.clearInterval(iv);
+              }
+            }, 200);
+            showToast(data.detail || 'Spy offer sent to spy phone — listening…', true);
+          } else if (data.ok) {
             showToast(data.detail || 'Spy started — listen in the spy phone window.', true);
           } else {
             showToast(data.error || data.detail || 'Spy failed', false);
@@ -348,6 +373,17 @@ $refreshUrl = url('/calls-online?' . http_build_query(array_filter([
           showToast('Spy request failed.', false);
         });
     });
+  });
+  window.addEventListener('message', function (ev) {
+    if (ev.origin !== window.location.origin) return;
+    var msg = ev.data || {};
+    if (msg.type === 'os-spy-ready') {
+      try {
+        var raw = sessionStorage.getItem('os_spy_offer');
+        if (!raw || !spyWin || spyWin.closed) return;
+        spyWin.postMessage(JSON.parse(raw), window.location.origin);
+      } catch (e) { /* ignore */ }
+    }
   });
 })();
 </script>

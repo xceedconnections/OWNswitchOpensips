@@ -302,12 +302,27 @@ final class CallsOnlineController extends BaseController
         }
         $res = $prov->monitorCall($callId, $ext, $mode);
         if ($wantJson) {
-            return Response::json([
+            $payload = [
                 'ok' => !empty($res['ok']),
                 'detail' => (string) ($res['detail'] ?? ''),
                 'error' => empty($res['ok']) ? (string) ($res['detail'] ?? 'Spy failed') : null,
                 'monitor_ext' => $ext,
-            ], !empty($res['ok']) ? 200 : 422);
+            ];
+            if (!empty($res['webrtc'])) {
+                $payload['webrtc'] = true;
+                $payload['sdp'] = (string) ($res['sdp'] ?? '');
+                $payload['call_id'] = (string) ($res['call_id'] ?? $callId);
+                $payload['to_tag'] = (string) ($res['to_tag'] ?? '');
+            }
+            return Response::json($payload, !empty($res['ok']) ? 200 : 422);
+        }
+        if (!empty($res['ok']) && !empty($res['webrtc'])) {
+            return $this->redirect(
+                $r,
+                '/calls-online/spy-phone?ext=' . rawurlencode($ext),
+                'Spy offer ready — keep this spy phone open and click Spy again from Calls Online.',
+                'warning'
+            );
         }
         return $this->redirect(
             $r,
@@ -315,6 +330,34 @@ final class CallsOnlineController extends BaseController
             $res['ok'] ? $res['detail'] : ('Spy failed: ' . $res['detail']),
             $res['ok'] ? 'success' : 'danger'
         );
+    }
+
+    /** Browser answers the RTPengine subscribe SDP for WebRTC spy listening. */
+    public function spyAnswer(Request $r, array $p = []): Response
+    {
+        $role = (string) ($this->user($r)['role'] ?? '');
+        if (!in_array($role, ['super_admin', 'admin'], true)) {
+            return Response::json(['ok' => false, 'error' => 'Forbidden'], 403);
+        }
+        $callId = trim((string) $r->input('call_id', ''));
+        $toTag = trim((string) $r->input('to_tag', ''));
+        $sdp = trim((string) $r->input('sdp', ''));
+        if ($callId === '' || $toTag === '' || $sdp === '') {
+            return Response::json(['ok' => false, 'error' => 'Missing spy answer fields'], 422);
+        }
+        if (strlen($callId) > 256 || strlen($toTag) > 256 || strlen($sdp) > 20000) {
+            return Response::json(['ok' => false, 'error' => 'Spy answer too large'], 422);
+        }
+        $prov = OpensipsProvisioner::fromConfig();
+        if (!$prov->enabled()) {
+            return Response::json(['ok' => false, 'error' => 'OpenSIPS is not configured'], 503);
+        }
+        $res = $prov->monitorAnswer($callId, $toTag, $sdp);
+        return Response::json([
+            'ok' => !empty($res['ok']),
+            'detail' => (string) ($res['detail'] ?? ''),
+            'error' => empty($res['ok']) ? (string) ($res['detail'] ?? 'Spy answer failed') : null,
+        ], !empty($res['ok']) ? 200 : 422)->withHeader('Cache-Control', 'no-store');
     }
 
     private function sipDomain(Request $r): string

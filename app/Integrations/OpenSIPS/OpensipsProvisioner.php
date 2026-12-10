@@ -1562,13 +1562,12 @@ final class OpensipsProvisioner
     }
 
     /**
-     * Spy / Whisper / Barge into a live call via RTPengine media subscribe + SIP INVITE to the monitor.
-     * Requires the call to be on RTPengine (relay/record). Modes:
-     *   spy     — listen only (both legs forked sendonly)
-     *   whisper — coach the caller leg (bidirectional subscribe to caller from-tag)
-     *   barge   — talk to both legs (bidirectional subscribe to all)
+     * Spy into a live call via RTPengine media subscribe.
+     * WebRTC spy phones (transport=ws) get an SDP offer back for the browser to answer.
+     * Classic UDP softphones still get a SIP INVITE with the subscribe SDP.
+     * Requires the call to be on RTPengine (relay/record).
      *
-     * @return array{ok:bool,detail:string}
+     * @return array{ok:bool,detail:string,webrtc?:bool,sdp?:string,call_id?:string,to_tag?:string}
      */
     public function monitorCall(string $callId, string $monitorExt, string $mode = 'spy'): array
     {
@@ -1582,7 +1581,7 @@ final class OpensipsProvisioner
             return ['ok' => false, 'detail' => 'Invalid monitor extension'];
         }
         if (!in_array($mode, ['spy', 'whisper', 'barge'], true)) {
-            return ['ok' => false, 'detail' => 'Mode must be spy, whisper, or barge'];
+            $mode = 'spy';
         }
 
         $extUser = $monitorExt;
@@ -1595,37 +1594,37 @@ final class OpensipsProvisioner
         $contacts = $this->registeredContacts();
         $info = $contacts[strtolower($extUser)] ?? null;
         if ($info === null) {
-            return ['ok' => false, 'detail' => "Monitor extension {$extUser} is not registered on OpenSIPS"];
+            return ['ok' => false, 'detail' => "Spy phone {$extUser} is not registered — open/connect the spy phone first"];
         }
         $contact = trim((string) ($info['contact'] ?? ''));
+        $received = trim((string) ($info['received'] ?? ''));
         if ($contact === '' || !preg_match('#^sips?:#i', $contact)) {
             return ['ok' => false, 'detail' => "No SIP Contact for {$extUser}"];
         }
-        // Prefer received= for NAT softphones when present
-        $received = trim((string) ($info['received'] ?? ''));
-        $requestUri = $contact;
-        if ($received !== '' && preg_match('#sip:(.+)#i', $received, $rm)) {
-            // received is sip:ip:port — keep user from contact
-            if (preg_match('#^(sips?:)([^@;>]+)@#i', $contact, $cm)) {
-                $hostPort = $rm[1];
-                $requestUri = $cm[1] . $cm[2] . '@' . $hostPort;
-            }
-        }
+        $isWebRtc = (bool) preg_match('/transport=ws|invalid/i', $contact . ';' . $received);
 
-        $rtCfg = (array) \Ownswitch\App::config('app.integrations.rtpengine', []);
-        $rtHost = trim((string) ($rtCfg['host'] ?? ''));
-        if ($rtHost === '') {
-            $rtHost = '127.0.0.1';
+        $rt = $this->rtpengineClient();
+        if ($rt === null) {
+            return ['ok' => false, 'detail' => 'RTPengine is not configured'];
         }
-        $rtPort = (int) ($rtCfg['port'] ?? 22222);
-        $rt = new \Ownswitch\Integrations\RTPengine\RtpengineClient($rtHost, $rtPort, 3.0);
         try {
             if (!$rt->ping()) {
-                return ['ok' => false, 'detail' => 'RTPengine not responding on ' . $rtHost . ':' . $rtPort];
+                return ['ok' => false, 'detail' => 'RTPengine not responding'];
             }
         } catch (\Throwable $e) {
             return ['ok' => false, 'detail' => 'RTPengine unreachable: ' . $e->getMessage()];
         }
+
+        // Prefer a Call-ID that RTPengine actually knows (dialog list can include direct-media calls).
+        $resolved = $this->resolveRtpengineCallId($rt, $callId);
+        if ($resolved === null) {
+            return [
+                'ok' => false,
+                'detail' => 'This live call is not on media relay/record, so Spy cannot attach. '
+                    . 'Set the SIP user (or default) media policy to Relay or Record, then place a new call.',
+            ];
+        }
+        $callId = $resolved;
 
         $fromTag = '';
         foreach ($this->listDialogs() as $d) {
@@ -1641,23 +1640,20 @@ final class OpensipsProvisioner
         }
 
         $params = ['call-id' => $callId];
-        $flags = [];
+        $flags = ['all'];
         if ($mode === 'barge') {
-            $flags[] = 'all';
             $flags[] = 'bidirectional';
         } elseif ($mode === 'whisper') {
             if ($fromTag !== '') {
                 $params['from-tags'] = [$fromTag];
-            } else {
-                $flags[] = 'all';
             }
             $flags[] = 'bidirectional';
-        } else {
-            $flags[] = 'all';
         }
-        if ($flags !== []) {
-            $params['flags'] = $flags;
+        if ($isWebRtc) {
+            array_push($flags, 'ICE=force', 'DTLS=passive', 'SDES-off', 'generate mid', 'RTCP-mux-offer');
+            $params['transport-protocol'] = 'UDP/TLS/RTP/SAVPF';
         }
+        $params['flags'] = $flags;
 
         try {
             $sub = $rt->command('subscribe request', $params);
@@ -1677,12 +1673,31 @@ final class OpensipsProvisioner
             return ['ok' => false, 'detail' => 'RTPengine subscribe returned no SDP/to-tag'];
         }
 
+        if ($isWebRtc) {
+            $offer = $this->normalizeSubscribeSdpForWebRtc($offer);
+            return [
+                'ok' => true,
+                'detail' => 'Spy offer ready — listen in the spy phone window',
+                'webrtc' => true,
+                'sdp' => $offer,
+                'call_id' => $callId,
+                'to_tag' => $toTag,
+            ];
+        }
+
+        // Classic UDP softphone path.
+        $requestUri = $contact;
+        if ($received !== '' && preg_match('#sip:(.+)#i', $received, $rm)) {
+            if (preg_match('#^(sips?:)([^@;>]+)@#i', $contact, $cm)) {
+                $requestUri = $cm[1] . $cm[2] . '@' . $rm[1];
+            }
+        }
         $domain = $this->sipDomain !== '' ? $this->sipDomain : ($this->publicIp !== '' ? $this->publicIp : '127.0.0.1');
         $localIp = $this->publicIp !== '' ? $this->publicIp : '127.0.0.1';
         $fromUri = 'sip:monitor@' . $domain;
         $toUri = 'sip:' . $extUser . '@' . $domain;
         $uac = new SipInviteClient();
-        $inv = $uac->inviteWithSdp($requestUri, $toUri, $fromUri, $offer, $localIp, 25.0);
+        $inv = $uac->inviteWithSdp($requestUri, $toUri, $fromUri, $offer, $localIp, 12.0);
         if (!$inv['ok']) {
             try {
                 $rt->command('unsubscribe', ['call-id' => $callId, 'to-tag' => $toTag]);
@@ -1691,12 +1706,36 @@ final class OpensipsProvisioner
             return ['ok' => false, 'detail' => $inv['detail']];
         }
 
+        $ans = $this->monitorAnswer($callId, $toTag, (string) $inv['sdp']);
+        if (!$ans['ok']) {
+            return $ans;
+        }
+        return ['ok' => true, 'detail' => "Spy started — ringing/bridged to {$extUser}"];
+    }
+
+    /**
+     * Complete a WebRTC spy session after the browser answers the subscribe SDP offer.
+     *
+     * @return array{ok:bool,detail:string}
+     */
+    public function monitorAnswer(string $callId, string $toTag, string $answerSdp): array
+    {
+        $callId = trim($callId);
+        $toTag = trim($toTag);
+        $answerSdp = trim($answerSdp);
+        if ($callId === '' || $toTag === '' || $answerSdp === '') {
+            return ['ok' => false, 'detail' => 'Missing spy answer fields'];
+        }
+        $rt = $this->rtpengineClient();
+        if ($rt === null) {
+            return ['ok' => false, 'detail' => 'RTPengine is not configured'];
+        }
         try {
             $ans = $rt->command('subscribe answer', [
                 'call-id' => $callId,
                 'to-tag' => $toTag,
-                'sdp' => $inv['sdp'],
-                'flags' => ['trust address', 'allow transcoding'],
+                'sdp' => $answerSdp,
+                'flags' => ['trust address', 'allow transcoding', 'ICE=force', 'DTLS=active', 'SDES-off'],
             ]);
         } catch (\Throwable $e) {
             return ['ok' => false, 'detail' => 'RTPengine subscribe answer failed: ' . $e->getMessage()];
@@ -1705,13 +1744,104 @@ final class OpensipsProvisioner
             $why = (string) ($ans['error-reason'] ?? $ans['error'] ?? 'unknown');
             return ['ok' => false, 'detail' => 'RTPengine subscribe answer refused: ' . $why];
         }
+        return ['ok' => true, 'detail' => 'Spy listening'];
+    }
 
-        $label = match ($mode) {
-            'whisper' => 'Whisper',
-            'barge' => 'Barge',
-            default => 'Spy',
-        };
-        return ['ok' => true, 'detail' => "{$label} started — ringing/bridged to {$extUser}"];
+    private function rtpengineClient(): ?\Ownswitch\Integrations\RTPengine\RtpengineClient
+    {
+        $rtCfg = (array) \Ownswitch\App::config('app.integrations.rtpengine', []);
+        $rtHost = trim((string) ($rtCfg['host'] ?? ''));
+        if ($rtHost === '') {
+            $rtHost = '127.0.0.1';
+        }
+        $rtPort = (int) ($rtCfg['port'] ?? 22222);
+        return new \Ownswitch\Integrations\RTPengine\RtpengineClient($rtHost, $rtPort, 3.0);
+    }
+
+    /**
+     * Map a portal/dialog Call-ID onto one RTPengine knows about.
+     */
+    private function resolveRtpengineCallId(\Ownswitch\Integrations\RTPengine\RtpengineClient $rt, string $callId): ?string
+    {
+        $callId = trim($callId);
+        if ($callId === '') {
+            return null;
+        }
+        try {
+            $q = $rt->command('query', ['call-id' => $callId]);
+            if (($q['result'] ?? '') === 'ok') {
+                return $callId;
+            }
+        } catch (\Throwable) {
+        }
+        try {
+            $list = $rt->command('list', ['limit' => 200]);
+            $calls = $list['calls'] ?? [];
+            if (!is_array($calls)) {
+                return null;
+            }
+            foreach ($calls as $cid) {
+                if (!is_string($cid) || $cid === '') {
+                    continue;
+                }
+                if (strcasecmp($cid, $callId) === 0) {
+                    return $cid;
+                }
+            }
+        } catch (\Throwable) {
+        }
+        return null;
+    }
+
+    /** Ensure browser-usable ICE host candidates exist on RTPengine subscribe SDP. */
+    private function normalizeSubscribeSdpForWebRtc(string $sdp): string
+    {
+        $sdp = str_replace("\r\n", "\n", trim($sdp));
+        if ($sdp === '') {
+            return $sdp;
+        }
+        if (stripos($sdp, 'a=ice-ufrag:') !== false) {
+            return str_replace("\n", "\r\n", $sdp);
+        }
+        $ip = '';
+        $audioPort = 0;
+        $rtcpPort = 0;
+        if (preg_match('/^c=IN IP4 ([0-9.]+)$/m', $sdp, $m)) {
+            $ip = $m[1];
+        }
+        if (preg_match('/^m=audio (\d+) /m', $sdp, $m)) {
+            $audioPort = (int) $m[1];
+        }
+        if (preg_match('/^a=rtcp:(\d+)/m', $sdp, $m)) {
+            $rtcpPort = (int) $m[1];
+        }
+        if ($rtcpPort <= 0 && $audioPort > 0) {
+            $rtcpPort = $audioPort + 1;
+        }
+        if ($ip === '' || $audioPort <= 0) {
+            return str_replace("\n", "\r\n", $sdp);
+        }
+        $ufrag = substr(bin2hex(random_bytes(4)), 0, 8);
+        $pwd = bin2hex(random_bytes(12));
+        $lines = [
+            'a=ice-ufrag:' . $ufrag,
+            'a=ice-pwd:' . $pwd,
+            'a=candidate:1 1 UDP 2130706431 ' . $ip . ' ' . $audioPort . ' typ host',
+        ];
+        if ($rtcpPort > 0) {
+            $lines[] = 'a=candidate:1 2 UDP 2130706430 ' . $ip . ' ' . $rtcpPort . ' typ host';
+        }
+        if (stripos($sdp, 'a=rtcp-mux') === false) {
+            $lines[] = 'a=rtcp-mux';
+        }
+        $lines[] = 'a=end-of-candidates';
+        $inject = implode("\n", $lines);
+        if (preg_match('/^(m=audio .+)$/m', $sdp)) {
+            $sdp = preg_replace('/^(m=audio .+)$/m', '$1' . "\n" . $inject, $sdp, 1) ?? ($sdp . "\n" . $inject);
+        } else {
+            $sdp .= "\n" . $inject;
+        }
+        return str_replace("\n", "\r\n", $sdp);
     }
 
     /**

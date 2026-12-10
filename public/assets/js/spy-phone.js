@@ -1,9 +1,9 @@
-/* Calls Online spy webphone — register Admin SIP, auto-answer listen INVITEs. */
+/* Calls Online spy webphone — register Admin SIP + WebRTC listen to RTPengine subscribe offers. */
 (function () {
   'use strict';
 
   var root = document.getElementById('os-spy-phone');
-  if (!root || typeof JsSIP === 'undefined') {
+  if (!root) {
     return;
   }
 
@@ -19,13 +19,15 @@
   var remoteAudio = document.getElementById('os-spy-remote');
   var csrfEl = root.querySelector('input[name="_csrf"]');
   var credUrl = root.getAttribute('data-cred') || '';
+  var answerUrl = root.getAttribute('data-answer') || '';
   var sipDomain = root.getAttribute('data-domain') || '';
 
   var ua = null;
-  var session = null;
+  var pc = null;
   var registered = false;
   var callStartedAt = 0;
   var timerIv = 0;
+  var listening = false;
 
   function setStatus(text) {
     if (statusEl) statusEl.textContent = text;
@@ -65,27 +67,14 @@
     }
   }
 
-  function attachRemote(pc) {
-    if (!pc || !remoteAudio) return;
-    pc.addEventListener('track', function (ev) {
-      if (ev.streams && ev.streams[0]) {
-        remoteAudio.srcObject = ev.streams[0];
-      }
-    });
-    var receivers = pc.getReceivers ? pc.getReceivers() : [];
-    var stream = new MediaStream();
-    receivers.forEach(function (r) {
-      if (r.track) stream.addTrack(r.track);
-    });
-    if (stream.getTracks().length) {
-      remoteAudio.srcObject = stream;
+  function stopListen() {
+    listening = false;
+    if (pc) {
+      try { pc.close(); } catch (e) { /* ignore */ }
+      pc = null;
     }
-  }
-
-  function hangupSession() {
-    if (session) {
-      try { session.terminate(); } catch (e) { /* ignore */ }
-      session = null;
+    if (remoteAudio) {
+      try { remoteAudio.srcObject = null; } catch (e) { /* ignore */ }
     }
     stopTimer();
     if (hangBtn) hangBtn.disabled = true;
@@ -93,44 +82,8 @@
     setLink(registered ? 'online' : 'offline', registered ? 'Connected' : 'Disconnected');
   }
 
-  function bindSession(s) {
-    session = s;
-    if (hangBtn) hangBtn.disabled = false;
-    if (s.connection) attachRemote(s.connection);
-    s.on('peerconnection', function (ev) {
-      attachRemote(ev.peerconnection || s.connection);
-    });
-    s.on('accepted', function () {
-      setStatus('Listening…');
-      setLink('listening', 'Listening');
-      startTimer();
-      try { if (remoteAudio) remoteAudio.play(); } catch (e) { /* ignore */ }
-    });
-    s.on('confirmed', function () {
-      setStatus('Listening…');
-      setLink('listening', 'Listening');
-      if (!callStartedAt) startTimer();
-      try { if (remoteAudio) remoteAudio.play(); } catch (e) { /* ignore */ }
-    });
-    s.on('ended', function () {
-      if (session === s) session = null;
-      stopTimer();
-      if (hangBtn) hangBtn.disabled = true;
-      setStatus(registered ? 'Ready — click Spy on a live call' : 'Call ended');
-      setLink(registered ? 'online' : 'offline', registered ? 'Connected' : 'Disconnected');
-    });
-    s.on('failed', function (ev) {
-      if (session === s) session = null;
-      stopTimer();
-      if (hangBtn) hangBtn.disabled = true;
-      var cause = ev && ev.cause ? ev.cause : 'failed';
-      setStatus('Listen failed: ' + cause);
-      setLink(registered ? 'online' : 'offline', registered ? 'Connected' : 'Disconnected');
-    });
-  }
-
   function stopUa() {
-    hangupSession();
+    stopListen();
     registered = false;
     if (ua) {
       try { ua.stop(); } catch (e) { /* ignore */ }
@@ -139,6 +92,11 @@
   }
 
   function startUa(cred) {
+    if (typeof JsSIP === 'undefined') {
+      setStatus('JsSIP failed to load');
+      setLink('offline', 'Disconnected');
+      return;
+    }
     stopUa();
     sipDomain = cred.domain || sipDomain || '';
     if (!cred.webrtc_enabled) {
@@ -174,6 +132,15 @@
       if (window.opener) {
         try { window.opener.postMessage({ type: 'os-spy-ready', username: cred.username }, window.location.origin); } catch (e) { /* ignore */ }
       }
+      try {
+        var raw = sessionStorage.getItem('os_spy_offer');
+        if (raw) {
+          var offer = JSON.parse(raw);
+          if (offer && offer.sdp) {
+            startWebRtcListen(offer);
+          }
+        }
+      } catch (e) { /* ignore */ }
     });
     ua.on('unregistered', function () {
       registered = false;
@@ -186,15 +153,13 @@
       setStatus('Registration failed: ' + cause);
       setLink('offline', 'Disconnected');
     });
+    // Keep INVITE auto-answer as a fallback for classic softphone-style monitor INVITEs.
     ua.on('newRTCSession', function (ev) {
       var s = ev.session;
       if (!s || s.direction !== 'incoming') {
         return;
       }
-      // One listen at a time.
-      if (session && session !== s) {
-        try { session.terminate(); } catch (e) { /* ignore */ }
-      }
+      stopListen();
       setStatus('Spy invite — answering…');
       setLink('listening', 'Answering');
       try {
@@ -209,7 +174,23 @@
         setStatus('Could not answer spy invite');
         return;
       }
-      bindSession(s);
+      listening = true;
+      if (hangBtn) hangBtn.disabled = false;
+      if (s.connection) {
+        s.connection.addEventListener('track', function (tev) {
+          if (remoteAudio && tev.streams && tev.streams[0]) {
+            remoteAudio.srcObject = tev.streams[0];
+            try { remoteAudio.play(); } catch (e2) { /* ignore */ }
+          }
+        });
+      }
+      s.on('accepted', function () {
+        setStatus('Listening…');
+        setLink('listening', 'Listening');
+        startTimer();
+      });
+      s.on('ended', function () { stopListen(); });
+      s.on('failed', function () { stopListen(); });
     });
     ua.start();
   }
@@ -237,8 +218,99 @@
       });
   }
 
+  function startWebRtcListen(offer) {
+    if (!offer || !offer.sdp || !answerUrl || !csrfEl) {
+      setStatus('Missing spy offer');
+      return;
+    }
+    stopListen();
+    listening = true;
+    if (hangBtn) hangBtn.disabled = false;
+    setStatus('Attaching spy audio…');
+    setLink('listening', 'Listening');
+    pc = new RTCPeerConnection({
+      iceServers: [{ urls: 'stun:stun.l.google.com:19302' }]
+    });
+    pc.addEventListener('track', function (ev) {
+      if (!remoteAudio) return;
+      if (ev.streams && ev.streams[0]) {
+        remoteAudio.srcObject = ev.streams[0];
+      } else {
+        var ms = new MediaStream([ev.track]);
+        remoteAudio.srcObject = ms;
+      }
+      try { remoteAudio.play(); } catch (e) { /* ignore */ }
+    });
+    pc.addEventListener('connectionstatechange', function () {
+      if (!pc) return;
+      if (pc.connectionState === 'connected') {
+        setStatus('Listening…');
+        setLink('listening', 'Listening');
+        if (!callStartedAt) startTimer();
+      } else if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected' || pc.connectionState === 'closed') {
+        if (listening && pc.connectionState !== 'closed') {
+          setStatus('Spy media ' + pc.connectionState);
+        }
+      }
+    });
+
+    var remote = { type: 'offer', sdp: String(offer.sdp) };
+    pc.setRemoteDescription(remote)
+      .then(function () {
+        // Listen-only: do not add a mic track.
+        return pc.createAnswer({ offerToReceiveAudio: true, offerToReceiveVideo: false });
+      })
+      .then(function (answer) {
+        return pc.setLocalDescription(answer).then(function () { return answer; });
+      })
+      .then(function (answer) {
+        // Wait briefly for ICE gathering so host candidates are included when possible.
+        return new Promise(function (resolve) {
+          if (pc.iceGatheringState === 'complete') {
+            resolve(pc.localDescription || answer);
+            return;
+          }
+          var done = false;
+          var finish = function () {
+            if (done) return;
+            done = true;
+            resolve(pc.localDescription || answer);
+          };
+          pc.addEventListener('icegatheringstatechange', function () {
+            if (pc.iceGatheringState === 'complete') finish();
+          });
+          window.setTimeout(finish, 1200);
+        });
+      })
+      .then(function (local) {
+        var body = new FormData();
+        body.append('_csrf', csrfEl.value);
+        body.append('call_id', offer.call_id || '');
+        body.append('to_tag', offer.to_tag || '');
+        body.append('sdp', local && local.sdp ? local.sdp : '');
+        return fetch(answerUrl, { method: 'POST', body: body, credentials: 'same-origin', headers: { 'Accept': 'application/json' } })
+          .then(function (res) { return res.json(); });
+      })
+      .then(function (data) {
+        if (!data || !data.ok) {
+          setStatus((data && (data.error || data.detail)) || 'Spy answer failed');
+          stopListen();
+          return;
+        }
+        try { sessionStorage.removeItem('os_spy_offer'); } catch (e) { /* ignore */ }
+        setStatus('Listening…');
+        setLink('listening', 'Listening');
+        startTimer();
+        try { if (remoteAudio) remoteAudio.play(); } catch (e) { /* ignore */ }
+      })
+      .catch(function (err) {
+        setStatus('Spy listen failed: ' + (err && err.message ? err.message : 'error'));
+        stopListen();
+      });
+  }
+
   if (connectBtn) connectBtn.addEventListener('click', connect);
-  if (hangBtn) hangBtn.addEventListener('click', hangupSession);
+  if (hangBtn) hangBtn.addEventListener('click', stopListen);
   if (accountEl) accountEl.addEventListener('change', connect);
   if (minBtn && card) {
     minBtn.addEventListener('click', function () {
@@ -257,11 +329,15 @@
     if (ev.origin !== window.location.origin) return;
     var data = ev.data || {};
     if (data.type === 'os-spy-hangup') {
-      hangupSession();
+      stopListen();
+      return;
+    }
+    if (data.type === 'os-spy-offer' && data.sdp) {
+      try { sessionStorage.setItem('os_spy_offer', JSON.stringify(data)); } catch (e) { /* ignore */ }
+      startWebRtcListen(data);
     }
   });
 
-  // Auto-connect when an Admin SIP is selected.
   if (accountEl && accountEl.value) {
     connect();
   }

@@ -15,6 +15,7 @@ if ($selectedId === 0 && $accounts !== []) {
 ?>
 <div class="os-spy-dock" id="os-spy-phone"
      data-cred="<?= e(url('/calls-online/spy-credentials')) ?>"
+     data-answer="<?= e(url('/calls-online/spy-answer')) ?>"
      data-domain="<?= e((string) ($sipDomain ?? '')) ?>">
     <?= csrf_field() ?>
     <div class="os-spy-card" id="os-spy-card">

@@ -153,6 +153,7 @@ $router->group('', ['auth', 'tenant', 'features', 'csrf'], function (Router $r) 
     $r->post('/calls-online/monitor-ext', [$callsOnline, 'saveMonitorExt'], [$STAFF]);
     $r->get('/calls-online/spy-phone', [$callsOnline, 'spyPhone'], [$STAFF]);
     $r->post('/calls-online/spy-credentials', [$callsOnline, 'spyCredentials'], [$STAFF]);
+    $r->post('/calls-online/spy-answer', [$callsOnline, 'spyAnswer'], [$STAFF]);
     $dialLab = new DialLabController();
     $r->get('/dial-lab', [$dialLab, 'index'], [$STAFF]);
     $r->post('/dial-lab/start', [$dialLab, 'start'], [$STAFF]);
