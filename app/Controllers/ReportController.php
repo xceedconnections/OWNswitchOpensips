@@ -62,7 +62,7 @@ final class ReportController extends BaseController
         ]);
     }
 
-    /** Staff: pull live CDRs into report summaries now (same as 5‑min cron). */
+    /** Staff: rebuild report summaries from live CDRs for the page date range. */
     public function rollupNow(Request $r, array $p = []): Response
     {
         $scope = $this->scope($r);
@@ -70,28 +70,44 @@ final class ReportController extends BaseController
         if (!in_array($role, Menu::STAFF, true) && !$scope->isGlobal()) {
             return $this->forbidden();
         }
+        $back = (string) $r->input('back', '/reports/summary-day');
+        if ($back === '' || !str_starts_with($back, '/reports/')) {
+            $back = '/reports/summary-day';
+        }
         try {
             @set_time_limit(0);
-            $res = (new \Ownswitch\Services\Reports\CallSummaryRollupService($this->db()))->rollup();
+            $okDate = static fn ($v) => is_string($v) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $v) === 1;
+            $fromRaw = $r->input('from', $r->query('from'));
+            $toRaw = $r->input('to', $r->query('to'));
+            // Prefer posted range (same as the report filters the admin is viewing).
+            if (!$okDate($fromRaw) || !$okDate($toRaw)) {
+                [$fromRaw, $toRaw] = $this->dateRange($r, 1);
+            }
+            $from = new \DateTimeImmutable((string) $fromRaw . ' 00:00:00');
+            $to = new \DateTimeImmutable((string) $toRaw . ' 00:00:00');
+            if ($from > $to) {
+                [$from, $to] = [$to, $from];
+            }
+            $res = (new \Ownswitch\Services\Reports\CallSummaryRollupService($this->db()))
+                ->rollup($from, $to, true);
             try {
                 $this->audit($r, 'report_rollup', 'cdr_summary', null, null, $res);
             } catch (\Throwable) {
             }
             $msg = sprintf(
-                'Reports updated from CDRs (wrote %d day(s), skipped %d frozen/locked). Runs automatically every 5 minutes.',
+                'Reports rebuilt from live CDRs for %s → %s (%d day(s) written, %d CDR(s) applied). Pending left: %d.',
+                $from->format('Y-m-d'),
+                $to->format('Y-m-d'),
                 (int) ($res['wrote'] ?? 0),
-                (int) ($res['skipped_frozen'] ?? 0)
+                (int) ($res['applied'] ?? 0),
+                (int) ($res['pending_left'] ?? 0)
             );
-            $back = (string) $r->input('back', '/reports/summary-day');
-            if ($back === '' || !str_starts_with($back, '/reports/')) {
-                $back = '/reports/summary-day';
-            }
             return $this->redirect($r, $back, $msg, 'success');
         } catch (\Throwable $e) {
             error_log('[ownswitch] report rollup: ' . $e->getMessage());
             return $this->redirect(
                 $r,
-                '/reports/summary-day',
+                $back,
                 'Report rollup failed: ' . mb_substr($e->getMessage(), 0, 240),
                 'danger'
             );

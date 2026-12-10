@@ -21,30 +21,57 @@ final class CallSummaryRollupService
     {
     }
 
-    /** @return array{days:list<string>,wrote:int,skipped_frozen:int,tz:string,applied:int} */
+    /**
+     * @return array{days:list<string>,wrote:int,skipped_frozen:int,tz:string,applied:int,pending_left:int}
+     */
     public function rollup(?\DateTimeImmutable $from = null, ?\DateTimeImmutable $to = null, bool $force = false): array
     {
         $this->ensureAppliedTable();
         $tzName = (new SettingsService($this->pdo))->get('system_timezone', 'UTC') ?: 'UTC';
         $tzName = \Ownswitch\Support\Timezone::normalize((string) $tzName);
 
-        // Primary path: apply every CDR that is not yet in report summaries.
-        $applied = $this->applyPending(20000);
+        // Drain unapplied CDRs in batches (one click used to stop at 20k and leave today short).
+        $applied = 0;
+        for ($i = 0; $i < 25; $i++) {
+            $n = $this->applyPending(20000);
+            $applied += $n;
+            if ($n < 20000) {
+                break;
+            }
+        }
 
         $wrote = 0;
         $skipped = 0;
         $days = [];
 
-        // --force: rebuild named range from live CDRs (admin/ops only). Skips locked unless force.
+        // Force: rebuild the selected calendar range from live CDRs so reports match Call history.
         if ($force && $from !== null && $to !== null) {
             $tz = new \DateTimeZone($tzName);
             $days = $this->enumerateDays($from->setTimezone($tz), $to->setTimezone($tz));
+            // Cap accidental huge ranges (page sync should be days/weeks, not years).
+            if (count($days) > 62) {
+                $days = array_slice($days, 0, 62);
+            }
             foreach ($days as $day) {
                 if ($this->rollupDay($day, $tzName)) {
                     $wrote++;
                     $this->markDayCdrsApplied($day, $tzName);
+                } else {
+                    // Still clear stale summary if the day has zero live CDRs now.
+                    $skipped++;
                 }
             }
+        }
+
+        $pendingLeft = 0;
+        try {
+            $pendingLeft = (int) $this->pdo->query(
+                'SELECT COUNT(*) FROM cdrs c
+                 LEFT JOIN cdr_summary_applied a ON a.cdr_id = c.id
+                 WHERE a.cdr_id IS NULL'
+            )->fetchColumn();
+        } catch (\Throwable) {
+            $pendingLeft = 0;
         }
 
         $this->setMeta('last_rollup_at', gmdate('Y-m-d H:i:s'));
@@ -56,6 +83,7 @@ final class CallSummaryRollupService
             'skipped_frozen' => $skipped,
             'tz' => $tzName,
             'applied' => $applied,
+            'pending_left' => $pendingLeft,
         ];
     }
 

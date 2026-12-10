@@ -39,8 +39,11 @@ $basePath = '/reports/' . $slug;
     <?php if ($canRollup): ?>
         <form method="post" action="<?= e(url('/reports/rollup')) ?>" class="d-inline">
             <?= csrf_field() ?>
+            <input type="hidden" name="from" value="<?= e($from) ?>">
+            <input type="hidden" name="to" value="<?= e($to) ?>">
             <input type="hidden" name="back" value="<?= e('/reports/' . $slug . '?from=' . urlencode($from) . '&to=' . urlencode($to)) ?>">
-            <button type="submit" class="btn btn-outline-primary btn-sm" data-once data-confirm="Pull latest CDRs into report summaries now?">
+            <button type="submit" class="btn btn-outline-primary btn-sm" data-once
+                    data-confirm="Rebuild report summaries from live Call History for <?= e($from) ?> → <?= e($to) ?>? This replaces stored totals for those days.">
                 <i class="bi bi-arrow-repeat me-1"></i>Sync from CDRs
             </button>
         </form>
