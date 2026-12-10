@@ -211,14 +211,22 @@ $filterQs = http_build_query(array_filter([
                     <?php if ($canMonitor):
                         $uuid = (string) ($c['dialog'] ?? $c['uuid'] ?? '');
                         ?>
-                    <button type="button"
-                            class="btn btn-outline-secondary btn-sm os-spy-btn"
-                            title="Spy (listen)"
-                            data-uuid="<?= e($uuid) ?>"
-                            data-callid="<?= e($callId) ?>"
-                            data-monitor-ext="<?= e($monitorExt) ?>">
-                        <i class="bi bi-ear me-1"></i>Spy
-                    </button>
+                    <form method="post" action="<?= e(url('/calls-online/monitor')) ?>" class="d-inline os-spy-form">
+                        <?= csrf_field() ?>
+                        <input type="hidden" name="callid" value="<?= e($callId) ?>">
+                        <input type="hidden" name="uuid" value="<?= e($uuid) ?>">
+                        <?php if ($monitorExt !== ''): ?>
+                        <input type="hidden" name="monitor_ext" value="<?= e($monitorExt) ?>">
+                        <?php endif; ?>
+                        <button type="submit"
+                                class="btn btn-outline-secondary btn-sm os-spy-btn"
+                                title="Spy (listen) — rings X-Lite / attaches webphone audio"
+                                data-uuid="<?= e($uuid) ?>"
+                                data-callid="<?= e($callId) ?>"
+                                data-monitor-ext="<?= e($monitorExt) ?>">
+                            <i class="bi bi-ear me-1"></i>Spy
+                        </button>
+                    </form>
                     <?php endif; ?>
                     <?php if ($canHangup): ?>
                     <form method="post" action="<?= e(url('/calls-online/hangup')) ?>" class="d-inline" data-os-hangup data-confirm="Hang up this call? OpenSIPS will send BYE to both sides.">
@@ -478,12 +486,12 @@ $refreshUrl = url('/calls-online?' . http_build_query(array_filter([
     if (ptype === 'udp') {
       openBtn.classList.add('d-none');
       if (spyHint) {
-        spyHint.innerHTML = 'UDP softphone — X-Lite must show Registered (keep-alives on). If Spy times out, re-login the account then retry. <a href="<?= e(url('/settings/system-tools?tab=admin-sip')) ?>">Admin SIP</a>';
+        spyHint.innerHTML = '<strong>UDP / X-Lite:</strong> Save 5555 above, keep X-Lite Registered, then click <strong>Spy</strong> on a live call row (not Save). <a href="<?= e(url('/settings/system-tools?tab=admin-sip')) ?>">Admin SIP</a>';
       }
     } else {
       openBtn.classList.remove('d-none');
       if (spyHint) {
-        spyHint.innerHTML = 'Webphone selected — open browser phone and Connect, then Spy. Call media must be relay/record. <a href="<?= e(url('/settings/system-tools?tab=admin-sip')) ?>">Admin SIP</a>';
+        spyHint.innerHTML = '<strong>Webphone:</strong> Open browser phone → Connect, then click <strong>Spy</strong> on a live call row. <a href="<?= e(url('/settings/system-tools?tab=admin-sip')) ?>">Admin SIP</a>';
       }
     }
   }
@@ -570,13 +578,19 @@ $refreshUrl = url('/calls-online?' . http_build_query(array_filter([
         showToast(msg, false);
       });
   }
-  // Event delegation so Spy keeps working even after partial DOM updates.
-  document.addEventListener('click', function (ev) {
-    var btn = ev.target && ev.target.closest ? ev.target.closest('.os-spy-btn') : null;
-    if (!btn) return;
+  // Prefer AJAX; if JS fails, the Spy <form> still POSTs /calls-online/monitor.
+  document.addEventListener('submit', function (ev) {
+    var form = ev.target && ev.target.closest ? ev.target.closest('form.os-spy-form') : null;
+    if (!form) return;
     ev.preventDefault();
-    runSpy(btn);
+    var btn = form.querySelector('.os-spy-btn');
+    // Prefer live dropdown value over the hidden field baked at page render.
+    if (extSel && extSel.value && form.querySelector('input[name="monitor_ext"]')) {
+      form.querySelector('input[name="monitor_ext"]').value = String(extSel.value).trim();
+    }
+    runSpy(btn || form);
   });
+  window.osRunSpy = runSpy;
   window.addEventListener('message', function (ev) {
     if (ev.origin !== window.location.origin) return;
     var msg = ev.data || {};

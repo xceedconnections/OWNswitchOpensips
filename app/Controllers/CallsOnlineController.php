@@ -146,7 +146,14 @@ final class CallsOnlineController extends BaseController
             unset($_SESSION['monitor_sip_id']);
         }
         $_SESSION['monitor_extension'] = $ext;
-        return $this->redirect($r, '/calls-online', $ext !== '' ? 'Spy SIP saved.' : 'Spy SIP cleared.');
+        $msg = 'Spy SIP cleared.';
+        if ($ext !== '') {
+            $ptype = AdminSipService::normalizePhoneType((string) ($row['admin_phone_type'] ?? 'webphone'));
+            $msg = $ptype === 'udp'
+                ? "Spy SIP {$ext} saved (UDP). Keep X-Lite Registered, then click Spy on a live call row."
+                : "Spy SIP {$ext} saved (webphone). Open webphone → Connect, then click Spy on a live call row.";
+        }
+        return $this->redirect($r, '/calls-online', $msg);
     }
 
     /** Minimizable spy webphone popup (registers Admin SIP, auto-answers listen INVITEs). */

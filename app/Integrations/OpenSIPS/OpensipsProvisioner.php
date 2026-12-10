@@ -1795,6 +1795,10 @@ final class OpensipsProvisioner
                 $ans['phone_type'] = 'udp';
                 return $ans;
             }
+            $sipCid = trim((string) ($probe['sip_call_id'] ?? ''));
+            if ($sipCid !== '') {
+                $this->rememberUdpSpyCallId($extUser, $sipCid);
+            }
             return [
                 'ok' => true,
                 'detail' => "Spy connected to softphone {$extUser} — you should hear the call on X-Lite",
@@ -1824,6 +1828,24 @@ final class OpensipsProvisioner
         ];
     }
 
+    private function udpSpyCallIdPath(string $extUser): string
+    {
+        $dir = '/var/lib/ownswitch/storage/spy-udp';
+        if (!is_dir($dir)) {
+            @mkdir($dir, 0775, true);
+        }
+        return $dir . '/' . preg_replace('/[^0-9A-Za-z_.\-]/', '', $extUser) . '.callid';
+    }
+
+    private function rememberUdpSpyCallId(string $extUser, string $sipCallId): void
+    {
+        $sipCallId = trim($sipCallId);
+        if ($extUser === '' || $sipCallId === '' || strlen($sipCallId) > 256) {
+            return;
+        }
+        @file_put_contents($this->udpSpyCallIdPath($extUser), $sipCallId . "\n");
+    }
+
     /**
      * End leftover monitor→softphone spy dialogs so X-Lite can ring again (avoids 486 Busy).
      */
@@ -1834,6 +1856,16 @@ final class OpensipsProvisioner
             return;
         }
         try {
+            $ended = 0;
+            $remembered = trim((string) @file_get_contents($this->udpSpyCallIdPath($extUser)));
+            if ($remembered !== '') {
+                try {
+                    $this->endDialog($remembered);
+                    $ended++;
+                } catch (\Throwable) {
+                }
+                @unlink($this->udpSpyCallIdPath($extUser));
+            }
             // Prefer a lightweight MI list — full listDialogs() can be huge under load.
             $r = $this->miCall('dlg_list') ?? $this->miCall('dlg_list_ctx');
             $result = is_array($r) ? ($r['result'] ?? $r['Dialogs'] ?? $r) : null;
@@ -1841,7 +1873,6 @@ final class OpensipsProvisioner
             if ($list === [] && is_array($r)) {
                 $list = $this->extractDialogList($r);
             }
-            $ended = 0;
             foreach ($list as $d) {
                 if (!is_array($d)) {
                     continue;
@@ -1935,7 +1966,7 @@ final class OpensipsProvisioner
     /**
      * Send spy INVITE through OpenSIPS TM (UDP/5060) so NAT softphones receive it.
      *
-     * @return array{ok:bool,detail:string,sdp?:string,status?:string}
+     * @return array{ok:bool,detail:string,sdp?:string,status?:string,sip_call_id?:string}
      */
     private function inviteSoftphoneViaOpensips(
         string $requestUri,
@@ -2012,11 +2043,16 @@ final class OpensipsProvisioner
         } elseif ($body !== '' && preg_match('/\r?\n\r?\n(v=.*)$/s', $body, $bm)) {
             $sdpOut = trim($bm[1]);
         }
+        $sipCallId = '';
+        if ($body !== '' && preg_match('/^Call-ID:\s*(\S+)/mi', $body, $cm)) {
+            $sipCallId = trim($cm[1]);
+        }
         return [
             'ok' => true,
             'detail' => 'Softphone responded via OpenSIPS (' . $status . ')',
             'status' => $status,
             'sdp' => $sdpOut,
+            'sip_call_id' => $sipCallId,
         ];
     }
 
