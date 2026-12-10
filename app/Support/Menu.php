@@ -148,4 +148,193 @@ final class Menu
     {
         return [];
     }
+
+    /**
+     * Indexed quick-search entries for the sidebar (pages + key parameters).
+     * Only includes items the current role can open.
+     *
+     * @return list<array{title:string,path:string,section:string,type:string,keywords:list<string>,blurb:string}>
+     */
+    public static function searchIndex(string $role, ?array $user = null): array
+    {
+        $menu = self::for($role, $user);
+        $allowed = ['/' => true];
+        $sectionOf = ['/' => 'Home'];
+        foreach ($menu as $section) {
+            $secLabel = (string) ($section['label'] ?? '');
+            foreach ($section['items'] as $item) {
+                $path = (string) ($item['path'] ?? '');
+                if ($path === '') {
+                    continue;
+                }
+                $allowed[$path] = true;
+                $sectionOf[$path] = $secLabel;
+            }
+        }
+
+        $out = [];
+        $seen = [];
+        $push = static function (array $row) use (&$out, &$seen, $allowed): void {
+            $path = (string) ($row['path'] ?? '');
+            if ($path === '' || empty($allowed[$path])) {
+                return;
+            }
+            $title = trim((string) ($row['title'] ?? ''));
+            if ($title === '') {
+                return;
+            }
+            $key = strtolower($path . "\0" . $title . "\0" . (string) ($row['type'] ?? 'page'));
+            if (isset($seen[$key])) {
+                return;
+            }
+            $seen[$key] = true;
+            $keywords = [];
+            foreach ((array) ($row['keywords'] ?? []) as $kw) {
+                $kw = strtolower(trim((string) $kw));
+                if ($kw !== '') {
+                    $keywords[] = $kw;
+                }
+            }
+            $keywords = array_values(array_unique($keywords));
+            $out[] = [
+                'title' => $title,
+                'path' => $path,
+                'section' => (string) ($row['section'] ?? ''),
+                'type' => (string) ($row['type'] ?? 'page'),
+                'keywords' => $keywords,
+                'blurb' => (string) ($row['blurb'] ?? ''),
+            ];
+        };
+
+        $push([
+            'title' => 'Dashboard',
+            'path' => '/',
+            'section' => 'Home',
+            'type' => 'page',
+            'keywords' => ['dash', 'home', 'overview', 'main'],
+            'blurb' => 'Portal home',
+        ]);
+
+        foreach ($menu as $section) {
+            $secLabel = (string) ($section['label'] ?? '');
+            foreach ($section['items'] as $item) {
+                $path = (string) ($item['path'] ?? '');
+                $label = (string) ($item['label'] ?? '');
+                $push([
+                    'title' => $label,
+                    'path' => $path,
+                    'section' => $secLabel,
+                    'type' => 'page',
+                    'keywords' => self::keywordsForPath($path, $label, $secLabel),
+                    'blurb' => $secLabel !== '' ? ('Page in ' . $secLabel) : 'Page',
+                ]);
+            }
+        }
+
+        foreach (self::parameterCatalog() as $param) {
+            $path = (string) ($param['path'] ?? '');
+            $pageTitle = (string) ($param['page'] ?? ($sectionOf[$path] ?? 'Page'));
+            $push([
+                'title' => (string) ($param['title'] ?? ''),
+                'path' => $path,
+                'section' => $sectionOf[$path] ?? '',
+                'type' => 'param',
+                'keywords' => array_map('strval', (array) ($param['keywords'] ?? [])),
+                'blurb' => 'On page: ' . $pageTitle,
+            ]);
+        }
+
+        return $out;
+    }
+
+    /**
+     * Extra aliases for menu paths (prefix / fuzzy search helpers).
+     *
+     * @return list<string>
+     */
+    private static function keywordsForPath(string $path, string $label, string $section): array
+    {
+        $base = [
+            strtolower($label),
+            strtolower($section),
+            strtolower(str_replace(['/', '-', '_'], ' ', $path)),
+        ];
+        $extra = match ($path) {
+            '/settings/version' => ['update', 'upgrade', 'upd', 'version', 'release'],
+            '/prefixes', '/prefixes/import' => ['prefix', 'pre', 'prefixes', 'lcr', 'destination'],
+            '/plan-prefixes' => ['prefix', 'pre', 'plan prefix', 'rate prefix'],
+            '/trunks' => ['trunk', 'tru', 'carrier', 'gateway', 'vendor'],
+            '/trunk-groups' => ['trunk', 'tru', 'trunk group', 'tg', 'group', 'failover'],
+            '/sip-users' => ['sip', 'ua', 'endpoint', 'account', 'extension'],
+            '/ip-endpoints' => ['ip', 'endpoint', 'peer', 'acl'],
+            '/cdrs', '/reports/latest-cdr' => ['cdr', 'call history', 'calls', 'detail record'],
+            '/settings' => ['settings', 'config', 'capacity', 'kill switch', 'smtp'],
+            '/settings/system-tools' => ['cron', 'disk', 'restart', 'api', 'tools', 'cleanup'],
+            '/settings/backup' => ['backup', 'restore', 'dump'],
+            '/cli-restrictions' => ['cli', 'callerid restrict', 'ani'],
+            '/callerid-groups' => ['callerid', 'cli', 'cid', 'ani'],
+            '/dnc' => ['dnc', 'do not call', 'blacklist'],
+            '/rate-plans' => ['rate', 'plan', 'tariff plan', 'rplan'],
+            '/tariffs', '/tariffs/import' => ['tariff', 'rate', 'price', 'import rates'],
+            '/providers' => ['provider', 'carrier', 'vendor'],
+            '/provider-rates' => ['provider rate', 'buy rate', 'cost'],
+            '/billing/refill' => ['refill', 'topup', 'credit'],
+            '/vouchers', '/billing/redeem-voucher' => ['voucher', 'coupon', 'redeem', 'code'],
+            '/calls-online' => ['live', 'online', 'active calls', 'cc'],
+            '/dial-lab' => ['lab', 'dummy', 'cps test', 'cc test'],
+            '/web-dialer' => ['webphone', 'dialer', 'webrtc phone'],
+            '/docs' => ['docs', 'help', 'manual', 'documentation'],
+            '/system/status' => ['status', 'health', 'opensips'],
+            '/fraud' => ['fraud', 'alert', 'abuse'],
+            '/audit-logs' => ['audit', 'log', 'history'],
+            '/settings/firewall' => ['firewall', 'fail2ban', 'ban', 'security'],
+            '/settings/ssl' => ['ssl', 'tls', 'certificate', 'https'],
+            '/settings/webrtc' => ['webrtc', 'wss', 'rtpengine'],
+            '/settings/payments' => ['payment', 'bank', 'stripe', 'gateway'],
+            '/settings/user-access', '/settings/admin-access' => ['access', 'permission', 'role', 'feature'],
+            default => [],
+        };
+        $words = preg_split('/[\s\/\-_]+/', strtolower($label)) ?: [];
+        return array_values(array_unique(array_filter([...$base, ...$extra, ...$words], static fn ($k) => $k !== '')));
+    }
+
+    /**
+     * Parameter / field index: searchable titles that jump to the page that owns them.
+     *
+     * @return list<array{title:string,path:string,page:string,keywords:list<string>}>
+     */
+    private static function parameterCatalog(): array
+    {
+        return [
+            ['title' => 'Trunk CAP', 'path' => '/trunks', 'page' => 'Trunks', 'keywords' => ['cap', 'tcap', 'trunk cap', 'rate cap', 'buy cap', 'max buy']],
+            ['title' => 'CAP rate type', 'path' => '/trunks', 'page' => 'Trunks', 'keywords' => ['cap', 'intra', 'inter', 'r1', 'r2', 'rate type']],
+            ['title' => 'Trunk CPS', 'path' => '/trunks', 'page' => 'Trunks', 'keywords' => ['cps', 'calls per second', 'trunk cps', 'rate limit']],
+            ['title' => 'Trunk channels', 'path' => '/trunks', 'page' => 'Trunks', 'keywords' => ['channels', 'cc', 'concurrent', 'capacity', 'max channels']],
+            ['title' => 'SIP CAP', 'path' => '/sip-users', 'page' => 'SIP Users', 'keywords' => ['cap', 'ucap', 'sip cap', 'user cap', 'tariff cap', 'sell cap']],
+            ['title' => 'SIP CPS', 'path' => '/sip-users', 'page' => 'SIP Users', 'keywords' => ['cps', 'calls per second', 'sip cps']],
+            ['title' => 'SIP concurrent (CC)', 'path' => '/sip-users', 'page' => 'SIP Users', 'keywords' => ['cc', 'concurrent', 'channels', 'call limit', 'max channels']],
+            ['title' => 'SIP limits & CAP', 'path' => '/my-rates', 'page' => 'My Tariff', 'keywords' => ['cap', 'cps', 'cc', 'sip cap', 'limits']],
+            ['title' => 'System max CPS', 'path' => '/settings', 'page' => 'Settings', 'keywords' => ['cps', 'system cps', 'capacity', 'calls per second']],
+            ['title' => 'System max concurrent', 'path' => '/settings', 'page' => 'Settings', 'keywords' => ['cc', 'concurrent', 'capacity', 'system cc']],
+            ['title' => 'Kill switch', 'path' => '/settings', 'page' => 'Settings', 'keywords' => ['kill', 'emergency', 'block calls', 'outbound']],
+            ['title' => 'Failover SIP codes', 'path' => '/settings', 'page' => 'Settings', 'keywords' => ['failover', '503', 'tcap', 'ucap', 'sip code']],
+            ['title' => 'Update / version', 'path' => '/settings/version', 'page' => 'Update', 'keywords' => ['update', 'upd', 'upgrade', 'version', 'release']],
+            ['title' => 'Prefixes', 'path' => '/prefixes', 'page' => 'Prefixes', 'keywords' => ['prefix', 'pre', 'destination', 'area']],
+            ['title' => 'Plan prefixes', 'path' => '/plan-prefixes', 'page' => 'Plan Prefixes', 'keywords' => ['prefix', 'pre', 'plan', 'rate']],
+            ['title' => 'Trunk groups', 'path' => '/trunk-groups', 'page' => 'Trunk Groups', 'keywords' => ['trunk', 'tru', 'group', 'tg', 'failover']],
+            ['title' => 'CallerID groups', 'path' => '/callerid-groups', 'page' => 'CallerID', 'keywords' => ['callerid', 'cli', 'cid', 'ani']],
+            ['title' => 'CLI restriction', 'path' => '/cli-restrictions', 'page' => 'CLI Restriction', 'keywords' => ['cli', 'restrict', 'ani', 'callerid']],
+            ['title' => 'DNC list', 'path' => '/dnc', 'page' => 'DNC', 'keywords' => ['dnc', 'do not call', 'blacklist']],
+            ['title' => 'Disk clean', 'path' => '/settings/system-tools', 'page' => 'System Tools', 'keywords' => ['disk', 'clean', 'vacuum', 'log']],
+            ['title' => 'Cron jobs', 'path' => '/settings/system-tools', 'page' => 'System Tools', 'keywords' => ['cron', 'schedule', 'report', 'backup']],
+            ['title' => 'Backup', 'path' => '/settings/backup', 'page' => 'Backup/Restore', 'keywords' => ['backup', 'restore', 'export', 'dump']],
+            ['title' => 'SSL certificate', 'path' => '/settings/ssl', 'page' => 'SSL', 'keywords' => ['ssl', 'tls', 'https', 'cert']],
+            ['title' => 'Firewall / fail2ban', 'path' => '/settings/firewall', 'page' => 'Firewall', 'keywords' => ['firewall', 'ban', 'fail2ban', 'security']],
+            ['title' => 'Live CPS', 'path' => '/calls-online', 'page' => 'Calls Online', 'keywords' => ['cps', 'live', 'online', 'active']],
+            ['title' => 'Dial Lab CPS/CC', 'path' => '/dial-lab', 'page' => 'Dial Lab', 'keywords' => ['cps', 'cc', 'lab', 'test', 'dummy']],
+            ['title' => 'Wipe reports', 'path' => '/settings/system-tools', 'page' => 'System Tools', 'keywords' => ['wipe', 'reports', 'summary', 'rollup']],
+            ['title' => 'Refill balance', 'path' => '/billing/refill', 'page' => 'Refills', 'keywords' => ['refill', 'credit', 'balance', 'topup']],
+            ['title' => 'Voucher redeem', 'path' => '/billing/redeem-voucher', 'page' => 'Redeem voucher', 'keywords' => ['voucher', 'redeem', 'code', 'coupon']],
+        ];
+    }
 }

@@ -262,6 +262,202 @@
                 btn.setAttribute('aria-expanded', open ? 'true' : 'false');
             });
         });
+
+        // Indexed quick search for menus / pages / parameters (above Dashboard).
+        (function () {
+            var root = sidebar.querySelector('[data-os-menu-search]');
+            if (!root) { return; }
+            var input = root.querySelector('#osMenuSearch');
+            var clearBtn = root.querySelector('[data-os-menu-search-clear]');
+            var results = root.querySelector('[data-os-menu-search-results]');
+            var indexNode = root.querySelector('[data-os-menu-search-index]');
+            if (!input || !results || !indexNode) { return; }
+
+            var index = [];
+            try {
+                index = JSON.parse(indexNode.textContent || '[]');
+                if (!Array.isArray(index)) { index = []; }
+            } catch (err) {
+                index = [];
+            }
+
+            var activeIdx = -1;
+            var currentHits = [];
+
+            var norm = function (s) {
+                return String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
+            };
+
+            var scoreEntry = function (entry, q) {
+                if (!q) { return 0; }
+                var title = norm(entry.title);
+                var section = norm(entry.section);
+                var blurb = norm(entry.blurb);
+                var keywords = Array.isArray(entry.keywords) ? entry.keywords.map(norm) : [];
+                var score = 0;
+
+                if (title === q) { score = 1200; }
+                else if (title.indexOf(q) === 0) { score = 1000; }
+                else if ((' ' + title).indexOf(' ' + q) !== -1) { score = 860; }
+                else if (title.indexOf(q) !== -1) { score = 720; }
+
+                keywords.forEach(function (kw) {
+                    if (!kw) { return; }
+                    if (kw === q) { score = Math.max(score, 1100); }
+                    else if (kw.indexOf(q) === 0) { score = Math.max(score, 940); }
+                    else if (kw.indexOf(q) !== -1) { score = Math.max(score, 700); }
+                });
+
+                if (section.indexOf(q) === 0) { score = Math.max(score, 520); }
+                else if (section.indexOf(q) !== -1) { score = Math.max(score, 400); }
+                if (blurb.indexOf(q) !== -1) { score = Math.max(score, 360); }
+
+                // Token AND: "trunk cap" matches title/keywords containing both tokens.
+                var tokens = q.split(' ').filter(Boolean);
+                if (tokens.length > 1) {
+                    var hay = [title, section, blurb].concat(keywords).join(' ');
+                    var all = tokens.every(function (t) { return hay.indexOf(t) !== -1; });
+                    if (all) { score = Math.max(score, 800); }
+                    else { return 0; }
+                }
+
+                if (entry.type === 'param' && score > 0) { score += 15; }
+                return score;
+            };
+
+            var search = function (raw) {
+                var q = norm(raw);
+                if (q.length < 1) { return []; }
+                var hits = [];
+                index.forEach(function (entry, i) {
+                    var s = scoreEntry(entry, q);
+                    if (s > 0) {
+                        hits.push({ score: s, entry: entry, i: i });
+                    }
+                });
+                hits.sort(function (a, b) {
+                    if (b.score !== a.score) { return b.score - a.score; }
+                    var at = String(a.entry.title || '');
+                    var bt = String(b.entry.title || '');
+                    if (at < bt) { return -1; }
+                    if (at > bt) { return 1; }
+                    return a.i - b.i;
+                });
+                return hits.slice(0, 12);
+            };
+
+            var paintActive = function () {
+                results.querySelectorAll('[data-os-menu-hit]').forEach(function (el, idx) {
+                    el.classList.toggle('is-active', idx === activeIdx);
+                });
+            };
+
+            var hideResults = function () {
+                results.hidden = true;
+                results.textContent = '';
+                activeIdx = -1;
+                currentHits = [];
+            };
+
+            var showResults = function (hits) {
+                currentHits = hits;
+                activeIdx = hits.length ? 0 : -1;
+                results.textContent = '';
+                if (!hits.length) {
+                    var empty = document.createElement('div');
+                    empty.className = 'os-menu-search-empty';
+                    empty.textContent = 'No matching menus or parameters';
+                    results.appendChild(empty);
+                    results.hidden = false;
+                    return;
+                }
+                hits.forEach(function (hit, idx) {
+                    var entry = hit.entry || {};
+                    var a = document.createElement('a');
+                    a.className = 'os-menu-search-item' + (idx === 0 ? ' is-active' : '');
+                    a.href = String(entry.href || entry.path || '/');
+                    a.setAttribute('role', 'option');
+                    a.setAttribute('data-os-menu-hit', String(idx));
+
+                    var title = document.createElement('span');
+                    title.className = 'os-menu-search-item-title';
+                    var badge = document.createElement('span');
+                    badge.className = 'os-menu-search-badge ' + (entry.type === 'param' ? 'is-param' : 'is-page');
+                    badge.textContent = entry.type === 'param' ? 'Param' : 'Page';
+                    title.appendChild(badge);
+                    title.appendChild(document.createTextNode(String(entry.title || '')));
+
+                    var meta = document.createElement('span');
+                    meta.className = 'os-menu-search-item-meta';
+                    if (entry.blurb) {
+                        meta.textContent = String(entry.blurb);
+                    } else if (entry.section) {
+                        meta.textContent = 'In ' + String(entry.section);
+                    }
+
+                    a.appendChild(title);
+                    a.appendChild(meta);
+                    a.addEventListener('mouseenter', function () {
+                        activeIdx = idx;
+                        paintActive();
+                    });
+                    results.appendChild(a);
+                });
+                results.hidden = false;
+            };
+
+            var run = function () {
+                var q = input.value || '';
+                if (clearBtn) { clearBtn.hidden = !String(q).length; }
+                if (!String(q).trim()) {
+                    hideResults();
+                    return;
+                }
+                showResults(search(q));
+            };
+
+            input.addEventListener('input', run);
+            input.addEventListener('focus', run);
+            input.addEventListener('keydown', function (ev) {
+                if (results.hidden && (ev.key === 'ArrowDown' || ev.key === 'Enter')) {
+                    run();
+                }
+                if (ev.key === 'Escape') {
+                    hideResults();
+                    input.blur();
+                    return;
+                }
+                if (!currentHits.length) { return; }
+                if (ev.key === 'ArrowDown') {
+                    ev.preventDefault();
+                    activeIdx = (activeIdx + 1) % currentHits.length;
+                    paintActive();
+                } else if (ev.key === 'ArrowUp') {
+                    ev.preventDefault();
+                    activeIdx = (activeIdx - 1 + currentHits.length) % currentHits.length;
+                    paintActive();
+                } else if (ev.key === 'Enter' && activeIdx >= 0) {
+                    ev.preventDefault();
+                    var link = results.querySelector('[data-os-menu-hit="' + activeIdx + '"]');
+                    if (link && link.href) {
+                        window.location.assign(link.href);
+                    }
+                }
+            });
+            if (clearBtn) {
+                clearBtn.addEventListener('click', function () {
+                    input.value = '';
+                    hideResults();
+                    clearBtn.hidden = true;
+                    input.focus();
+                });
+            }
+            document.addEventListener('click', function (ev) {
+                if (!root.contains(ev.target)) {
+                    hideResults();
+                }
+            });
+        })();
     }
 
     var form = document.getElementById('billing-preview-form');

@@ -24,10 +24,12 @@ final class View
         } catch (\Throwable) {
             $killSwitch = false;
         }
+        $menuUser = is_array($user) ? $user : null;
         return self::capture($layout, $data + [
             'content' => $content,
             'flashes' => $session->pullFlash(),
-            'menu'    => Menu::for($role, is_array($user) ? $user : null),
+            'menu'    => Menu::for($role, $menuUser),
+            'menuSearch' => Menu::searchIndex($role, $menuUser),
             'killSwitch' => $killSwitch,
         ] + ['title' => 'Ownswitch']);
     }

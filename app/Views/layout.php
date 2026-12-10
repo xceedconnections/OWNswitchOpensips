@@ -196,6 +196,36 @@ if ($user && in_array($user['role'] ?? '', ['customer_owner', 'customer_tech'], 
         </button>
     </div>
     <nav class="os-side-nav" aria-label="Main">
+        <?php
+        $menuSearch = is_array($menuSearch ?? null) ? $menuSearch : [];
+        $menuSearchOut = [];
+        foreach ($menuSearch as $entry) {
+            if (!is_array($entry)) {
+                continue;
+            }
+            $path = (string) ($entry['path'] ?? '');
+            $menuSearchOut[] = [
+                'title' => (string) ($entry['title'] ?? ''),
+                'path' => $path,
+                'href' => url($path !== '' ? $path : '/'),
+                'section' => (string) ($entry['section'] ?? ''),
+                'type' => (string) ($entry['type'] ?? 'page'),
+                'keywords' => array_values(array_map('strval', (array) ($entry['keywords'] ?? []))),
+                'blurb' => (string) ($entry['blurb'] ?? ''),
+            ];
+        }
+        $menuSearchJson = json_encode($menuSearchOut, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?: '[]';
+        ?>
+        <div class="os-menu-search" data-os-menu-search>
+            <label class="visually-hidden" for="osMenuSearch">Quick search menus and pages</label>
+            <div class="os-menu-search-field">
+                <i class="bi bi-search" aria-hidden="true"></i>
+                <input type="search" id="osMenuSearch" class="os-menu-search-input" placeholder="Search menus…" autocomplete="off" spellcheck="false" enterkeyhint="search">
+                <button type="button" class="os-menu-search-clear" data-os-menu-search-clear hidden aria-label="Clear search">&times;</button>
+            </div>
+            <div class="os-menu-search-results" data-os-menu-search-results hidden role="listbox" aria-label="Search results"></div>
+            <script type="application/json" data-os-menu-search-index><?= e($menuSearchJson) ?></script>
+        </div>
         <a class="os-side-link<?= $itemActive('/') ? ' is-active' : '' ?>" href="<?= e(url('/')) ?>">
             <i class="bi bi-speedometer2" aria-hidden="true"></i>
             <span>Dashboard</span>
