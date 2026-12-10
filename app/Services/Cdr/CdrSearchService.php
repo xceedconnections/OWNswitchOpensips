@@ -160,7 +160,12 @@ final class CdrSearchService
         };
     }
 
-    /** @return array{rows:list<array<string,mixed>>,total:int,page:int,perPage:int,pages:int} */
+    /**
+     * @return array{
+     *   rows:list<array<string,mixed>>,total:int,page:int,perPage:int,pages:int,
+     *   answered:int,failed:int
+     * }
+     */
     public function search(TenantScope $scope, array $filters, int $page = 1, int $perPage = 50, string $sort = 'setup_at', string $dir = 'desc'): array
     {
         $page = max(1, $page);
@@ -169,9 +174,18 @@ final class CdrSearchService
         $sort = \Ownswitch\Support\Sql::ident($sort, self::SORTABLE, 'setup_at');
         $dir = \Ownswitch\Support\Sql::dir($dir);
 
-        $cnt = $this->pdo->prepare("SELECT COUNT(*) FROM cdrs c WHERE {$where}");
+        // Totals for the full filtered set (hero stats update as soon as filters are applied).
+        $cnt = $this->pdo->prepare(
+            "SELECT COUNT(*) AS total,
+                    COALESCE(SUM(CASE WHEN c.disposition = 'ANSWERED' THEN 1 ELSE 0 END), 0) AS answered,
+                    COALESCE(SUM(CASE WHEN c.disposition IN ('FAILED','BUSY','NO_ANSWER','CANCELLED') THEN 1 ELSE 0 END), 0) AS failed
+             FROM cdrs c WHERE {$where}"
+        );
         $cnt->execute($params);
-        $total = (int) $cnt->fetchColumn();
+        $agg = $cnt->fetch(PDO::FETCH_ASSOC) ?: [];
+        $total = (int) ($agg['total'] ?? 0);
+        $answered = (int) ($agg['answered'] ?? 0);
+        $failed = (int) ($agg['failed'] ?? 0);
 
         $sql = "SELECT c.*, cu.name AS customer_name, ca.name AS carrier_name,
                        COALESCE(NULLIF(t.name, ''), ca.name) AS trunk_name,
@@ -231,7 +245,78 @@ final class CdrSearchService
             }
             unset($r);
         }
-        return ['rows' => $rows, 'total' => $total, 'page' => $page, 'perPage' => $perPage, 'pages' => max(1, (int) ceil($total / $perPage))];
+        return [
+            'rows' => $rows,
+            'total' => $total,
+            'answered' => $answered,
+            'failed' => $failed,
+            'page' => $page,
+            'perPage' => $perPage,
+            'pages' => max(1, (int) ceil($total / $perPage)),
+        ];
+    }
+
+    /** Count CDRs matching filters (for delete progress). */
+    public function countMatching(TenantScope $scope, array $filters): int
+    {
+        [$where, $params] = $this->where($scope, $filters);
+        $st = $this->pdo->prepare("SELECT COUNT(*) FROM cdrs c WHERE {$where}");
+        $st->execute($params);
+        return (int) $st->fetchColumn();
+    }
+
+    /**
+     * Delete one chunk and report progress. Call repeatedly until done=true.
+     *
+     * @param list<int> $ids used when mode=selected
+     * @return array{ok:bool,detail:string,deleted:int,remaining:int,done:bool,batch:int}
+     */
+    public function deleteChunk(TenantScope $scope, string $mode, array $filters, array $ids = [], int $batch = 250): array
+    {
+        $batch = max(50, min(1000, $batch));
+        $mode = strtolower(trim($mode));
+        if ($mode === 'selected') {
+            $ids = array_values(array_unique(array_filter(array_map('intval', $ids), static fn ($i) => $i > 0)));
+            if ($ids === []) {
+                return ['ok' => true, 'detail' => 'Nothing selected.', 'deleted' => 0, 'remaining' => 0, 'done' => true, 'batch' => $batch];
+            }
+            $chunk = array_slice($ids, 0, $batch);
+            $n = $this->deleteByIds($scope, $chunk);
+            $left = max(0, count($ids) - count($chunk));
+            return [
+                'ok' => true,
+                'detail' => "Deleted {$n}.",
+                'deleted' => $n,
+                'remaining' => $left,
+                'done' => $left === 0,
+                'batch' => $batch,
+                'next_ids' => array_slice($ids, count($chunk)),
+            ];
+        }
+
+        if ($mode === 'all') {
+            $filters = ['from' => '2000-01-01', 'to' => gmdate('Y-m-d'), 'tz' => $filters['tz'] ?? 'UTC'];
+        } elseif ($mode !== 'filtered') {
+            return ['ok' => false, 'detail' => 'Unknown delete mode.', 'deleted' => 0, 'remaining' => 0, 'done' => true, 'batch' => $batch];
+        }
+
+        [$where, $params] = $this->where($scope, $filters);
+        $st = $this->pdo->prepare("SELECT c.id FROM cdrs c WHERE {$where} ORDER BY c.id DESC LIMIT " . (int) $batch);
+        $st->execute($params);
+        $chunk = array_map('intval', $st->fetchAll(PDO::FETCH_COLUMN) ?: []);
+        if ($chunk === []) {
+            return ['ok' => true, 'detail' => 'Nothing left to delete.', 'deleted' => 0, 'remaining' => 0, 'done' => true, 'batch' => $batch];
+        }
+        $n = $this->deleteByIds($scope, $chunk);
+        $left = $this->countMatching($scope, $filters);
+        return [
+            'ok' => true,
+            'detail' => "Deleted {$n}; {$left} remaining.",
+            'deleted' => $n,
+            'remaining' => $left,
+            'done' => $left === 0,
+            'batch' => $batch,
+        ];
     }
 
     public function find(TenantScope $scope, int $id): ?array

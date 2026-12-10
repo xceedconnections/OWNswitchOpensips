@@ -237,4 +237,78 @@ final class CdrController extends BaseController
         $qs = http_build_query(array_filter($this->filters($r), 'is_string'));
         return $this->redirect($r, '/cdrs' . ($qs !== '' ? '?' . $qs : ''), "Deleted {$n} CDR(s).", $n > 0 ? 'success' : 'warning');
     }
+
+    /** Chunked delete with JSON progress (progress modal). */
+    public function deleteProgress(Request $r, array $p = []): Response
+    {
+        $scope = $this->scope($r);
+        if (!$scope->isStaff() && !$scope->isGlobal()) {
+            return Response::json(['ok' => false, 'detail' => 'Forbidden'], 403);
+        }
+        $mode = strtolower(trim((string) $r->input('mode', 'selected')));
+        $phase = strtolower(trim((string) $r->input('phase', 'delete')));
+        $svc = new CdrSearchService($this->db());
+        $filters = $this->filters($r, $mode !== 'all');
+        if ($mode === 'all') {
+            $filters = ['from' => '2000-01-01', 'to' => gmdate('Y-m-d'), 'tz' => $this->userTimezone($r)];
+        }
+
+        if ($phase === 'count') {
+            if ($mode === 'selected') {
+                $raw = $r->input('ids', []);
+                $ids = is_array($raw) ? $raw : (is_string($raw) ? (preg_split('/[\s,]+/', $raw) ?: []) : []);
+                $total = count(array_unique(array_filter(array_map('intval', $ids), static fn ($i) => $i > 0)));
+            } else {
+                $total = $svc->countMatching($scope, $filters);
+            }
+            return Response::json([
+                'ok' => true,
+                'phase' => 'count',
+                'total' => $total,
+                'remaining' => $total,
+                'deleted' => 0,
+                'done' => $total === 0,
+                'percent' => $total === 0 ? 100 : 0,
+                'detail' => $total === 0 ? 'Nothing to delete.' : ("Found {$total} CDR(s) to delete."),
+            ]);
+        }
+
+        $raw = $r->input('ids', []);
+        $ids = is_array($raw) ? $raw : (is_string($raw) ? (preg_split('/[\s,]+/', $raw) ?: []) : []);
+        $batch = (int) $r->input('batch', 250);
+        $res = $svc->deleteChunk($scope, $mode, $filters, array_map('intval', $ids), $batch);
+        $totalHint = (int) $r->input('total', 0);
+        $deletedSoFar = (int) $r->input('deleted_so_far', 0) + (int) ($res['deleted'] ?? 0);
+        if ($totalHint <= 0) {
+            $totalHint = $deletedSoFar + (int) ($res['remaining'] ?? 0);
+        }
+        $percent = $totalHint > 0
+            ? (int) min(100, max(0, round(($deletedSoFar / $totalHint) * 100)))
+            : ((!(empty($res['done']))) ? 100 : 0);
+        if (!empty($res['done'])) {
+            $percent = 100;
+        }
+        try {
+            $this->audit($r, 'cdr_delete_chunk', 'cdrs', null, null, [
+                'mode' => $mode,
+                'deleted' => $res['deleted'] ?? 0,
+                'remaining' => $res['remaining'] ?? 0,
+                'done' => !empty($res['done']),
+            ]);
+        } catch (\Throwable) {
+        }
+        return Response::json([
+            'ok' => (bool) ($res['ok'] ?? false),
+            'phase' => 'delete',
+            'detail' => (string) ($res['detail'] ?? ''),
+            'deleted' => (int) ($res['deleted'] ?? 0),
+            'deleted_so_far' => $deletedSoFar,
+            'remaining' => (int) ($res['remaining'] ?? 0),
+            'total' => $totalHint,
+            'percent' => $percent,
+            'done' => !empty($res['done']),
+            'next_ids' => $res['next_ids'] ?? [],
+            'batch' => (int) ($res['batch'] ?? $batch),
+        ]);
+    }
 }

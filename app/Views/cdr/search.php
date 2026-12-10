@@ -29,16 +29,8 @@ $toLines = static function (mixed $raw): string {
 };
 $srcLines = $toLines($f['src'] ?? '');
 $dstLines = $toLines($f['dst'] ?? '');
-$answeredN = 0;
-$failedN = 0;
-foreach ($result['rows'] as $tmpRow) {
-    $d = (string) ($tmpRow['disposition'] ?? '');
-    if ($d === 'ANSWERED') {
-        $answeredN++;
-    } elseif (in_array($d, ['FAILED', 'BUSY', 'NO_ANSWER', 'CANCELLED'], true)) {
-        $failedN++;
-    }
-}
+$answeredN = (int) ($result['answered'] ?? 0);
+$failedN = (int) ($result['failed'] ?? 0);
 ?>
 <div class="os-page-head">
     <div>
@@ -67,8 +59,8 @@ if ($laterCdr && $periodLabel === '') {
 <div class="os-report-hero mb-3">
     <div class="os-report-hero-stat"><span class="lbl">Results</span><span class="val"><?= e(number_format((int) $result['total'])) ?></span></div>
     <div class="os-report-hero-stat"><span class="lbl"><?= $laterCdr ? 'Window' : 'Period' ?></span><span class="val" style="font-size:1rem"><?= e($periodLabel !== '' ? $periodLabel : '—') ?></span></div>
-    <div class="os-report-hero-stat"><span class="lbl">Page answered</span><span class="val"><?= e((string) $answeredN) ?></span></div>
-    <div class="os-report-hero-stat"><span class="lbl">Page failed</span><span class="val"><?= e((string) $failedN) ?></span></div>
+    <div class="os-report-hero-stat"><span class="lbl">Answered</span><span class="val"><?= e(number_format($answeredN)) ?></span></div>
+    <div class="os-report-hero-stat"><span class="lbl">Failed</span><span class="val"><?= e(number_format($failedN)) ?></span></div>
 </div>
 
 <form method="get" action="<?= e(url($listBase)) ?>" class="os-report-filters mb-3">
@@ -131,7 +123,12 @@ if ($laterCdr && $periodLabel === '') {
 <?php if ($result['total'] === 0): ?>
     <div class="os-empty"><div class="os-empty-title">No calls match</div><div><?= $laterCdr ? 'No CDRs match these filters (or none yet).' : 'No CDRs in this period for the selected filters.' ?></div></div>
 <?php else: ?>
-    <form method="post" action="<?= e(url('/cdrs/delete')) ?>" id="cdr-bulk-form" data-confirm="Delete the selected CDRs? This cannot be undone.">
+    <form method="post" action="<?= e(url('/cdrs/delete')) ?>" id="cdr-bulk-form"
+          data-cdr-delete-progress
+          data-progress-url="<?= e(url('/cdrs/delete-progress')) ?>"
+          data-confirm-selected="Delete the selected CDRs? This cannot be undone."
+          data-confirm-filtered="Delete ALL CDRs matching the current filters? Progress will show until 100%."
+          data-confirm-all="Delete ALL CDRs in the system? This cannot be undone. Progress will show until 100%.">
         <?= csrf_field() ?>
         <?php foreach ($f as $fk => $fv): if (is_string($fv) || is_int($fv)): ?>
             <input type="hidden" name="<?= e((string) $fk) ?>" value="<?= e((string) $fv) ?>">
@@ -140,10 +137,10 @@ if ($laterCdr && $periodLabel === '') {
         <input type="hidden" name="dir" value="<?= e($dir) ?>">
         <?php if ($canDelete): ?>
         <div class="d-flex flex-wrap gap-2 align-items-center px-3 py-2 border-bottom os-cdr-toolbar">
-            <button type="submit" name="mode" value="selected" class="btn btn-outline-danger btn-sm" data-once>Delete selected</button>
-            <button type="submit" name="mode" value="filtered" class="btn btn-outline-danger btn-sm" data-confirm="Delete ALL CDRs matching the current filters?" data-once>Delete filtered</button>
-            <button type="submit" name="mode" value="all" class="btn btn-danger btn-sm" data-confirm="Delete ALL CDRs in the system? This cannot be undone." data-once>Delete all</button>
-            <span class="small text-muted ms-auto">Reports update after delete</span>
+            <button type="submit" name="mode" value="selected" class="btn btn-outline-danger btn-sm">Delete selected</button>
+            <button type="submit" name="mode" value="filtered" class="btn btn-outline-danger btn-sm">Delete filtered</button>
+            <button type="submit" name="mode" value="all" class="btn btn-danger btn-sm">Delete all</button>
+            <span class="small text-muted ms-auto">Reports keep history · delete shows live %</span>
         </div>
         <?php endif; ?>
     <div class="table-responsive">

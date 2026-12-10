@@ -1393,4 +1393,179 @@
             });
         });
     });
+
+    // CDR bulk delete with centralized progress % modal.
+    (function () {
+        var form = document.querySelector('form[data-cdr-delete-progress]');
+        if (!form) { return; }
+        var progressUrl = form.getAttribute('data-progress-url') || '';
+        if (!progressUrl) { return; }
+
+        var overlay = null;
+        var ensureOverlay = function () {
+            if (overlay) { return overlay; }
+            overlay = document.createElement('div');
+            overlay.className = 'os-cdr-progress';
+            overlay.setAttribute('role', 'dialog');
+            overlay.setAttribute('aria-modal', 'true');
+            overlay.setAttribute('aria-labelledby', 'osCdrProgressTitle');
+            overlay.hidden = true;
+            overlay.innerHTML =
+                '<div class="os-cdr-progress-card">' +
+                '  <div class="os-cdr-progress-icon" aria-hidden="true"><i class="bi bi-trash3"></i></div>' +
+                '  <h2 class="os-cdr-progress-title" id="osCdrProgressTitle">Deleting CDRs</h2>' +
+                '  <p class="os-cdr-progress-sub" data-cdr-progress-sub>Preparing…</p>' +
+                '  <div class="os-cdr-progress-pct" data-cdr-progress-pct>0%</div>' +
+                '  <div class="os-cdr-progress-bar" aria-hidden="true"><span data-cdr-progress-bar style="width:0%"></span></div>' +
+                '  <p class="os-cdr-progress-meta" data-cdr-progress-meta></p>' +
+                '</div>';
+            document.body.appendChild(overlay);
+            return overlay;
+        };
+
+        var setProgress = function (percent, sub, meta) {
+            var el = ensureOverlay();
+            el.hidden = false;
+            document.body.classList.add('os-cdr-progress-open');
+            var pct = Math.max(0, Math.min(100, percent | 0));
+            var pctEl = el.querySelector('[data-cdr-progress-pct]');
+            var barEl = el.querySelector('[data-cdr-progress-bar]');
+            var subEl = el.querySelector('[data-cdr-progress-sub]');
+            var metaEl = el.querySelector('[data-cdr-progress-meta]');
+            if (pctEl) { pctEl.textContent = pct + '%'; }
+            if (barEl) { barEl.style.width = pct + '%'; }
+            if (subEl && sub) { subEl.textContent = sub; }
+            if (metaEl) { metaEl.textContent = meta || ''; }
+        };
+
+        var hideProgress = function () {
+            if (!overlay) { return; }
+            overlay.hidden = true;
+            document.body.classList.remove('os-cdr-progress-open');
+        };
+
+        var csrfName = '_csrf';
+        var csrfVal = '';
+        var csrfInput = form.querySelector('input[name="_csrf"]');
+        if (csrfInput) {
+            csrfName = csrfInput.name;
+            csrfVal = csrfInput.value;
+        }
+
+        form.addEventListener('submit', function (ev) {
+            var btn = ev.submitter;
+            if (!btn || !btn.name || btn.name !== 'mode') { return; }
+            var mode = btn.value || 'selected';
+            var confirmKey = mode === 'all' ? 'data-confirm-all'
+                : (mode === 'filtered' ? 'data-confirm-filtered' : 'data-confirm-selected');
+            var msg = form.getAttribute(confirmKey) || 'Delete CDRs?';
+            if (!window.confirm(msg)) {
+                ev.preventDefault();
+                return;
+            }
+            ev.preventDefault();
+            ev.stopPropagation();
+
+            var bodyBase = new FormData(form);
+            bodyBase.set('mode', mode);
+            // Collect checked ids for selected mode
+            var ids = [];
+            form.querySelectorAll('input.cdr-row-check:checked').forEach(function (cb) {
+                if (cb.value) { ids.push(cb.value); }
+            });
+            // Also include checkboxes that use form= attribute outside? they're inside form already.
+            if (mode === 'selected' && ids.length === 0) {
+                window.alert('Select at least one CDR to delete.');
+                return;
+            }
+
+            var disabled = [];
+            form.querySelectorAll('button[type="submit"]').forEach(function (b) {
+                b.disabled = true;
+                disabled.push(b);
+            });
+
+            setProgress(0, 'Counting CDRs…', '');
+
+            var post = function (fields) {
+                var fd = new FormData();
+                bodyBase.forEach(function (v, k) {
+                    if (k === 'ids[]' || k === 'mode' || k === 'phase' || k === 'total' || k === 'deleted_so_far' || k === 'batch') {
+                        return;
+                    }
+                    fd.append(k, v);
+                });
+                fd.set(csrfName, csrfVal);
+                fd.set('mode', mode);
+                Object.keys(fields).forEach(function (k) {
+                    var v = fields[k];
+                    if (Array.isArray(v)) {
+                        v.forEach(function (item) { fd.append(k, item); });
+                    } else {
+                        fd.set(k, String(v));
+                    }
+                });
+                return fetch(progressUrl, {
+                    method: 'POST',
+                    body: fd,
+                    credentials: 'same-origin',
+                    headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' }
+                }).then(function (res) {
+                    return res.json().then(function (data) {
+                        if (!res.ok || !data || data.ok === false) {
+                            throw new Error((data && data.detail) || ('HTTP ' + res.status));
+                        }
+                        return data;
+                    });
+                });
+            };
+
+            var remainingIds = ids.slice();
+            var total = 0;
+            var deletedSoFar = 0;
+
+            post({ phase: 'count', 'ids[]': remainingIds })
+                .then(function (countRes) {
+                    total = countRes.total | 0;
+                    if (total === 0) {
+                        setProgress(100, 'Nothing to delete.', '0 CDRs');
+                        window.setTimeout(function () { window.location.reload(); }, 700);
+                        return null;
+                    }
+                    setProgress(0, 'Deleting CDRs…', '0 / ' + total.toLocaleString() + ' deleted · ' + total.toLocaleString() + ' left');
+                    var step = function () {
+                        return post({
+                            phase: 'delete',
+                            total: total,
+                            deleted_so_far: deletedSoFar,
+                            batch: 250,
+                            'ids[]': remainingIds
+                        }).then(function (res) {
+                            deletedSoFar = res.deleted_so_far | deletedSoFar;
+                            if (mode === 'selected' && Array.isArray(res.next_ids)) {
+                                remainingIds = res.next_ids.map(String);
+                            }
+                            var pct = res.percent | 0;
+                            var left = res.remaining | 0;
+                            setProgress(
+                                pct,
+                                res.done ? 'Delete complete' : 'Deleting CDRs…',
+                                deletedSoFar.toLocaleString() + ' / ' + total.toLocaleString() + ' deleted · ' + left.toLocaleString() + ' left'
+                            );
+                            if (res.done) {
+                                window.setTimeout(function () { window.location.reload(); }, 800);
+                                return;
+                            }
+                            return step();
+                        });
+                    };
+                    return step();
+                })
+                .catch(function (err) {
+                    hideProgress();
+                    disabled.forEach(function (b) { b.disabled = false; });
+                    window.alert('CDR delete failed: ' + (err && err.message ? err.message : String(err)));
+                });
+        }, true);
+    })();
 })();

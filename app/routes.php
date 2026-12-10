@@ -288,6 +288,7 @@ $router->group('', ['auth', 'tenant', 'features', 'csrf'], function (Router $r) 
     $r->get('/cdrs', [$cdr, 'index'], [$all]);
     $r->get('/cdrs/export', [$cdr, 'export'], [$all]);
     $r->post('/cdrs/delete', [$cdr, 'delete'], [$role(Menu::STAFF)]);
+    $r->post('/cdrs/delete-progress', [$cdr, 'deleteProgress'], [$role(Menu::STAFF)]);
     $r->get('/cdrs/{id}', [$cdr, 'show'], [$all]);
     $r->get('/reports/latest-cdr', [$cdr, 'later'], [$all]);
     $r->get('/reports/later-cdr', static fn () => Response::redirect(url('/reports/latest-cdr')));
