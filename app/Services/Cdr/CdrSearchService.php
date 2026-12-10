@@ -296,7 +296,23 @@ final class CdrSearchService
 
         if ($mode === 'all') {
             $filters = ['from' => '2000-01-01', 'to' => gmdate('Y-m-d'), 'tz' => $filters['tz'] ?? 'UTC'];
-        } elseif ($mode !== 'filtered') {
+        } elseif ($mode === 'filtered') {
+            // Hard guard: filtered delete must always be date-bounded (same as the CDR search UI).
+            $from = $this->date($filters['from'] ?? null);
+            $to = $this->date($filters['to'] ?? null);
+            if ($from === null || $to === null) {
+                return [
+                    'ok' => false,
+                    'detail' => 'Delete filtered requires valid From/To dates.',
+                    'deleted' => 0,
+                    'remaining' => 0,
+                    'done' => true,
+                    'batch' => $batch,
+                ];
+            }
+            $filters['from'] = $from;
+            $filters['to'] = $to;
+        } else {
             return ['ok' => false, 'detail' => 'Unknown delete mode.', 'deleted' => 0, 'remaining' => 0, 'done' => true, 'batch' => $batch];
         }
 
@@ -490,9 +506,12 @@ final class CdrSearchService
         return $n;
     }
 
-    /** Delete all CDRs matching filters (max 50k). */
+    /** Delete all CDRs matching filters (max 50k). Requires a date-bounded filter set. */
     public function deleteFiltered(TenantScope $scope, array $filters, int $max = 50000): int
     {
+        if ($this->date($filters['from'] ?? null) === null || $this->date($filters['to'] ?? null) === null) {
+            return 0;
+        }
         [$where, $params] = $this->where($scope, $filters);
         $st = $this->pdo->prepare("SELECT c.id FROM cdrs c WHERE {$where} ORDER BY c.id DESC LIMIT " . (int) $max);
         $st->execute($params);

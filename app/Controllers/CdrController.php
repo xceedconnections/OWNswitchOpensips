@@ -11,8 +11,14 @@ use Ownswitch\Services\Cdr\CdrSearchService;
 
 final class CdrController extends BaseController
 {
-    /** @return array<string,mixed> whitelisted string filters from query or POST */
-    private function filters(Request $r, bool $requireDates = true): array
+    /**
+     * Whitelisted filters from query or POST.
+     *
+     * @param bool $requireDates when true, fill from/to via dateRange if missing (list/export)
+     * @param bool $postFirst prefer POST body over query (delete-progress AJAX)
+     * @return array<string,mixed>
+     */
+    private function filters(Request $r, bool $requireDates = true, bool $postFirst = false): array
     {
         $f = ['tz' => $this->userTimezone($r)];
         if ($requireDates) {
@@ -21,9 +27,9 @@ final class CdrController extends BaseController
             $f['to'] = $to;
         }
         foreach (['customer_id', 'carrier_id', 'src', 'dst', 'disposition', 'min_duration', 'from', 'to'] as $k) {
-            $v = $r->query($k);
+            $v = $postFirst ? $r->input($k, null) : $r->query($k);
             if (!is_string($v) || $v === '') {
-                $v = $r->input($k, null);
+                $v = $postFirst ? $r->query($k) : $r->input($k, null);
             }
             if (is_string($v) && $v !== '') {
                 if (($k === 'from' || $k === 'to') && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $v)) {
@@ -37,6 +43,31 @@ final class CdrController extends BaseController
             $f['from'] = $from;
             $f['to'] = $to;
         }
+        $f['tz'] = $this->userTimezone($r);
+        return $f;
+    }
+
+    /**
+     * Filters for Delete filtered — must use the posted search snapshot, never widen to all-time.
+     *
+     * @return array<string,mixed>|null null when from/to are missing (refuse full wipe)
+     */
+    private function filtersForFilteredDelete(Request $r): ?array
+    {
+        // Do not default dates — missing from/to would otherwise delete far more than the UI shows.
+        $f = $this->filters($r, false, true);
+        $from = is_string($f['from'] ?? null) ? (string) $f['from'] : '';
+        $to = is_string($f['to'] ?? null) ? (string) $f['to'] : '';
+        if ($from === '' || $to === ''
+            || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $from)
+            || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $to)) {
+            return null;
+        }
+        if ($from > $to) {
+            [$from, $to] = [$to, $from];
+        }
+        $f['from'] = $from;
+        $f['to'] = $to;
         $f['tz'] = $this->userTimezone($r);
         return $f;
     }
@@ -216,7 +247,7 @@ final class CdrController extends BaseController
         if (!$scope->isStaff() && !$scope->isGlobal()) {
             return $this->forbidden();
         }
-        $mode = (string) $r->input('mode', 'selected');
+        $mode = strtolower(trim((string) $r->input('mode', 'selected')));
         $svc = new CdrSearchService($this->db());
         $n = 0;
         if ($mode === 'selected') {
@@ -229,12 +260,19 @@ final class CdrController extends BaseController
             }
             $n = $svc->deleteByIds($scope, array_map('intval', $ids));
         } elseif ($mode === 'filtered') {
-            $n = $svc->deleteFiltered($scope, $this->filters($r));
+            $filt = $this->filtersForFilteredDelete($r);
+            if ($filt === null) {
+                return $this->redirect($r, '/cdrs', 'Delete filtered needs From/To dates matching your search.', 'warning');
+            }
+            $n = $svc->deleteFiltered($scope, $filt);
         } elseif ($mode === 'all') {
-            $n = $svc->deleteFiltered($scope, ['from' => '2000-01-01', 'to' => gmdate('Y-m-d')]);
+            $n = $svc->deleteFiltered($scope, ['from' => '2000-01-01', 'to' => gmdate('Y-m-d'), 'tz' => $this->userTimezone($r)]);
         }
         $this->audit($r, 'cdr_delete', 'cdrs', null, null, ['mode' => $mode, 'count' => $n]);
-        $qs = http_build_query(array_filter($this->filters($r), 'is_string'));
+        $qs = http_build_query(array_filter(
+            $mode === 'filtered' ? ($this->filtersForFilteredDelete($r) ?? $this->filters($r)) : $this->filters($r),
+            'is_string'
+        ));
         return $this->redirect($r, '/cdrs' . ($qs !== '' ? '?' . $qs : ''), "Deleted {$n} CDR(s).", $n > 0 ? 'success' : 'warning');
     }
 
@@ -248,9 +286,18 @@ final class CdrController extends BaseController
         $mode = strtolower(trim((string) $r->input('mode', 'selected')));
         $phase = strtolower(trim((string) $r->input('phase', 'delete')));
         $svc = new CdrSearchService($this->db());
-        $filters = $this->filters($r, $mode !== 'all');
         if ($mode === 'all') {
             $filters = ['from' => '2000-01-01', 'to' => gmdate('Y-m-d'), 'tz' => $this->userTimezone($r)];
+        } elseif ($mode === 'filtered') {
+            $filters = $this->filtersForFilteredDelete($r);
+            if ($filters === null) {
+                return Response::json([
+                    'ok' => false,
+                    'detail' => 'Delete filtered requires From/To dates from the current search. Apply a date range and try again.',
+                ], 400);
+            }
+        } else {
+            $filters = $this->filters($r, true, true);
         }
 
         if ($phase === 'count') {
@@ -261,6 +308,9 @@ final class CdrController extends BaseController
             } else {
                 $total = $svc->countMatching($scope, $filters);
             }
+            $rangeNote = ($mode === 'filtered' && isset($filters['from'], $filters['to']))
+                ? " ({$filters['from']} → {$filters['to']})"
+                : '';
             return Response::json([
                 'ok' => true,
                 'phase' => 'count',
@@ -269,7 +319,13 @@ final class CdrController extends BaseController
                 'deleted' => 0,
                 'done' => $total === 0,
                 'percent' => $total === 0 ? 100 : 0,
-                'detail' => $total === 0 ? 'Nothing to delete.' : ("Found {$total} CDR(s) to delete."),
+                'filters' => $mode === 'filtered' ? [
+                    'from' => $filters['from'] ?? null,
+                    'to' => $filters['to'] ?? null,
+                ] : null,
+                'detail' => $total === 0
+                    ? 'Nothing to delete.'
+                    : ("Found {$total} CDR(s) to delete{$rangeNote}."),
             ]);
         }
 

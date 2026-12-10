@@ -123,16 +123,31 @@ if ($laterCdr && $periodLabel === '') {
 <?php if ($result['total'] === 0): ?>
     <div class="os-empty"><div class="os-empty-title">No calls match</div><div><?= $laterCdr ? 'No CDRs match these filters (or none yet).' : 'No CDRs in this period for the selected filters.' ?></div></div>
 <?php else: ?>
+    <?php
+    // Snapshot of filters that produced this result set (for Delete filtered).
+    // Avoid stuffing multiline src/dst into HTML attributes — use JSON data attr.
+    $deleteFilterSnapshot = [];
+    foreach (['from', 'to', 'tz', 'customer_id', 'carrier_id', 'src', 'dst', 'disposition', 'min_duration'] as $fk) {
+        if (!array_key_exists($fk, $f)) {
+            continue;
+        }
+        $fv = $f[$fk];
+        if (is_string($fv) || is_int($fv)) {
+            $deleteFilterSnapshot[$fk] = (string) $fv;
+        }
+    }
+    ?>
     <form method="post" action="<?= e(url('/cdrs/delete')) ?>" id="cdr-bulk-form"
           data-cdr-delete-progress
           data-progress-url="<?= e(url('/cdrs/delete-progress')) ?>"
+          data-cdr-filters="<?= e(json_encode($deleteFilterSnapshot, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?: '{}') ?>"
           data-confirm-selected="Delete the selected CDRs? This cannot be undone."
-          data-confirm-filtered="Delete ALL CDRs matching the current filters? Progress will show until 100%."
+          data-confirm-filtered="Delete ALL CDRs matching the current filters (same date/CallerID/destination as this search)? Progress will show until 100%."
           data-confirm-all="Delete ALL CDRs in the system? This cannot be undone. Progress will show until 100%.">
         <?= csrf_field() ?>
-        <?php foreach ($f as $fk => $fv): if (is_string($fv) || is_int($fv)): ?>
+        <?php foreach ($deleteFilterSnapshot as $fk => $fv): ?>
             <input type="hidden" name="<?= e((string) $fk) ?>" value="<?= e((string) $fv) ?>">
-        <?php endif; endforeach; ?>
+        <?php endforeach; ?>
         <input type="hidden" name="sort" value="<?= e($sort) ?>">
         <input type="hidden" name="dir" value="<?= e($dir) ?>">
         <?php if ($canDelete): ?>

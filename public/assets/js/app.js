@@ -1468,6 +1468,48 @@
 
             var bodyBase = new FormData(form);
             bodyBase.set('mode', mode);
+
+            // Applied search filters: prefer server snapshot, then URL, then visible filter form.
+            // Ensures Delete filtered uses the same From/To (etc.) as the result table — never all days.
+            var filterKeys = ['from', 'to', 'tz', 'customer_id', 'carrier_id', 'src', 'dst', 'disposition', 'min_duration'];
+            var appliedFilters = {};
+            try {
+                var rawSnap = form.getAttribute('data-cdr-filters') || '{}';
+                var snap = JSON.parse(rawSnap);
+                if (snap && typeof snap === 'object') {
+                    filterKeys.forEach(function (k) {
+                        if (snap[k] != null && String(snap[k]) !== '') {
+                            appliedFilters[k] = String(snap[k]);
+                        }
+                    });
+                }
+            } catch (e) { /* ignore bad snapshot */ }
+            try {
+                var urlParams = new URLSearchParams(window.location.search || '');
+                filterKeys.forEach(function (k) {
+                    if (appliedFilters[k] != null) { return; }
+                    var uv = urlParams.get(k);
+                    if (uv != null && String(uv) !== '') {
+                        appliedFilters[k] = String(uv);
+                    }
+                });
+            } catch (e2) { /* ignore */ }
+            var filterForm = document.querySelector('form.os-report-filters');
+            if (filterForm) {
+                filterKeys.forEach(function (k) {
+                    if (appliedFilters[k] != null) { return; }
+                    var el = filterForm.querySelector('[name="' + k + '"]');
+                    if (el && el.value != null && String(el.value) !== '') {
+                        appliedFilters[k] = String(el.value);
+                    }
+                });
+            }
+            filterKeys.forEach(function (k) {
+                if (appliedFilters[k] != null) {
+                    bodyBase.set(k, appliedFilters[k]);
+                }
+            });
+
             // Collect checked ids for selected mode
             var ids = [];
             form.querySelectorAll('input.cdr-row-check:checked').forEach(function (cb) {
@@ -1478,6 +1520,10 @@
                 window.alert('Select at least one CDR to delete.');
                 return;
             }
+            if (mode === 'filtered' && (!appliedFilters.from || !appliedFilters.to)) {
+                window.alert('Delete filtered needs From and To dates from your current search.');
+                return;
+            }
 
             var disabled = [];
             form.querySelectorAll('button[type="submit"]').forEach(function (b) {
@@ -1485,7 +1531,10 @@
                 disabled.push(b);
             });
 
-            setProgress(0, 'Counting CDRs…', '');
+            var rangeLabel = (mode === 'filtered' && appliedFilters.from && appliedFilters.to)
+                ? (appliedFilters.from + ' → ' + appliedFilters.to)
+                : '';
+            setProgress(0, rangeLabel ? ('Counting CDRs for ' + rangeLabel + '…') : 'Counting CDRs…', '');
 
             var post = function (fields) {
                 var fd = new FormData();
@@ -1495,6 +1544,14 @@
                     }
                     fd.append(k, v);
                 });
+                // Re-assert applied filters last so they cannot be dropped or overwritten.
+                if (mode === 'filtered' || mode === 'all') {
+                    filterKeys.forEach(function (k) {
+                        if (appliedFilters[k] != null) {
+                            fd.set(k, appliedFilters[k]);
+                        }
+                    });
+                }
                 fd.set(csrfName, csrfVal);
                 fd.set('mode', mode);
                 Object.keys(fields).forEach(function (k) {
@@ -1527,12 +1584,19 @@
             post({ phase: 'count', 'ids[]': remainingIds })
                 .then(function (countRes) {
                     total = countRes.total | 0;
+                    if (countRes.filters && countRes.filters.from && countRes.filters.to) {
+                        rangeLabel = countRes.filters.from + ' → ' + countRes.filters.to;
+                    }
                     if (total === 0) {
                         setProgress(100, 'Nothing to delete.', '0 CDRs');
                         window.setTimeout(function () { window.location.reload(); }, 700);
                         return null;
                     }
-                    setProgress(0, 'Deleting CDRs…', '0 / ' + total.toLocaleString() + ' deleted · ' + total.toLocaleString() + ' left');
+                    setProgress(
+                        0,
+                        rangeLabel ? ('Deleting CDRs for ' + rangeLabel + '…') : 'Deleting CDRs…',
+                        '0 / ' + total.toLocaleString() + ' deleted · ' + total.toLocaleString() + ' left'
+                    );
                     var step = function () {
                         return post({
                             phase: 'delete',
