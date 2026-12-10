@@ -61,9 +61,13 @@ $filterQs = http_build_query(array_filter([
         </div>
         <div class="col-auto"><button class="btn btn-outline-primary btn-sm" type="submit">Save</button></div>
         <div class="col-auto">
-            <button type="button" class="btn btn-primary btn-sm" id="os-spy-open-phone"<?= $monitorExt === '' ? ' disabled' : '' ?>>
+            <?php
+            $spyPhoneHref = url('/calls-online/spy-phone' . ($monitorExt !== '' ? ('?ext=' . rawurlencode($monitorExt)) : ''));
+            ?>
+            <a class="btn btn-primary btn-sm" id="os-spy-open-phone" href="<?= e($spyPhoneHref) ?>"
+               target="ownswitch_spy_phone" rel="noopener">
                 <i class="bi bi-headphones me-1"></i>Open spy phone
-            </button>
+            </a>
         </div>
         <div class="col-auto small text-muted">
             Admin only · listen only (spy). Create SIPs under
@@ -232,7 +236,7 @@ $refreshUrl = url('/calls-online?' . http_build_query(array_filter([
 <script>
 (function () {
   var url = <?= json_encode($refreshUrl, JSON_THROW_ON_ERROR) ?>;
-  var spyPhoneUrl = <?= json_encode(url('/calls-online/spy-phone'), JSON_THROW_ON_ERROR) ?>;
+  var spyPhoneBase = <?= json_encode(url('/calls-online/spy-phone'), JSON_THROW_ON_ERROR) ?>;
   var monitorUrl = <?= json_encode(url('/calls-online/monitor'), JSON_THROW_ON_ERROR) ?>;
   var csrf = <?= json_encode(csrf_token(), JSON_THROW_ON_ERROR) ?>;
   var timer = window.setTimeout(function () { window.location.href = url; }, <?= (int) $refresh * 1000 ?>);
@@ -269,32 +273,52 @@ $refreshUrl = url('/calls-online?' . http_build_query(array_filter([
     toast.className = 'alert py-2 px-3 mb-3 ' + (ok ? 'alert-success' : 'alert-danger');
     toast.textContent = msg;
   }
-  function openSpyPhone() {
-    spyWin = window.open(spyPhoneUrl, 'ownswitch_spy_phone', 'width=380,height=520,menubar=no,toolbar=no,status=no,resizable=yes');
+  function spyPhoneUrl(ext) {
+    ext = String(ext || '').trim();
+    return spyPhoneBase + (ext ? ('?ext=' + encodeURIComponent(ext)) : '');
+  }
+  function openSpyPhone(ext) {
+    var href = spyPhoneUrl(ext);
+    var openBtn = document.getElementById('os-spy-open-phone');
+    if (openBtn) openBtn.setAttribute('href', href);
+    spyWin = window.open(href, 'ownswitch_spy_phone');
     if (!spyWin) {
-      showToast('Allow popups for this site to open the spy phone.', false);
+      showToast('Popup blocked — use Open spy phone (or allow popups for this site).', false);
     }
     return spyWin;
   }
   var openBtn = document.getElementById('os-spy-open-phone');
-  if (openBtn) {
-    openBtn.addEventListener('click', function () { openSpyPhone(); });
-  }
   var extSel = document.getElementById('monitor_ext');
-  if (extSel && openBtn) {
-    extSel.addEventListener('change', function () {
-      openBtn.disabled = !extSel.value;
+  function syncSpyLink() {
+    if (!openBtn) return;
+    var ext = extSel ? String(extSel.value || '').trim() : '';
+    openBtn.setAttribute('href', spyPhoneUrl(ext));
+  }
+  if (extSel) {
+    extSel.addEventListener('change', syncSpyLink);
+    syncSpyLink();
+  }
+  if (openBtn) {
+    openBtn.addEventListener('click', function (ev) {
+      // Prefer named window so Spy clicks can reuse it; fall back to normal nav if blocked.
+      var ext = extSel ? String(extSel.value || '').trim() : '';
+      var w = window.open(spyPhoneUrl(ext), 'ownswitch_spy_phone');
+      if (w) {
+        spyWin = w;
+        ev.preventDefault();
+        try { w.focus(); } catch (e) { /* ignore */ }
+      }
     });
   }
   document.querySelectorAll('.os-spy-btn').forEach(function (btn) {
     btn.addEventListener('click', function () {
-      var ext = btn.getAttribute('data-monitor-ext') || (extSel ? extSel.value : '');
+      var ext = (extSel && extSel.value) ? String(extSel.value).trim() : (btn.getAttribute('data-monitor-ext') || '');
       if (!ext) {
-        showToast('Save an Admin SIP above first.', false);
+        showToast('Select an Admin SIP above first (System Tools → Admin SIP).', false);
         return;
       }
       if (!spyWin || spyWin.closed) {
-        openSpyPhone();
+        openSpyPhone(ext);
       }
       var body = new FormData();
       body.append('_csrf', csrf);
@@ -314,7 +338,7 @@ $refreshUrl = url('/calls-online?' . http_build_query(array_filter([
           btn.disabled = false;
           var data = pack.data || {};
           if (data.ok) {
-            showToast(data.detail || 'Spy started — answer/listen in the spy phone.', true);
+            showToast(data.detail || 'Spy started — listen in the spy phone window.', true);
           } else {
             showToast(data.error || data.detail || 'Spy failed', false);
           }

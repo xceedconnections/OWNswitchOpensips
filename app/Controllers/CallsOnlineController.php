@@ -155,8 +155,21 @@ final class CallsOnlineController extends BaseController
         if (!in_array($role, ['super_admin', 'admin'], true)) {
             return $this->forbidden();
         }
-        $ext = trim((string) ($_SESSION['monitor_extension'] ?? ''));
-        $accounts = (new AdminSipService($this->db()))->list();
+        $svc = new AdminSipService($this->db());
+        $svc->ensureSchema();
+        $ext = trim((string) $r->query('ext', ''));
+        if ($ext === '') {
+            $ext = trim((string) ($_SESSION['monitor_extension'] ?? ''));
+        }
+        if ($ext !== '' && preg_match('/^[0-9A-Za-z_@.\-\/]+$/', $ext)) {
+            $row = $svc->findByUsername($ext);
+            if ($row !== null) {
+                $_SESSION['monitor_extension'] = (string) $row['username'];
+                $_SESSION['monitor_sip_id'] = (int) $row['id'];
+                $ext = (string) $row['username'];
+            }
+        }
+        $accounts = $svc->list();
         $webrtc = ['enabled' => false, 'listening' => false];
         try {
             $webrtc = (new WebrtcService())->status();
