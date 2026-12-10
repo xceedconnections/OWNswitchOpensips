@@ -1,0 +1,361 @@
+<?php
+/** @var string $tab @var bool $helper @var array $diskStatus @var bool $diskJustCleaned @var string $diskFreed @var array $cron @var array $restartStatus @var bool $apiEnabled */
+$tab = in_array(($tab ?? 'disk'), ['disk', 'restart', 'api', 'cron'], true) ? $tab : 'disk';
+$s = is_array($diskStatus ?? null) ? $diskStatus : [];
+$diskJustCleaned = !empty($diskJustCleaned);
+$diskFreed = (string) ($diskFreed ?? '');
+$diskHelper = !empty($s['helper']);
+$jobs = is_array($cron['jobs'] ?? null) ? $cron['jobs'] : [];
+$binlog = is_array($cron['binlog'] ?? null) ? $cron['binlog'] : [];
+$rs = is_array($restartStatus ?? null) ? $restartStatus : [];
+$restartHelper = !empty($rs['helper']);
+$opensipsActive = !empty($rs['opensips_active']);
+$opensipsState = (string) ($rs['opensips_state'] ?? 'unknown');
+$uptime = (string) ($rs['host_uptime'] ?? '');
+$backupJob = null;
+foreach ($jobs as $j) {
+    if (($j['id'] ?? '') === 'backup') {
+        $backupJob = $j;
+        break;
+    }
+}
+$backupHm = (string) ($backupJob['time_hm'] ?? '12:00');
+$backupTz = (string) ($backupJob['timezone'] ?? 'Asia/Karachi');
+if ($backupHm === '') {
+    $backupHm = '12:00';
+}
+if ($backupTz === '' || $backupTz === 'UTC') {
+    // Prefer Karachi when timer has not reported a TZ yet (matches server default).
+    if (($backupJob['schedule'] ?? '') === '' || stripos((string) ($backupJob['schedule'] ?? ''), 'Karachi') !== false) {
+        $backupTz = 'Asia/Karachi';
+    }
+}
+?>
+<div class="os-page-head">
+    <div>
+        <h1 class="os-page-title">System Tools</h1>
+        <p class="os-page-sub">Disk cleanup, restarts, API gate, and scheduled jobs</p>
+    </div>
+    <a class="btn btn-outline-secondary btn-sm" href="<?= e(url('/settings')) ?>"><i class="bi bi-gear me-1"></i>Settings</a>
+</div>
+
+<?php if (!$helper && !$diskHelper && !$restartHelper): ?>
+    <div class="alert alert-warning">
+        System helpers are not installed yet. As root run:
+        <pre class="mb-0 mt-2 small">sudo bash /opt/ownswitch-src/deploy/install-system-tools-helper.sh
+sudo bash /opt/ownswitch-src/deploy/install-disk-clean-helper.sh</pre>
+        Or open <a href="<?= e(url('/settings/version')) ?>">Update</a> after pulling latest main.
+    </div>
+<?php endif; ?>
+
+<ul class="nav nav-tabs mb-3" role="tablist">
+    <?php
+    $tabs = [
+        'disk' => ['Disk Clean', 'bi-trash'],
+        'restart' => ['Restart', 'bi-arrow-repeat'],
+        'api' => ['API', 'bi-plugin'],
+        'cron' => ['Cron', 'bi-clock-history'],
+    ];
+    foreach ($tabs as $id => [$label, $icon]):
+        $active = $tab === $id;
+        ?>
+        <li class="nav-item" role="presentation">
+            <a class="nav-link<?= $active ? ' active' : '' ?>" href="<?= e(url('/settings/system-tools?tab=' . $id)) ?>">
+                <i class="bi <?= e($icon) ?> me-1"></i><?= e($label) ?>
+            </a>
+        </li>
+    <?php endforeach; ?>
+</ul>
+
+<?php if ($tab === 'disk'): ?>
+    <?php if ($diskJustCleaned): ?>
+        <div class="alert alert-success">
+            Safe clean finished<?= $diskFreed !== '' ? ' — freed <strong>' . e($diskFreed) . '</strong>' : '' ?>.
+        </div>
+    <?php endif; ?>
+
+    <?php if (($s['detail'] ?? '') !== '' && empty($s['ok']) && empty($diskJustCleaned)): ?>
+        <div class="alert alert-warning"><?= e((string) $s['detail']) ?></div>
+    <?php endif; ?>
+
+    <div class="row g-3 mb-3">
+        <div class="col-md-4">
+            <div class="os-panel p-3 h-100">
+                <h2 class="h6 text-muted">Root disk</h2>
+                <div class="fs-5 mb-1"><?= e((string) ($s['root_use_percent'] ?? '—')) ?>% used</div>
+                <div class="small text-muted">
+                    <?= e((string) ($s['root_used_h'] ?? '—')) ?> used ·
+                    <?= e((string) ($s['root_avail_h'] ?? '—')) ?> free ·
+                    <?= e((string) ($s['root_size_h'] ?? '—')) ?> total
+                </div>
+            </div>
+        </div>
+        <div class="col-md-4">
+            <div class="os-panel p-3 h-100">
+                <h2 class="h6 text-muted">Estimated safe reclaim</h2>
+                <div class="fs-5 mb-1"><?= e((string) ($s['estimate_h'] ?? '—')) ?></div>
+                <div class="small text-muted">Journal + syslog + apt + old UI releases</div>
+            </div>
+        </div>
+        <div class="col-md-4">
+            <div class="os-panel p-3 h-100">
+                <h2 class="h6 text-muted">Current release</h2>
+                <div class="os-mono small text-break"><?= e((string) (($s['current_release'] ?? '') !== '' ? $s['current_release'] : '—')) ?></div>
+                <div class="small text-muted mt-2"><?= e((string) ($s['releases_count'] ?? '0')) ?> UI release folders</div>
+            </div>
+        </div>
+    </div>
+
+    <div class="os-panel p-3 mb-3">
+        <h2 class="h6">What will be cleaned</h2>
+        <div class="table-responsive">
+            <table class="table table-sm align-middle mb-0">
+                <thead>
+                <tr>
+                    <th>Target</th>
+                    <th>Size now</th>
+                    <th>Action</th>
+                </tr>
+                </thead>
+                <tbody>
+                <tr>
+                    <td>journald (<code>/var/log/journal</code>)</td>
+                    <td><?= e((string) ($s['journal_h'] ?? '—')) ?></td>
+                    <td class="small text-muted">Vacuum to 500&nbsp;MB and cap growth</td>
+                </tr>
+                <tr>
+                    <td>syslog (<code>/var/log/syslog*</code>)</td>
+                    <td><?= e((string) ($s['syslog_h'] ?? '—')) ?></td>
+                    <td class="small text-muted">Truncate active + remove rotated copies</td>
+                </tr>
+                <tr>
+                    <td>apt cache (<code>/var/cache/apt</code>)</td>
+                    <td><?= e((string) ($s['apt_h'] ?? '—')) ?></td>
+                    <td class="small text-muted"><code>apt-get clean</code></td>
+                </tr>
+                <tr>
+                    <td>Old portal releases (<code>/opt/ownswitch/releases</code>)</td>
+                    <td><?= e((string) ($s['releases_h'] ?? '—')) ?></td>
+                    <td class="small text-muted">Keep current + 3 newest UI builds</td>
+                </tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="os-panel p-3">
+        <form method="post" action="<?= e(url('/settings/system-tools/disk-clean')) ?>" data-confirm="Run safe Disk Clean now? This frees journal/syslog/apt/old releases only — not CDRs or billing tables.">
+            <?= csrf_field() ?>
+            <button type="submit" class="btn btn-primary" data-once<?= !$diskHelper ? ' disabled' : '' ?>>
+                <i class="bi bi-trash3 me-1"></i>Clean safe space now
+            </button>
+            <a class="btn btn-outline-secondary" href="<?= e(url('/settings/system-tools?tab=disk')) ?>"><i class="bi bi-arrow-clockwise me-1"></i>Refresh</a>
+            <a class="btn btn-outline-secondary" href="<?= e(url('/settings/backup')) ?>">Manage backups</a>
+        </form>
+        <?php if (!$diskHelper): ?>
+            <div class="alert alert-warning mt-3 mb-0">
+                The Disk Clean helper is not installed yet. As root run:
+                <pre class="mb-0 mt-2 small">sudo bash /opt/ownswitch-src/deploy/install-disk-clean-helper.sh</pre>
+            </div>
+        <?php endif; ?>
+        <p class="small text-muted mt-3 mb-0">
+            Safe reclaim only — does not delete CDRs, ACC, billing data, or current release.
+            Binlog retention is shown under the Cron tab.
+        </p>
+    </div>
+
+<?php elseif ($tab === 'restart'): ?>
+    <div class="row g-3">
+        <div class="col-lg-6">
+            <div class="os-panel p-3 h-100">
+                <h2 class="h6 mb-1">OpenSIPS</h2>
+                <p class="small text-muted mb-3">Restarts the SIP proxy only. Active calls and registrations may drop for a few seconds.</p>
+                <p class="mb-3">
+                    <?php if ($opensipsActive): ?>
+                        <span class="badge text-bg-success">Active</span>
+                    <?php else: ?>
+                        <span class="badge text-bg-secondary"><?= e($opensipsState !== '' ? $opensipsState : 'unknown') ?></span>
+                    <?php endif; ?>
+                    <span class="small text-muted ms-1">service state: <?= e($opensipsState !== '' ? $opensipsState : 'unknown') ?></span>
+                </p>
+                <form method="post" action="<?= e(url('/settings/restart/opensips')) ?>" data-confirm="Restart OpenSIPS now? Active calls and SIP registrations may drop briefly.">
+                    <?= csrf_field() ?>
+                    <button type="submit" class="btn btn-primary" data-once<?= !$restartHelper ? ' disabled' : '' ?>>
+                        <i class="bi bi-arrow-repeat me-1"></i>Restart OpenSIPS
+                    </button>
+                </form>
+            </div>
+        </div>
+        <div class="col-lg-6">
+            <div class="os-panel p-3 h-100">
+                <h2 class="h6 mb-1">Server</h2>
+                <p class="small text-muted mb-3">Reboots the whole host (OS, portal, OpenSIPS, and all services). Use only when needed.</p>
+                <?php if ($uptime !== ''): ?>
+                    <p class="mb-3 small text-muted">Host <?= e($uptime) ?></p>
+                <?php else: ?>
+                    <p class="mb-3 small text-muted">Host uptime is unavailable until the restart helper is installed.</p>
+                <?php endif; ?>
+                <form method="post" action="<?= e(url('/settings/restart/server')) ?>" data-confirm="Reboot this entire server now? The portal will go offline until the host finishes restarting.">
+                    <?= csrf_field() ?>
+                    <button type="submit" class="btn btn-outline-danger" data-once<?= !$restartHelper ? ' disabled' : '' ?>>
+                        <i class="bi bi-power me-1"></i>Restart server
+                    </button>
+                </form>
+            </div>
+        </div>
+    </div>
+
+<?php elseif ($tab === 'api'): ?>
+    <div class="os-panel p-3 mb-3">
+        <h2 class="h6">Desktop Softphone API</h2>
+        <?php if (!empty($apiEnabled)): ?>
+            <p class="mb-2"><span class="badge text-bg-success">Enabled</span> Softphones can sign in to this server.</p>
+        <?php else: ?>
+            <p class="mb-2"><span class="badge text-bg-secondary">Disabled</span> Softphones cannot connect. Login and Bearer tokens are rejected.</p>
+        <?php endif; ?>
+        <p class="small text-muted mb-3">
+            Sign-in accepts the <strong>portal</strong> username/email + password, or a <strong>SIP user</strong> username + SIP password.
+            Domain in the app must be this host (e.g. <code>opensips.vcdialler.com</code>).
+        </p>
+        <div class="d-flex flex-wrap gap-2">
+            <?php if (!empty($apiEnabled)): ?>
+                <form method="post" action="<?= e(url('/settings/api/disable')) ?>" data-confirm="Disable the Desktop Softphone API? All softphone sessions will be signed out.">
+                    <?= csrf_field() ?>
+                    <button type="submit" class="btn btn-outline-danger" data-once>Disable API</button>
+                </form>
+            <?php else: ?>
+                <form method="post" action="<?= e(url('/settings/api/enable')) ?>">
+                    <?= csrf_field() ?>
+                    <button type="submit" class="btn btn-primary" data-once>Enable API</button>
+                </form>
+            <?php endif; ?>
+            <a class="btn btn-outline-secondary" href="<?= e(url('/docs/desktop-api')) ?>">API documentation</a>
+        </div>
+    </div>
+    <div class="os-panel p-3">
+        <h2 class="h6">Endpoints</h2>
+        <ul class="mb-0 small">
+            <li><code>POST /api/desktop/login</code> — obtain Bearer token</li>
+            <li><code>GET /api/desktop/me</code> — profile, menus, SIP accounts</li>
+            <li><code>GET /api/desktop/cdrs</code> · <code>/reports/summary</code> · <code>/billing</code></li>
+            <li><code>POST /api/desktop/dialer/credentials</code> · <code>GET /api/desktop/dialer/engine</code></li>
+        </ul>
+    </div>
+
+<?php else: /* cron */ ?>
+    <div class="os-panel p-0 mb-3">
+        <div class="p-3 border-bottom">
+            <h2 class="h6 mb-0">Scheduled jobs</h2>
+        </div>
+        <div class="table-responsive">
+            <table class="table table-sm mb-0 os-table align-middle">
+                <thead>
+                <tr>
+                    <th>Job</th>
+                    <th>Schedule</th>
+                    <th>Status</th>
+                    <th>Next / last</th>
+                </tr>
+                </thead>
+                <tbody>
+                <?php if ($jobs === []): ?>
+                    <tr><td colspan="4" class="text-muted p-3">No job data yet. Install the System Tools helper.</td></tr>
+                <?php else: ?>
+                    <?php foreach ($jobs as $j): ?>
+                        <tr>
+                            <td class="fw-semibold"><?= e((string) ($j['name'] ?? '')) ?></td>
+                            <td class="os-mono small"><?= e((string) ($j['schedule'] ?? '')) ?></td>
+                            <td>
+                                <?php
+                                $st = (string) ($j['active'] ?? '');
+                                $cls = $st === 'active' ? 'success' : ($st === 'file' ? 'secondary' : 'warning');
+                                ?>
+                                <span class="badge text-bg-<?= e($cls) ?>"><?= e($st !== '' ? $st : '—') ?></span>
+                            </td>
+                            <td class="small text-muted">
+                                <?php if (($j['next'] ?? '') !== ''): ?>Next: <?= e((string) $j['next']) ?><br><?php endif; ?>
+                                <?php if (($j['last'] ?? '') !== ''): ?>Last: <?= e((string) $j['last']) ?><?php endif; ?>
+                                <?php if (($j['next'] ?? '') === '' && ($j['last'] ?? '') === ''): ?>—<?php endif; ?>
+                            </td>
+                        </tr>
+                    <?php endforeach; ?>
+                <?php endif; ?>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="row g-3">
+        <div class="col-lg-6">
+            <div class="os-panel p-3 h-100">
+                <h2 class="h6 mb-2">Backup schedule</h2>
+                <p class="small text-muted mb-3">
+                    Default: <strong>12:00 PM Asia/Karachi</strong> (Pakistan time).
+                    Saved on <span class="os-mono">ownswitch-backup.timer</span>.
+                </p>
+                <form method="post" action="<?= e(url('/settings/system-tools/cron')) ?>">
+                    <?= csrf_field() ?>
+                    <div class="row g-2 align-items-end">
+                        <div class="col-sm-4">
+                            <label class="form-label small mb-1" for="backup_time">Time (24h)</label>
+                            <input class="form-control" type="time" id="backup_time" name="backup_time" value="<?= e($backupHm) ?>" required<?= !$helper ? ' disabled' : '' ?>>
+                        </div>
+                        <div class="col-sm-5">
+                            <label class="form-label small mb-1" for="backup_timezone">Timezone</label>
+                            <select class="form-select" id="backup_timezone" name="backup_timezone"<?= !$helper ? ' disabled' : '' ?>>
+                                <?php
+                                $tzOpts = [
+                                    'Asia/Karachi' => 'Pakistan (Asia/Karachi)',
+                                    'America/Los_Angeles' => 'PST/PDT (America/Los_Angeles)',
+                                    'America/New_York' => 'EST/EDT (America/New_York)',
+                                    'UTC' => 'UTC',
+                                    'Europe/London' => 'Europe/London',
+                                ];
+                                foreach ($tzOpts as $k => $label):
+                                    ?>
+                                    <option value="<?= e($k) ?>"<?= $backupTz === $k ? ' selected' : '' ?>><?= e($label) ?></option>
+                                <?php endforeach; ?>
+                            </select>
+                        </div>
+                        <div class="col-sm-3">
+                            <button type="submit" class="btn btn-primary w-100" data-once<?= !$helper ? ' disabled' : '' ?>>Save</button>
+                        </div>
+                    </div>
+                </form>
+                <?php if (!$helper): ?>
+                    <div class="alert alert-warning mt-3 mb-0 small">
+                        Install System Tools helper to edit cron:
+                        <span class="os-mono">sudo bash /opt/ownswitch-src/deploy/install-system-tools-helper.sh</span>
+                    </div>
+                <?php endif; ?>
+            </div>
+        </div>
+        <div class="col-lg-6">
+            <div class="os-panel p-3 h-100">
+                <h2 class="h6 mb-2">MySQL binary log (binlog)</h2>
+                <p class="small text-muted mb-3">Retention after each daily backup (~1 day). Not packed inside backup archives.</p>
+                <table class="table table-sm mb-0 os-table">
+                    <tr>
+                        <td class="text-muted">Expire after</td>
+                        <td class="fw-semibold">
+                            <?php if (($binlog['expire_days'] ?? '') !== ''): ?>
+                                <?= e((string) $binlog['expire_days']) ?> days
+                                <span class="small text-muted">(<?= e((string) $binlog['expire_seconds']) ?>s)</span>
+                            <?php else: ?>
+                                —
+                            <?php endif; ?>
+                        </td>
+                    </tr>
+                    <tr>
+                        <td class="text-muted">Max binlog size</td>
+                        <td class="os-mono"><?= e(($binlog['max_size'] ?? '') !== '' ? (string) $binlog['max_size'] : '—') ?></td>
+                    </tr>
+                    <tr>
+                        <td class="text-muted">Files on disk</td>
+                        <td class="os-mono"><?= e((string) ($binlog['file_count'] ?? '0')) ?></td>
+                    </tr>
+                </table>
+            </div>
+        </div>
+    </div>
+<?php endif; ?>

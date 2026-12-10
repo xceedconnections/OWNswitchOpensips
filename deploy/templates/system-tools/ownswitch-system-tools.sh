@@ -1,0 +1,226 @@
+#!/usr/bin/env bash
+# Ownswitch System Tools helper (Disk Clean + Cron schedule + binlog info).
+# Installed as /usr/local/sbin/ownswitch-system-tools (root via sudoers).
+# Usage:
+#   ownswitch-system-tools status
+#   ownswitch-system-tools disk-status
+#   ownswitch-system-tools disk-clean
+#   ownswitch-system-tools cron-list
+#   ownswitch-system-tools cron-set-backup <HH:MM> [Asia/Karachi]
+#   ownswitch-system-tools binlog-status
+set -euo pipefail
+
+CMD="${1:-status}"
+ARG2="${2:-}"
+ARG3="${3:-}"
+
+BACKUP_DIR="${OWNSWITCH_BACKUP_DIR:-/var/lib/ownswitch/backups}"
+LOG_DIR="${OWNSWITCH_LOG_DIR:-/var/log/ownswitch}"
+REC_DIR="${OWNSWITCH_RECORDINGS_DIR:-/var/lib/ownswitch/recordings}"
+TIMER_DROPIN_DIR="/etc/systemd/system/ownswitch-backup.timer.d"
+TIMER_DROPIN="${TIMER_DROPIN_DIR}/schedule.conf"
+
+kv() { printf '%s=%s\n' "$1" "$2"; }
+
+status() {
+  kv helper 1
+  kv ok 1
+  kv message "System tools helper ready."
+}
+
+disk_status() {
+  local root_line free_kb used_kb total_kb
+  root_line="$(df -Pk / 2>/dev/null | awk 'NR==2 {print $2" "$3" "$4" "$5}')"
+  total_kb="$(echo "$root_line" | awk '{print $1}')"
+  used_kb="$(echo "$root_line" | awk '{print $2}')"
+  free_kb="$(echo "$root_line" | awk '{print $3}')"
+  local backups_bytes=0 logs_bytes=0 rec_bytes=0 tmp_bytes=0
+  if [[ -d "$BACKUP_DIR" ]]; then
+    backups_bytes="$(du -sb "$BACKUP_DIR" 2>/dev/null | awk '{print $1}')"
+  fi
+  if [[ -d "$LOG_DIR" ]]; then
+    logs_bytes="$(du -sb "$LOG_DIR" 2>/dev/null | awk '{print $1}')"
+  fi
+  if [[ -d "$REC_DIR" ]]; then
+    rec_bytes="$(du -sb "$REC_DIR" 2>/dev/null | awk '{print $1}')"
+  fi
+  tmp_bytes="$(du -sb /tmp/ownswitch* 2>/dev/null | awk '{s+=$1} END {print s+0}')"
+  local journal_bytes=0
+  journal_bytes="$(journalctl --disk-usage 2>/dev/null | grep -oE '[0-9.]+[KMGT]?' | head -1 || true)"
+  kv helper 1
+  kv disk_total_kb "${total_kb:-0}"
+  kv disk_used_kb "${used_kb:-0}"
+  kv disk_free_kb "${free_kb:-0}"
+  kv backups_bytes "${backups_bytes:-0}"
+  kv logs_bytes "${logs_bytes:-0}"
+  kv recordings_bytes "${rec_bytes:-0}"
+  kv tmp_bytes "${tmp_bytes:-0}"
+  kv journal "${journal_bytes:-}"
+  kv ok 1
+  kv message "Disk status collected."
+}
+
+disk_clean() {
+  local freed=0
+  # Temp Ownswitch work dirs older than 1 day
+  find /tmp -maxdepth 1 -type d -name 'ownswitch-*' -mtime +0 -print0 2>/dev/null \
+    | xargs -0 -r rm -rf -- || true
+  find /tmp -maxdepth 1 -type f \( -name 'ownswitch-*' -o -name 'os_up_*' \) -mtime +0 -delete 2>/dev/null || true
+
+  # Portal logs older than 14 days
+  if [[ -d "$LOG_DIR" ]]; then
+    find "$LOG_DIR" -type f -name '*.log*' -mtime +14 -delete 2>/dev/null || true
+  fi
+
+  # Keep last 14 backup archives; delete older by mtime
+  if [[ -d "$BACKUP_DIR" ]]; then
+    mapfile -t old_bak < <(find "$BACKUP_DIR" -maxdepth 1 -type f -name 'ownswitch-backup-*.tar.gz' -printf '%T@ %p\n' 2>/dev/null | sort -nr | awk 'NR>14 {print $2}')
+    for f in "${old_bak[@]:-}"; do
+      [[ -n "${f:-}" && -f "$f" ]] && rm -f -- "$f" || true
+    done
+  fi
+
+  # Recordings older than retention (default 7 days) if directory exists
+  local ret_days=7
+  if [[ -f /etc/ownswitch/ownswitch.env ]]; then
+    # shellcheck disable=SC1091
+    ret_days="$(grep -E '^RECORDING_RETENTION_DAYS=' /etc/ownswitch/ownswitch.env 2>/dev/null | head -1 | cut -d= -f2- | tr -d '"' || true)"
+  fi
+  [[ "$ret_days" =~ ^[0-9]+$ ]] || ret_days=7
+  if [[ -d "$REC_DIR" && "$ret_days" -gt 0 ]]; then
+    find "$REC_DIR" -type f \( -name '*.wav' -o -name '*.mp3' -o -name '*.ogg' \) -mtime +"$ret_days" -delete 2>/dev/null || true
+  fi
+
+  # Journal vacuum (keep 7 days / 500M)
+  journalctl --vacuum-time=7d --vacuum-size=500M >/dev/null 2>&1 || true
+
+  # apt/cache soft clean (safe)
+  apt-get clean >/dev/null 2>&1 || true
+
+  disk_status
+  kv message "Disk cleanup finished."
+}
+
+cron_list() {
+  kv helper 1
+  # Backup timer
+  local next="" last="" calendar="" tz="UTC"
+  if systemctl list-timers ownswitch-backup.timer --no-pager >/dev/null 2>&1; then
+    next="$(systemctl show ownswitch-backup.timer -p NextElapseUSecRealtime --value 2>/dev/null || true)"
+    last="$(systemctl show ownswitch-backup.timer -p LastTriggerUSec --value 2>/dev/null || true)"
+    calendar="$(systemctl show ownswitch-backup.timer -p TimersCalendar --value 2>/dev/null || true)"
+  fi
+  if [[ -f "$TIMER_DROPIN" ]]; then
+    local line
+    line="$(grep -E '^OnCalendar=' "$TIMER_DROPIN" | grep -v '^OnCalendar=$' | tail -1 | cut -d= -f2- || true)"
+    [[ -n "$line" ]] && calendar="$line"
+    tz="$(grep -E '^Timezone=' "$TIMER_DROPIN" | tail -1 | cut -d= -f2- || true)"
+  elif [[ -f /etc/systemd/system/ownswitch-backup.timer ]]; then
+    calendar="$(grep -E '^OnCalendar=' /etc/systemd/system/ownswitch-backup.timer | grep -v '^OnCalendar=$' | tail -1 | cut -d= -f2- || true)"
+  elif [[ -f /lib/systemd/system/ownswitch-backup.timer ]]; then
+    calendar="$(grep -E '^OnCalendar=' /lib/systemd/system/ownswitch-backup.timer | grep -v '^OnCalendar=$' | tail -1 | cut -d= -f2- || true)"
+  fi
+  # OnCalendar may embed TZ: "*-*-* 12:00:00 Asia/Karachi"
+  if [[ -z "${tz:-}" || "$tz" == "UTC" ]]; then
+    if [[ "$calendar" =~ ([A-Za-z]+/[A-Za-z_]+) ]]; then
+      tz="${BASH_REMATCH[1]}"
+    elif [[ "$calendar" =~ [[:space:]](UTC)$ ]]; then
+      tz="UTC"
+    else
+      tz="${tz:-Asia/Karachi}"
+    fi
+  fi
+  [[ -z "$tz" ]] && tz="Asia/Karachi"
+  kv backup_timer_active "$(systemctl is-active ownswitch-backup.timer 2>/dev/null || echo unknown)"
+  kv backup_timer_enabled "$(systemctl is-enabled ownswitch-backup.timer 2>/dev/null || echo unknown)"
+  kv backup_on_calendar "${calendar:-}"
+  kv backup_timezone "${tz:-UTC}"
+  kv backup_next "${next:-}"
+  kv backup_last "${last:-}"
+
+  # Scheduler + autotune
+  kv scheduler_active "$(systemctl is-active ownswitch-scheduler.timer 2>/dev/null || echo unknown)"
+  kv scheduler_next "$(systemctl show ownswitch-scheduler.timer -p NextElapseUSecRealtime --value 2>/dev/null || true)"
+  kv autotune_active "$(systemctl is-active ownswitch-autotune.timer 2>/dev/null || echo unknown)"
+
+  # cron.d snippets
+  local cron_files=""
+  for f in /etc/cron.d/ownswitch-*; do
+    [[ -f "$f" ]] || continue
+    cron_files="${cron_files}${cron_files:+,}$(basename "$f")"
+  done
+  kv cron_d_files "${cron_files}"
+
+  kv ok 1
+  kv message "Cron / timer status collected."
+}
+
+cron_set_backup() {
+  local hm="$ARG2"
+  local tz="${ARG3:-Asia/Karachi}"
+  if [[ ! "$hm" =~ ^([01]?[0-9]|2[0-3]):([0-5][0-9])$ ]]; then
+    kv ok 0
+    kv message "Invalid time. Use HH:MM (24-hour)."
+    exit 1
+  fi
+  local hh mm
+  hh="$(printf '%02d' "$(echo "$hm" | cut -d: -f1)")"
+  mm="$(printf '%02d' "$(echo "$hm" | cut -d: -f2)")"
+  # Validate timezone exists
+  if [[ ! -f "/usr/share/zoneinfo/$tz" && "$tz" != "UTC" ]]; then
+    kv ok 0
+    kv message "Unknown timezone: $tz"
+    exit 1
+  fi
+  install -d -m 0755 "$TIMER_DROPIN_DIR"
+  # Prefer OnCalendar with embedded TZ (matches installer ownswitch-backup.timer)
+  cat >"$TIMER_DROPIN" <<EOF
+# Managed by Ownswitch System Tools → Cron
+[Timer]
+OnCalendar=
+OnCalendar=*-*-* ${hh}:${mm}:00 ${tz}
+Persistent=true
+EOF
+  systemctl daemon-reload
+  systemctl enable --now ownswitch-backup.timer >/dev/null 2>&1 || true
+  systemctl restart ownswitch-backup.timer >/dev/null 2>&1 || true
+  cron_list
+  kv message "Backup schedule saved: every day at ${hh}:${mm} ${tz}."
+}
+
+binlog_status() {
+  kv helper 1
+  local expire="" size="" files=""
+  if command -v mysql >/dev/null 2>&1; then
+    expire="$(mysql -N -e "SHOW VARIABLES LIKE 'binlog_expire_logs_seconds'" 2>/dev/null | awk '{print $2}' || true)"
+    size="$(mysql -N -e "SHOW VARIABLES LIKE 'max_binlog_size'" 2>/dev/null | awk '{print $2}' || true)"
+    files="$(mysql -N -e 'SHOW BINARY LOGS' 2>/dev/null | wc -l | tr -d ' ' || true)"
+  fi
+  kv binlog_expire_seconds "${expire:-}"
+  kv binlog_max_size "${size:-}"
+  kv binlog_file_count "${files:-0}"
+  if [[ -n "$expire" && "$expire" =~ ^[0-9]+$ ]]; then
+    kv binlog_expire_days "$(awk -v s="$expire" 'BEGIN{printf "%.1f", s/86400}')"
+  else
+    kv binlog_expire_days ""
+  fi
+  kv ok 1
+  kv message "Binlog status collected."
+}
+
+case "$CMD" in
+  status) status ;;
+  disk-status) disk_status ;;
+  disk-clean) disk_clean ;;
+  cron-list) cron_list ;;
+  cron-set-backup)
+    [[ -n "$ARG2" ]] || { kv ok 0; kv message "Usage: cron-set-backup HH:MM [Timezone]"; exit 1; }
+    cron_set_backup
+    ;;
+  binlog-status) binlog_status ;;
+  *)
+    kv ok 0
+    kv message "Unknown command: $CMD"
+    exit 1
+    ;;
+esac

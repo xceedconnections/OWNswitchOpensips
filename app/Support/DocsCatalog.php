@@ -265,7 +265,7 @@ sudo ownswitch-migrate
                 'sections' => [
                     [
                         'heading' => 'What it is',
-                        'html' => '<p>The Desktop Softphone talks to <code>/api/desktop/*</code> on this portal over HTTPS. Admins control access under <strong>Settings → API</strong>.</p>
+                        'html' => '<p>The Desktop Softphone talks to <code>/api/desktop/*</code> on this portal over HTTPS. Admins control access under <strong>Settings → System Tools → API</strong>.</p>
 <p>Full reference (also on GitHub): <code>docs/DESKTOP-API.md</code>.</p>',
                     ],
                     [

@@ -12,11 +12,7 @@ final class RestartController extends BaseController
 {
     public function index(Request $r, array $p = []): Response
     {
-        // Access gated by Access → Restart via FeatureVisibilityMiddleware.
-        return $this->view('settings/restart', [
-            'title' => 'Restart',
-            'status' => (new RestartService())->status(),
-        ]);
+        return Response::redirect(url('/settings/system-tools?tab=restart'));
     }
 
     public function opensips(Request $r, array $p = []): Response
@@ -26,7 +22,7 @@ final class RestartController extends BaseController
             $this->audit($r, 'restart_opensips', 'system', null, null, ['ok' => $res['ok']]);
         } catch (\Throwable) {
         }
-        return $this->redirect($r, '/settings/restart', $res['detail'], $res['ok'] ? 'success' : 'danger');
+        return $this->redirect($r, '/settings/system-tools?tab=restart', $res['detail'], $res['ok'] ? 'success' : 'danger');
     }
 
     public function server(Request $r, array $p = []): Response
@@ -36,6 +32,6 @@ final class RestartController extends BaseController
             $this->audit($r, 'restart_server', 'system', null, null, ['ok' => $res['ok']]);
         } catch (\Throwable) {
         }
-        return $this->redirect($r, '/settings/restart', $res['detail'], $res['ok'] ? 'warning' : 'danger');
+        return $this->redirect($r, '/settings/system-tools?tab=restart', $res['detail'], $res['ok'] ? 'warning' : 'danger');
     }
 }

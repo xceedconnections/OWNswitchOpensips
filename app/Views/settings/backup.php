@@ -17,7 +17,7 @@ $fmtBytes = static function (int $n): string {
 <div class="os-page-head">
     <div>
         <h1 class="os-page-title">Backup / Restore</h1>
-        <p class="os-page-sub">Daily SQL dumps (portal + OpenSIPS) at 12:00&nbsp;PM Pakistan time — restore from this page when needed</p>
+        <p class="os-page-sub">Full switch snapshot (DB + admin settings) — daily at 12:00&nbsp;PM Pakistan time, or Backup now</p>
     </div>
     <a class="btn btn-outline-secondary btn-sm" href="<?= e(url('/settings')) ?>"><i class="bi bi-gear me-1"></i>Settings</a>
 </div>
@@ -31,10 +31,11 @@ $fmtBytes = static function (int $n): string {
 <?php else: ?>
     <div class="alert alert-light border small mb-3">
         Automatic schedule: every day at <strong>12:00&nbsp;PM Asia/Karachi</strong> via <span class="os-mono">ownswitch-backup.timer</span>
-        (same archives as Backup now). Stored under <span class="os-mono"><?= e((string) ($status['backup_dir'] ?? '/var/lib/ownswitch/backups')) ?></span>
+        (change under <a href="<?= e(url('/settings/system-tools?tab=cron')) ?>">System Tools → Cron</a>).
+        Stored under <span class="os-mono"><?= e((string) ($status['backup_dir'] ?? '/var/lib/ownswitch/backups')) ?></span>
         · <?= e((string) ($status['count'] ?? count($backups))) ?> kept on disk (older than 14 days pruned).
-        Each backup includes portal MySQL, OpenSIPS MySQL (when configured), and <span class="os-mono">ownswitch.env</span>.
-        Point-in-time recovery is not required — restore from this list if something goes wrong.
+        Each backup includes portal MySQL, OpenSIPS MySQL (when configured), <span class="os-mono">/etc/ownswitch</span>,
+        OpenSIPS config, nginx vhost, backup cron schedule, and related admin settings — so a new server can restore the switch as configured.
         After each daily backup, MySQL binary logs older than 1 day are purged automatically to reclaim disk.
     </div>
 <?php endif; ?>
@@ -116,5 +117,6 @@ $fmtBytes = static function (int $n): string {
 
 <div class="small text-muted mt-3">
     Restore on a new host: install Ownswitch → install backup helper → upload this archive → Restore.
-    After restore, verify <span class="os-mono">/etc/ownswitch/ownswitch.env</span> hostnames/IPs for the new machine, then reload php-fpm and OpenSIPS if needed.
+    After restore, verify <span class="os-mono">/etc/ownswitch/ownswitch.env</span> hostnames/IPs for the new machine, then reload php-fpm, nginx, and OpenSIPS.
+    Backup schedule is under <a href="<?= e(url('/settings/system-tools?tab=cron')) ?>">Settings → System Tools → Cron</a>.
 </div>

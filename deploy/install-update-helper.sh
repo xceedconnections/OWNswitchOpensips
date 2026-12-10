@@ -51,3 +51,6 @@ fi
 if [[ -f "$SRC/deploy/install-backup-helper.sh" ]]; then
   bash "$SRC/deploy/install-backup-helper.sh"
 fi
+if [[ -f "$SRC/deploy/install-system-tools-helper.sh" ]]; then
+  bash "$SRC/deploy/install-system-tools-helper.sh"
+fi

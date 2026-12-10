@@ -39,6 +39,7 @@ use Ownswitch\Controllers\RecordingController;
 use Ownswitch\Controllers\ReportController;
 use Ownswitch\Controllers\BackupRestoreController;
 use Ownswitch\Controllers\RestartController;
+use Ownswitch\Controllers\SystemToolsController;
 use Ownswitch\Controllers\RoutingController;
 use Ownswitch\Controllers\SettingsController;
 use Ownswitch\Controllers\SslController;
@@ -409,9 +410,15 @@ $router->group('', ['auth', 'tenant', 'features', 'csrf'], function (Router $r) 
     $r->post('/settings/firewall/import-ban', [$fw, 'importBan'], [$STAFF]);
     $r->post('/settings/firewall/import-unban', [$fw, 'importUnban'], [$STAFF]);
     $r->post('/settings/firewall/config', [$fw, 'saveConfig'], [$STAFF]);
+    $sysTools = new SystemToolsController();
+    $r->get('/settings/system-tools', [$sysTools, 'index'], [$STAFF]);
+    $r->post('/settings/system-tools/disk-clean', [$sysTools, 'diskClean'], [$STAFF]);
+    $r->post('/settings/system-tools/cron', [$sysTools, 'saveCron'], [$STAFF]);
+
     $diskClean = new DiskCleanController();
     $r->get('/settings/disk-clean', [$diskClean, 'index'], [$STAFF]);
     $r->post('/settings/disk-clean/clean', [$diskClean, 'clean'], [$STAFF]);
+
     $restart = new RestartController();
     $r->get('/settings/restart', [$restart, 'index'], [$STAFF]);
     $r->post('/settings/restart/opensips', [$restart, 'opensips'], [$STAFF]);

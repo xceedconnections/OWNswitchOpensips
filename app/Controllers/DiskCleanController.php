@@ -12,13 +12,7 @@ final class DiskCleanController extends BaseController
 {
     public function index(Request $r, array $p = []): Response
     {
-        $svc = new DiskCleanService();
-        return $this->view('settings/disk-clean', [
-            'title' => 'Disk Clean',
-            'status' => $svc->status(),
-            'justCleaned' => (string) $r->query('cleaned', '') === '1',
-            'freed' => (string) $r->query('freed', ''),
-        ]);
+        return Response::redirect(url('/settings/system-tools?tab=disk'));
     }
 
     public function clean(Request $r, array $p = []): Response
@@ -37,17 +31,17 @@ final class DiskCleanController extends BaseController
                 $freed = rawurlencode((string) ($res['freed_h'] ?? ''));
                 return $this->redirect(
                     $r,
-                    '/settings/disk-clean?cleaned=1&freed=' . $freed,
+                    '/settings/system-tools?tab=disk&cleaned=1&freed=' . $freed,
                     $res['detail'],
                     'success'
                 );
             }
-            return $this->redirect($r, '/settings/disk-clean', $res['detail'], 'danger');
+            return $this->redirect($r, '/settings/system-tools?tab=disk', $res['detail'], 'danger');
         } catch (\Throwable $e) {
             error_log('[ownswitch] disk clean: ' . $e->getMessage());
             return $this->redirect(
                 $r,
-                '/settings/disk-clean',
+                '/settings/system-tools?tab=disk',
                 'Disk clean failed: ' . mb_substr($e->getMessage(), 0, 300),
                 'danger'
             );

@@ -107,10 +107,40 @@ create() {
     has_opensips=1
   fi
 
-  # Capture portal env so a fresh host can reuse settings (edit host IPs after restore if needed).
+  # Capture portal env + full admin switch settings so a new host restores cleanly.
   if [[ -f "$ENV_FILE" ]]; then
     cp -a "$ENV_FILE" "$work/ownswitch.env"
   fi
+
+  mkdir -p "$work/files"
+  # /etc/ownswitch (settings, secrets, feature flags, SSL refs, backup schedule conf)
+  if [[ -d /etc/ownswitch ]]; then
+    tar -C / -cf "$work/files/etc-ownswitch.tar" etc/ownswitch 2>/dev/null || true
+  fi
+  # OpenSIPS runtime config (admin routing/media/failover changes live here after sync)
+  if [[ -f /etc/opensips/opensips.cfg ]]; then
+    mkdir -p "$work/files/opensips"
+    cp -a /etc/opensips/opensips.cfg "$work/files/opensips/opensips.cfg"
+    [[ -d /etc/opensips/opensips.cfg.d ]] && cp -a /etc/opensips/opensips.cfg.d "$work/files/opensips/" || true
+  fi
+  # Nginx portal vhost (domain / SSL paths)
+  for ng in /etc/nginx/sites-available/ownswitch /etc/nginx/conf.d/ownswitch.conf; do
+    if [[ -f "$ng" ]]; then
+      mkdir -p "$work/files/nginx"
+      cp -a "$ng" "$work/files/nginx/$(basename "$ng")"
+    fi
+  done
+  # Backup timer schedule drop-in (System Tools → Cron)
+  if [[ -f /etc/systemd/system/ownswitch-backup.timer.d/schedule.conf ]]; then
+    mkdir -p "$work/files/systemd"
+    cp -a /etc/systemd/system/ownswitch-backup.timer.d/schedule.conf "$work/files/systemd/ownswitch-backup.timer.schedule.conf"
+  fi
+  # RTPEngine + fail2ban snippets when present
+  [[ -f /etc/rtpengine/rtpengine.conf ]] && mkdir -p "$work/files/rtpengine" && cp -a /etc/rtpengine/rtpengine.conf "$work/files/rtpengine/" || true
+  [[ -f /etc/fail2ban/jail.d/ownswitch.conf ]] && mkdir -p "$work/files/fail2ban" && cp -a /etc/fail2ban/jail.d/ownswitch.conf "$work/files/fail2ban/" || true
+
+  local has_files=0
+  [[ -d "$work/files" ]] && [[ -n "$(find "$work/files" -type f 2>/dev/null | head -1)" ]] && has_files=1
 
   cat >"$work/manifest.json" <<EOF
 {
@@ -120,7 +150,9 @@ create() {
   "opensips_db": "$([[ $has_opensips -eq 1 ]] && echo "$odb" || echo "")",
   "has_opensips": $has_opensips,
   "has_env": $([[ -f $work/ownswitch.env ]] && echo true || echo false),
-  "format": 1
+  "has_admin_settings_files": $([[ $has_files -eq 1 ]] && echo true || echo false),
+  "includes": ["portal.sql","opensips.sql","ownswitch.env","etc/ownswitch","opensips.cfg","nginx","systemd timers","rtpengine","fail2ban"],
+  "format": 2
 }
 EOF
 
@@ -209,10 +241,40 @@ restore() {
     install -m 0640 -o root -g ownswitch "$work/ownswitch.env" "$ENV_FILE"
   fi
 
+  # Restore admin settings files (format ≥2). Edit hostnames/IPs after restore if the host changed.
+  if [[ -f "$work/files/etc-ownswitch.tar" ]]; then
+    if [[ -d /etc/ownswitch ]]; then
+      tar -C / -cf "/tmp/ownswitch-etc-bak.$(date -u +%Y%m%d%H%M%S).tar" etc/ownswitch 2>/dev/null || true
+    fi
+    tar -C / -xf "$work/files/etc-ownswitch.tar" 2>/dev/null || true
+  fi
+  if [[ -f "$work/files/opensips/opensips.cfg" ]]; then
+    install -d -m 0755 /etc/opensips
+    [[ -f /etc/opensips/opensips.cfg ]] && cp -a /etc/opensips/opensips.cfg "/etc/opensips/opensips.cfg.bak.$(date -u +%Y%m%d%H%M%S)" || true
+    cp -a "$work/files/opensips/opensips.cfg" /etc/opensips/opensips.cfg
+    if [[ -d "$work/files/opensips/opensips.cfg.d" ]]; then
+      rm -rf /etc/opensips/opensips.cfg.d
+      cp -a "$work/files/opensips/opensips.cfg.d" /etc/opensips/opensips.cfg.d
+    fi
+  fi
+  if [[ -d "$work/files/nginx" ]]; then
+    install -d -m 0755 /etc/nginx/sites-available /etc/nginx/conf.d
+    [[ -f "$work/files/nginx/ownswitch" ]] && cp -a "$work/files/nginx/ownswitch" /etc/nginx/sites-available/ownswitch || true
+    [[ -f "$work/files/nginx/ownswitch.conf" ]] && cp -a "$work/files/nginx/ownswitch.conf" /etc/nginx/conf.d/ownswitch.conf || true
+  fi
+  if [[ -f "$work/files/systemd/ownswitch-backup.timer.schedule.conf" ]]; then
+    install -d -m 0755 /etc/systemd/system/ownswitch-backup.timer.d
+    cp -a "$work/files/systemd/ownswitch-backup.timer.schedule.conf" /etc/systemd/system/ownswitch-backup.timer.d/schedule.conf
+    systemctl daemon-reload >/dev/null 2>&1 || true
+    systemctl restart ownswitch-backup.timer >/dev/null 2>&1 || true
+  fi
+  [[ -f "$work/files/rtpengine/rtpengine.conf" ]] && install -d -m 0755 /etc/rtpengine && cp -a "$work/files/rtpengine/rtpengine.conf" /etc/rtpengine/rtpengine.conf || true
+  [[ -f "$work/files/fail2ban/ownswitch.conf" ]] && install -d -m 0755 /etc/fail2ban/jail.d && cp -a "$work/files/fail2ban/ownswitch.conf" /etc/fail2ban/jail.d/ownswitch.conf || true
+
   rm -rf "$work"
   echo "ok=1"
   echo "file=$name"
-  echo "message=Restore completed from $name. Reload php-fpm / OpenSIPS if dialling looks stale."
+  echo "message=Restore completed from $name (DB + admin settings files). Verify host IPs in ownswitch.env, then reload php-fpm / OpenSIPS / nginx."
 }
 
 delete() {

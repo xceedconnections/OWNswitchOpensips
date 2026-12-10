@@ -92,10 +92,11 @@ final class FeatureVisibilityService
             'menu.settings.callerid' => ['CallerID', 'admin', '/callerid-groups', 'Settings'],
             'menu.settings.dnc' => ['DNC', 'admin', '/dnc', 'Settings'],
             'menu.settings.firewall' => ['Firewall', 'admin', '/settings/firewall', 'Settings'],
-            'menu.settings.disk_clean' => ['Disk Clean', 'admin', '/settings/disk-clean', 'Settings'],
-            'menu.settings.restart' => ['Restart', 'admin', '/settings/restart', 'Settings'],
+            'menu.settings.system_tools' => ['System Tools', 'admin', '/settings/system-tools', 'Settings'],
+            'menu.settings.disk_clean' => ['Disk Clean (legacy)', 'admin', '/settings/disk-clean', 'Settings'],
+            'menu.settings.restart' => ['Restart (legacy)', 'admin', '/settings/restart', 'Settings'],
             'menu.settings.backup' => ['Backup/Restore', 'admin', '/settings/backup', 'Settings'],
-            'menu.settings.api' => ['API', 'admin', '/settings/api', 'Settings'],
+            'menu.settings.api' => ['API (legacy)', 'admin', '/settings/api', 'Settings'],
             'menu.settings.version' => ['Update', 'admin', '/settings/version', 'Settings'],
             'menu.settings.system_status' => ['System Status', 'admin', '/system/status', 'Settings'],
             'menu.settings.user_access' => ['User Access', 'admin', '/settings/user-access', 'Settings'],
@@ -187,10 +188,11 @@ final class FeatureVisibilityService
             '/callerid-groups' => 'menu.settings.callerid',
             '/dnc' => 'menu.settings.dnc',
             '/settings/firewall' => 'menu.settings.firewall',
-            '/settings/disk-clean' => 'menu.settings.disk_clean',
-            '/settings/restart' => 'menu.settings.restart',
+            '/settings/system-tools' => 'menu.settings.system_tools',
+            '/settings/disk-clean' => 'menu.settings.system_tools',
+            '/settings/restart' => 'menu.settings.system_tools',
             '/settings/backup' => 'menu.settings.backup',
-            '/settings/api' => 'menu.settings.api',
+            '/settings/api' => 'menu.settings.system_tools',
             '/settings/payments' => 'menu.settings.payments',
             '/settings/version' => 'menu.settings.version',
             '/system/status' => 'menu.settings.system_status',
@@ -276,6 +278,16 @@ final class FeatureVisibilityService
                  INNER JOIN feature_visibility old ON old.feature_key = 'menu.clients.callerid'
                  SET fv.enabled = old.enabled
                  WHERE fv.feature_key = 'menu.settings.callerid'"
+            );
+            // System Tools replaces Restart + API menu entries.
+            $this->pdo->exec(
+                "UPDATE feature_visibility fv
+                 SET fv.enabled = 1
+                 WHERE fv.feature_key = 'menu.settings.system_tools'
+                   AND EXISTS (
+                     SELECT 1 FROM feature_visibility x
+                     WHERE x.feature_key IN ('menu.settings.restart','menu.settings.api') AND x.enabled = 1
+                   )"
             );
         } catch (\Throwable $e) {
             error_log('[ownswitch] feature seed: ' . $e->getMessage());
