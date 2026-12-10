@@ -1837,11 +1837,11 @@ final class OpensipsProvisioner
             return ['ok' => false, 'detail' => 'Missing softphone URI'];
         }
         $localIp = $this->publicIp !== '' ? $this->publicIp : '127.0.0.1';
+        // Only headers OpenSIPS will not auto-insert. Duplicate Max-Forwards /
+        // User-Agent makes X-Lite reply 400 Bad Request.
         $headers = "From: <{$fromUri}>;tag=" . bin2hex(random_bytes(3)) . "\r\n"
             . "To: <{$toUri}>\r\n"
-            . "Contact: <sip:monitor@{$localIp}:5060>\r\n"
-            . "Max-Forwards: 70\r\n"
-            . "User-Agent: Ownswitch-Spy/1.0\r\n";
+            . "Contact: <sip:monitor@{$localIp}:5060>\r\n";
         $r = $this->miCallLong('t_uac_dlg', [
             'method' => 'OPTIONS',
             'ruri' => $requestUri,
@@ -1863,6 +1863,10 @@ final class OpensipsProvisioner
         // 200 OK / 501 Not Implemented etc. still prove the UA received the packet.
         if (preg_match('/^408\b/', $status) || stripos($status, 'timeout') !== false || $status === '') {
             return ['ok' => false, 'detail' => 'OPTIONS timeout', 'status' => $status];
+        }
+        // 400 from X-Lite usually means malformed/duplicate headers — treat as fail.
+        if (preg_match('/^400\b/', $status)) {
+            return ['ok' => false, 'detail' => 'OPTIONS ' . $status, 'status' => $status];
         }
         if (preg_match('/^[56]\d\d\b/', $status) && !preg_match('/^50[01]\b/', $status)) {
             return ['ok' => false, 'detail' => 'OPTIONS ' . $status, 'status' => $status];
@@ -1891,14 +1895,13 @@ final class OpensipsProvisioner
             return ['ok' => false, 'detail' => 'Missing softphone URI or SDP'];
         }
         $localIp = $this->publicIp !== '' ? $this->publicIp : '127.0.0.1';
-        // Do NOT set Content-Length — OpenSIPS t_uac_dlg rejects/overrides it.
+        // Do NOT set Content-Length — OpenSIPS t_uac_dlg sets it.
+        // Do NOT set Max-Forwards / User-Agent — OpenSIPS inserts those; duplicates
+        // make X-Lite/Eyebeam answer 400 Bad Request (no ringing).
         $headers = "From: <{$fromUri}>;tag=" . bin2hex(random_bytes(4)) . "\r\n"
             . "To: <{$toUri}>\r\n"
             . "Contact: <sip:monitor@{$localIp}:5060>\r\n"
-            . "Content-Type: application/sdp\r\n"
-            . "User-Agent: Ownswitch-Spy/1.0\r\n"
-            . "Max-Forwards: 70\r\n"
-            . "Allow: INVITE, ACK, CANCEL, BYE, OPTIONS\r\n";
+            . "Content-Type: application/sdp\r\n";
 
         // Block until TM finishes (needs longer than default MI HTTP timeout).
         $r = $this->miCallLong('t_uac_dlg', [
