@@ -18,7 +18,7 @@ $switchName = trim((string) ($switchName ?? ''));
     <?php if ($error): ?>
         <div class="alert alert-danger py-2" role="alert"><?= e($error) ?></div>
     <?php endif; ?>
-    <form method="post" action="<?= e(url('/login')) ?>" autocomplete="on">
+    <form method="post" action="<?= e(url('/login')) ?>" autocomplete="on" accept-charset="UTF-8">
         <?= csrf_field() ?>
         <div class="mb-3">
             <label for="login" class="form-label fw-semibold">Username or email</label>

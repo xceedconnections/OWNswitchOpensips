@@ -280,13 +280,16 @@ final class FeatureVisibilityService
                  WHERE fv.feature_key = 'menu.settings.callerid'"
             );
             // System Tools replaces Restart + API menu entries.
+            // MySQL forbids UPDATE of a table while selecting it in the same statement — use a derived table.
             $this->pdo->exec(
                 "UPDATE feature_visibility fv
                  SET fv.enabled = 1
                  WHERE fv.feature_key = 'menu.settings.system_tools'
                    AND EXISTS (
-                     SELECT 1 FROM feature_visibility x
-                     WHERE x.feature_key IN ('menu.settings.restart','menu.settings.api') AND x.enabled = 1
+                     SELECT 1 FROM (
+                       SELECT enabled FROM feature_visibility
+                       WHERE feature_key IN ('menu.settings.restart','menu.settings.api') AND enabled = 1
+                     ) AS x
                    )"
             );
         } catch (\Throwable $e) {

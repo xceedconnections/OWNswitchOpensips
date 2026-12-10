@@ -33,33 +33,51 @@ final class SessionService
             return;
         }
         $cfg = (array) App::config('security.session', []);
+        $wantedName = (string) ($cfg['name'] ?? 'OWNSWITCHSESS');
+        $secureCfg = $cfg['secure'] ?? null;
+        if ($secureCfg === null) {
+            $https = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+                || (($_SERVER['SERVER_PORT'] ?? null) === '443')
+                || (strtolower((string) ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https');
+            $secure = $https;
+        } else {
+            $secure = (bool) $secureCfg;
+        }
+        $cookie = [
+            'lifetime' => 0,
+            'path'     => '/',
+            'secure'   => $secure,
+            'httponly' => true,
+            'samesite' => (string) ($cfg['samesite'] ?? 'Lax'),
+        ];
+
         if (session_status() === PHP_SESSION_NONE) {
-            session_name((string) ($cfg['name'] ?? 'OWNSWITCHSESS'));
-            $secureCfg = $cfg['secure'] ?? null;
-            if ($secureCfg === null) {
-                $https = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
-                    || (($_SERVER['SERVER_PORT'] ?? null) === '443')
-                    || (strtolower((string) ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https');
-                $secure = $https;
-            } else {
-                $secure = (bool) $secureCfg;
+            // Prefer configured name; also accept a legacy *ID suffix cookie if present.
+            $legacy = $wantedName . 'ID';
+            if (
+                $wantedName !== ''
+                && empty($_COOKIE[$wantedName])
+                && !empty($_COOKIE[$legacy])
+                && is_string($_COOKIE[$legacy])
+            ) {
+                $_COOKIE[$wantedName] = $_COOKIE[$legacy];
             }
-            session_set_cookie_params([
-                'lifetime' => 0,
-                'path'     => '/',
-                'secure'   => $secure,
-                'httponly' => true,
-                'samesite' => (string) ($cfg['samesite'] ?? 'Lax'),
-            ]);
+            session_name($wantedName);
+            session_set_cookie_params($cookie);
             ini_set('session.use_strict_mode', '1');
             ini_set('session.use_only_cookies', '1');
+            ini_set('session.cookie_httponly', '1');
+            ini_set('session.cookie_samesite', (string) $cookie['samesite']);
+            if ($secure) {
+                ini_set('session.cookie_secure', '1');
+            }
             session_start();
         }
         $this->started = true;
         $this->data = &$_SESSION;
         $life = (int) ($cfg['lifetime'] ?? 7200);
         $last = (int) ($this->data['_last'] ?? time());
-        if (time() - $last > $life) {
+        if (isset($this->data['_last']) && time() - $last > $life) {
             $this->destroy();
             $this->start();
             return;

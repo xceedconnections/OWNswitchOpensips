@@ -25,6 +25,14 @@ final class CsrfMiddleware implements MiddlewareInterface
         $header = (string) App::config('security.csrf.header', 'X-CSRF-Token');
         $token = $request->post[$field] ?? $request->header($header);
         if (!is_string($token) || !$this->session->validateCsrf($token)) {
+            // Login must never strand the browser on a bare 419 — issue a fresh session token and retry.
+            if ($request->path === '/login') {
+                $this->session->start();
+                $this->session->forget('_csrf');
+                $this->session->csrfToken();
+                $this->session->flash('danger', 'Your sign-in form expired. Please try again.');
+                return Response::redirect(($request->basePath !== '' ? $request->basePath : '') . '/login');
+            }
             return new Response('Invalid or missing CSRF token. Reload the page and try again.', 419, ['Content-Type' => 'text/plain; charset=UTF-8']);
         }
         return $next($request);

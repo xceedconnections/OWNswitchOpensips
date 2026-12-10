@@ -50,6 +50,16 @@ final class CsrfTest extends TestCase
         $this->assertSame(419, $mw->handle(new Request('POST', '/customers', [], ['_csrf' => ['x']]), $this->ok())->status, 'array token');
     }
 
+    public function testLoginCsrfFailureRedirectsFresh(): void
+    {
+        $s = new SessionService([]);
+        $s->csrfToken();
+        $mw = new CsrfMiddleware($s);
+        $res = $mw->handle(new Request('POST', '/login', [], ['_csrf' => 'stale']), $this->ok());
+        $this->assertSame(302, $res->status);
+        $this->assertStringContainsString('/login', (string) ($res->headers['Location'] ?? ''));
+    }
+
     public function testPostWithValidFieldOrHeaderPasses(): void
     {
         $s = new SessionService([]);
