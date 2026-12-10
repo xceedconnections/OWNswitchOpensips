@@ -293,22 +293,23 @@ sudo ownswitch-migrate
                 ],
             ],
             'payments' => [
-                'title' => 'PayPal &amp; Stripe top-ups',
-                'summary' => 'Enable customer Add funds with PayPal Checkout and Stripe Checkout; webhook and APP_URL notes.',
+                'title' => 'PayPal, Stripe &amp; bank top-ups',
+                'summary' => 'Enable customer Add funds with PayPal, Stripe, or manual bank details; staff refill method/bank picker.',
                 'group' => 'Billing',
                 'sections' => [
                     [
                         'heading' => 'Where to configure',
-                        'html' => '<p>Admins open <strong>Settings → Payments</strong> and use the <strong>PayPal</strong> / <strong>Stripe</strong> tabs to turn each gateway on/off and enter credentials. Secrets are stored encrypted like SMTP passwords. Leave a secret field blank on save to keep the existing value.</p>
+                        'html' => '<p>Admins open <strong>Settings → Payments</strong> and use the <strong>PayPal</strong> / <strong>Stripe</strong> / <strong>Bank</strong> tabs. Secrets are stored encrypted like SMTP passwords. Leave a secret field blank on save to keep the existing value.</p>
+<p>On the <strong>Bank</strong> tab, enable bank transfer and add International or Local accounts (title, account number, IBAN, bank name). Customers see enabled accounts on Add funds for manual transfer + screenshot.</p>
 <p>Customers use <strong>Billing → Add funds</strong>. A method appears only when it is enabled <em>and</em> fully configured.</p>
-<p>Operator reference: <code>docs/PAYMENTS.md</code>.</p>',
+<p>Staff <strong>Refills</strong> and <strong>Add payment</strong> include Method / Reference / Description and a bank picker when accounts exist. Operator reference: <code>docs/PAYMENTS.md</code>.</p>',
                     ],
                     [
                         'heading' => 'Requirements',
                         'html' => '<ul>
 <li><code>APP_URL</code> must be the public HTTPS base (return URLs and Stripe webhook).</li>
-<li>Migration <code>081_payment_gateways.sql</code> creates intents table and setting seeds.</li>
-<li>Successful payment posts a ledger <code>topup</code> and a <code>payments</code> row (<code>paypal</code> / <code>stripe</code>), same balance path as vouchers and staff payments.</li>
+<li>Migrations <code>081_payment_gateways.sql</code> and <code>082_bank_accounts.sql</code> create intents, bank accounts, and setting seeds.</li>
+<li>Successful online payment posts a ledger <code>topup</code> and a <code>payments</code> row (<code>paypal</code> / <code>stripe</code>). Staff bank refills store <code>bank_account_id</code> on the payment row.</li>
 </ul>',
                     ],
                     [

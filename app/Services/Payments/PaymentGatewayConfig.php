@@ -7,7 +7,7 @@ namespace Ownswitch\Services\Payments;
 use Ownswitch\Services\Settings\SettingsService;
 use PDO;
 
-/** Read PayPal / Stripe enablement + credentials from system_settings. Never log secrets. */
+/** Read PayPal / Stripe / bank enablement + credentials from system_settings. Never log secrets. */
 final class PaymentGatewayConfig
 {
     public const PROVIDERS = ['paypal', 'stripe'];
@@ -25,6 +25,17 @@ final class PaymentGatewayConfig
     public function stripeEnabled(): bool
     {
         return $this->settings->bool('stripe_enabled') && $this->stripeConfigured();
+    }
+
+    /** Manual bank transfer shown when enabled and at least one bank account is active. */
+    public function bankEnabled(): bool
+    {
+        return $this->settings->bool('bank_transfer_enabled') && $this->bankConfigured();
+    }
+
+    public function bankConfigured(): bool
+    {
+        return (new BankAccountService($this->pdo))->countEnabled() > 0;
     }
 
     /** @return list<string> */

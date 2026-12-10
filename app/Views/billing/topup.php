@@ -1,11 +1,15 @@
 <?php
-/** @var array $customers @var array $providers @var array $values @var list<string> $errors @var bool $refillEmailsEnabled */
+/** @var array $customers @var array $providers @var array $values @var list<string> $errors @var bool $refillEmailsEnabled
+ *  @var list<array<string,mixed>> $bankAccounts */
 $refillEmailsEnabled = !empty($refillEmailsEnabled);
 $sendEmail = (($values['send_email'] ?? '0') === '1');
 $target = (($values['target'] ?? 'customer') === 'provider') ? 'provider' : 'customer';
 $providers = is_array($providers ?? null) ? $providers : [];
 $customers = is_array($customers ?? null) ? $customers : [];
+$bankAccounts = is_array($bankAccounts ?? null) ? $bankAccounts : [];
 $isProvider = $target === 'provider';
+$method = (string) ($values['method'] ?? 'bank');
+$bankAccountId = (string) ($values['bank_account_id'] ?? '');
 ?>
 <div class="os-page-head">
     <div>
@@ -30,13 +34,14 @@ $isProvider = $target === 'provider';
 
 <form method="post" action="<?= e(url('/billing/refill')) ?>" class="os-panel col-12 p-3 p-md-4" id="refill-form"
       data-refill-form
-      data-refill-emails="<?= $refillEmailsEnabled ? '1' : '0' ?>">
+      data-refill-emails="<?= $refillEmailsEnabled ? '1' : '0' ?>"
+      novalidate>
     <?= csrf_field() ?>
     <input type="hidden" name="nonce" value="<?= e(bin2hex(random_bytes(8))) ?>">
     <?php /* target is posted via the select above (form="refill-form") */ ?>
 
     <div class="mb-3<?= $isProvider ? ' d-none' : '' ?>" data-refill-pane="customer">
-        <label class="form-label fw-semibold" for="customer_id">User</label>
+        <label class="form-label fw-semibold" for="customer_id">User <span class="text-danger">*</span></label>
         <select class="form-select" id="customer_id" name="customer_id" data-refill-customer<?= $isProvider ? ' disabled' : ' required' ?>>
             <option value="">— select user —</option>
             <?php foreach ($customers as $id => $n): ?>
@@ -69,14 +74,45 @@ $isProvider = $target === 'provider';
             <option value="refund"<?= ($values['type'] ?? '') === 'refund' ? ' selected' : '' ?>>Refund (debit)</option>
         </select>
     </div>
-    <div class="mb-3">
-        <label class="form-label fw-semibold" for="amount">Amount</label>
-        <input class="form-control" id="amount" name="amount" value="<?= e((string) ($values['amount'] ?? '')) ?>" inputmode="decimal" maxlength="20" required>
-        <div class="form-text">Positive decimal, up to 6 places. Adjustments may be negative.</div>
-    </div>
-    <div class="mb-3">
-        <label class="form-label fw-semibold" for="description">Description / reason</label>
-        <input class="form-control" id="description" name="description" value="<?= e((string) ($values['description'] ?? '')) ?>" maxlength="200" required>
+    <div class="row g-3 mb-3">
+        <div class="col-12 col-md-6">
+            <label class="form-label fw-semibold" for="amount">Amount <span class="text-danger">*</span></label>
+            <input class="form-control" id="amount" name="amount" value="<?= e((string) ($values['amount'] ?? '')) ?>" inputmode="decimal" maxlength="20" required>
+            <div class="form-text">Positive decimal, up to 6 places. Adjustments may be negative.</div>
+        </div>
+        <div class="col-12 col-md-6">
+            <label class="form-label fw-semibold" for="method">Method</label>
+            <select class="form-select" id="method" name="method" data-refill-method>
+                <?php foreach (['bank' => 'Bank transfer', 'cash' => 'Cash', 'card' => 'Card', 'wallet' => 'Wallet', 'other' => 'Other'] as $k => $l): ?>
+                    <option value="<?= e($k) ?>"<?= $method === $k ? ' selected' : '' ?>><?= e($l) ?></option>
+                <?php endforeach; ?>
+            </select>
+        </div>
+        <div class="col-12 col-md-6">
+            <label class="form-label fw-semibold" for="reference">Reference</label>
+            <input class="form-control" type="text" id="reference" name="reference" value="<?= e((string) ($values['reference'] ?? '')) ?>" maxlength="190" placeholder="Cheque / txn id">
+        </div>
+        <div class="col-12 col-md-6<?= $method === 'bank' && $bankAccounts !== [] ? '' : ' d-none' ?>" data-refill-bank-wrap>
+            <label class="form-label fw-semibold" for="bank_account_id">Bank account</label>
+            <select class="form-select" id="bank_account_id" name="bank_account_id" data-refill-bank>
+                <option value="">— select bank —</option>
+                <?php foreach ($bankAccounts as $ba): ?>
+                    <?php
+                    $bid = (string) $ba['id'];
+                    $label = \Ownswitch\Services\Payments\BankAccountService::label($ba);
+                    if (empty($ba['enabled'])) {
+                        $label .= ' (disabled)';
+                    }
+                    ?>
+                    <option value="<?= e($bid) ?>"<?= $bankAccountId === $bid ? ' selected' : '' ?>><?= e($label) ?></option>
+                <?php endforeach; ?>
+            </select>
+            <div class="form-text">Configured under Settings → Payments → Bank.</div>
+        </div>
+        <div class="col-12">
+            <label class="form-label fw-semibold" for="description">Description</label>
+            <input class="form-control" type="text" id="description" name="description" value="<?= e((string) ($values['description'] ?? '')) ?>" maxlength="200" placeholder="Optional note">
+        </div>
     </div>
     <div class="mb-3<?= $isProvider ? ' d-none' : '' ?>" id="refill-pane-email" data-refill-pane-email>
         <div class="form-check">

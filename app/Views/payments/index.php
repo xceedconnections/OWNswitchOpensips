@@ -63,7 +63,15 @@ $basePath = '/payments';
                 <?php if (!$isCustomer): ?>
                     <td><?= e((string) $row['customer_name']) ?> <span class="text-muted os-mono"><?= e((string) $row['customer_code']) ?></span></td>
                 <?php endif; ?>
-                <td><?= e((string) ($row['payment_method'] ?? '—')) ?></td>
+                <td><?php
+                    $pm = (string) ($row['payment_method'] ?? '—');
+                    echo e($pm);
+                    if ($pm === 'bank' && !empty($row['bank_title'])) {
+                        $bt = (string) $row['bank_title'];
+                        $btype = ((string) ($row['bank_account_type'] ?? '') === 'local') ? 'Local' : 'International';
+                        echo ' <span class="text-muted small">(' . e($bt) . ' · ' . e($btype) . ')</span>';
+                    }
+                ?></td>
                 <td class="os-mono"><?= e((string) ($row['payment_reference'] ?? $row['external_ref'] ?? '—')) ?></td>
                 <td class="small"><?= e((string) ($row['description'] ?? '—')) ?></td>
                 <td class="os-num os-mono text-success fw-semibold">+<?= e((string) $row['amount']) ?> <?= e((string) ($row['currency'] ?? '')) ?></td>
