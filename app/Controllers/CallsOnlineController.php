@@ -316,17 +316,8 @@ final class CallsOnlineController extends BaseController
                 $payload['sdp'] = (string) ($res['sdp'] ?? '');
                 $payload['call_id'] = (string) ($res['call_id'] ?? $callId);
                 $payload['to_tag'] = (string) ($res['to_tag'] ?? '');
-                // Persist offer for spy-phone polling (survives popup/postMessage races).
-                try {
-                    $uid = (int) ($this->user($r)['id'] ?? 0);
-                    (new SpyOfferStore())->put($uid, $ext, [
-                        'sdp' => $payload['sdp'],
-                        'call_id' => $payload['call_id'],
-                        'to_tag' => $payload['to_tag'],
-                    ]);
-                } catch (\Throwable $e) {
-                    error_log('[ownswitch] spy offer store: ' . $e->getMessage());
-                }
+                // Offer is answered inline on Calls Online. Do not queue it for the
+                // spy-phone popup — a second subscribe-answer races and kills audio.
             }
             return Response::json($payload, !empty($res['ok']) ? 200 : 422)->withHeader('Cache-Control', 'no-store');
         }

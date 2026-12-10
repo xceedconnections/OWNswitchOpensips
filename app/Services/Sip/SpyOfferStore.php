@@ -15,8 +15,11 @@ final class SpyOfferStore
     private function dir(): string
     {
         foreach (['/var/lib/ownswitch/storage/spy-offers', '/dev/shm/ownswitch-spy-offers', sys_get_temp_dir() . '/ownswitch-spy-offers'] as $d) {
-            if (is_dir($d) || @mkdir($d, 0775, true)) {
-                return $d;
+            if (is_dir($d) || @mkdir($d, 0777, true)) {
+                @chmod($d, 0777);
+                if (is_dir($d) && is_writable($d)) {
+                    return $d;
+                }
             }
         }
         return sys_get_temp_dir();

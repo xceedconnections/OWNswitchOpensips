@@ -1610,21 +1610,26 @@ final class OpensipsProvisioner
         }
         $contacts = $this->registeredContacts();
         $info = $contacts[strtolower($extUser)] ?? null;
-        if ($info === null) {
-            $hint = $preferredType === 'udp'
-                ? "UDP softphone {$extUser} is not registered — register it in Eyebeam/X-Lite (UDP 5060) first"
-                : ($preferredType === 'webphone'
-                    ? "Webphone {$extUser} is not registered — open/connect the browser spy phone first"
-                    : "Spy phone {$extUser} is not registered — connect webphone or register softphone first");
-            return ['ok' => false, 'detail' => $hint];
-        }
         $contact = trim((string) ($info['contact'] ?? ''));
         $received = trim((string) ($info['received'] ?? ''));
-        if ($contact === '' || !preg_match('#^sips?:#i', $contact)) {
-            return ['ok' => false, 'detail' => "No SIP Contact for {$extUser}"];
+        // Admin SIP type can force WebRTC even before/without WS registration:
+        // browser listens via RTPengine subscribe offer (no SIP INVITE needed).
+        $regIsWs = $contact !== '' && (bool) preg_match('/transport=ws/i', $contact . ';' . $received);
+        $isWebRtc = $preferredType === 'webphone' || $regIsWs;
+        if ($preferredType === 'udp') {
+            $isWebRtc = false;
         }
-        // Live registration transport decides the spy path (ws → WebRTC, else UDP INVITE).
-        $isWebRtc = (bool) preg_match('/transport=ws/i', $contact . ';' . $received);
+        if (!$isWebRtc) {
+            if ($info === null) {
+                return [
+                    'ok' => false,
+                    'detail' => "UDP softphone {$extUser} is not registered — register it in Eyebeam/X-Lite (UDP 5060) first",
+                ];
+            }
+            if ($contact === '' || !preg_match('#^sips?:#i', $contact)) {
+                return ['ok' => false, 'detail' => "No SIP Contact for {$extUser}"];
+            }
+        }
 
         $rt = $this->rtpengineClient();
         if ($rt === null) {
@@ -1673,7 +1678,12 @@ final class OpensipsProvisioner
             $flags[] = 'bidirectional';
         }
         if ($isWebRtc) {
-            array_push($flags, 'ICE=force', 'DTLS=passive', 'SDES-off', 'generate mid', 'RTCP-mux-offer');
+            // RTPengine 11.5 expects ICE/DTLS/rtcp-mux as top-level *strings*.
+            // Putting "ICE=force" inside flags is ignored ("Unknown flag").
+            array_push($flags, 'SDES-off', 'generate mid');
+            $params['ICE'] = 'force';
+            $params['DTLS'] = 'passive';
+            $params['rtcp-mux'] = 'offer';
             $params['transport-protocol'] = 'UDP/TLS/RTP/SAVPF';
         }
         $params['flags'] = $flags;
@@ -1967,16 +1977,20 @@ final class OpensipsProvisioner
             return ['ok' => false, 'detail' => 'RTPengine is not configured'];
         }
         $flags = ['trust address', 'allow transcoding'];
+        $answerParams = [
+            'call-id' => $callId,
+            'to-tag' => $toTag,
+            'sdp' => $answerSdp,
+        ];
         if ($webrtc) {
-            array_push($flags, 'ICE=force', 'DTLS=active', 'SDES-off');
+            $flags[] = 'SDES-off';
+            // Strings, not lists — see monitorCall WebRTC subscribe request.
+            $answerParams['ICE'] = 'force';
+            $answerParams['DTLS'] = 'active';
         }
+        $answerParams['flags'] = $flags;
         try {
-            $ans = $rt->command('subscribe answer', [
-                'call-id' => $callId,
-                'to-tag' => $toTag,
-                'sdp' => $answerSdp,
-                'flags' => $flags,
-            ]);
+            $ans = $rt->command('subscribe answer', $answerParams);
         } catch (\Throwable $e) {
             return ['ok' => false, 'detail' => 'RTPengine subscribe answer failed: ' . $e->getMessage()];
         }

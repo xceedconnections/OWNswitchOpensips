@@ -83,6 +83,12 @@ $filterQs = http_build_query(array_filter([
     </div>
 </form>
 <div id="os-spy-toast" class="alert alert-info py-2 px-3 mb-3" hidden style="position:fixed;right:1rem;bottom:1rem;z-index:1080;max-width:28rem;box-shadow:0 8px 24px rgba(0,0,0,.18);"></div>
+<audio id="os-spy-inline-audio" autoplay playsinline style="display:none"></audio>
+<div id="os-spy-inline-bar" class="alert alert-secondary py-2 px-3 mb-3 d-none">
+    <strong>Spy listening</strong>
+    <span class="ms-2 small" id="os-spy-inline-status">connecting…</span>
+    <button type="button" class="btn btn-sm btn-outline-danger ms-2" id="os-spy-inline-stop">Stop</button>
+</div>
 <?php endif; ?>
 
 <?php if ($error): ?>
@@ -244,10 +250,12 @@ $refreshUrl = url('/calls-online?' . http_build_query(array_filter([
   var url = <?= json_encode($refreshUrl, JSON_THROW_ON_ERROR) ?>;
   var spyPhoneBase = <?= json_encode(url('/calls-online/spy-phone'), JSON_THROW_ON_ERROR) ?>;
   var monitorUrl = <?= json_encode(url('/calls-online/monitor'), JSON_THROW_ON_ERROR) ?>;
+  var spyAnswerUrl = <?= json_encode(url('/calls-online/spy-answer'), JSON_THROW_ON_ERROR) ?>;
   var csrf = <?= json_encode(csrf_token(), JSON_THROW_ON_ERROR) ?>;
   var refreshMs = <?= (int) $refresh * 1000 ?>;
   var timer = window.setTimeout(function () { window.location.href = url; }, refreshMs);
   var refreshPaused = false;
+  var inlinePc = null;
   function pauseRefresh(ms) {
     refreshPaused = true;
     window.clearTimeout(timer);
@@ -256,6 +264,117 @@ $refreshUrl = url('/calls-online?' . http_build_query(array_filter([
       timer = window.setTimeout(function () { window.location.href = url; }, refreshMs);
     }, ms || 60000);
   }
+  function setInlineStatus(text, show) {
+    var bar = document.getElementById('os-spy-inline-bar');
+    var st = document.getElementById('os-spy-inline-status');
+    if (st) st.textContent = text || '';
+    if (bar) {
+      if (show) bar.classList.remove('d-none');
+      else bar.classList.add('d-none');
+    }
+  }
+  function stopInlineSpy() {
+    if (inlinePc) {
+      try { inlinePc.close(); } catch (e) { /* ignore */ }
+      inlinePc = null;
+    }
+    var aud = document.getElementById('os-spy-inline-audio');
+    if (aud) {
+      try { aud.srcObject = null; } catch (e2) { /* ignore */ }
+    }
+    setInlineStatus('', false);
+  }
+  function startInlineSpy(offer) {
+    if (!offer || !offer.sdp || !spyAnswerUrl) {
+      showToast('Missing spy offer for inline listen', false);
+      return;
+    }
+    stopInlineSpy();
+    pauseRefresh(180000);
+    setInlineStatus('attaching audio…', true);
+    showToast('Spy: listening on this page (webphone does not SIP-ring)…', true);
+    var aud = document.getElementById('os-spy-inline-audio');
+    inlinePc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+    try { inlinePc.addTransceiver('audio', { direction: 'recvonly' }); } catch (e) { /* ignore */ }
+    inlinePc.addEventListener('track', function (ev) {
+      if (!aud) return;
+      if (ev.streams && ev.streams[0]) aud.srcObject = ev.streams[0];
+      else aud.srcObject = new MediaStream([ev.track]);
+      try { aud.play(); } catch (e2) { /* ignore */ }
+    });
+    inlinePc.addEventListener('connectionstatechange', function () {
+      if (!inlinePc) return;
+      if (inlinePc.connectionState === 'connected') {
+        setInlineStatus('Listening (this page)', true);
+        showToast('Spy listening on this page — you should hear the call.', true);
+      } else if (inlinePc.connectionState === 'failed' || inlinePc.connectionState === 'disconnected') {
+        setInlineStatus('media ' + inlinePc.connectionState, true);
+        showToast('Spy media ' + inlinePc.connectionState, false);
+      }
+    });
+    var remoteSdp = String(offer.sdp).replace(/\r\n/g, '\n').replace(/\n/g, '\r\n');
+    inlinePc.setRemoteDescription({ type: 'offer', sdp: remoteSdp })
+      .then(function () { return inlinePc.createAnswer(); })
+      .then(function (answer) { return inlinePc.setLocalDescription(answer).then(function () { return answer; }); })
+      .then(function (answer) {
+        return new Promise(function (resolve) {
+          if (inlinePc.iceGatheringState === 'complete') {
+            resolve(inlinePc.localDescription || answer);
+            return;
+          }
+          var done = false;
+          var finish = function () {
+            if (done) return;
+            done = true;
+            resolve(inlinePc.localDescription || answer);
+          };
+          inlinePc.addEventListener('icegatheringstatechange', function () {
+            if (inlinePc.iceGatheringState === 'complete') finish();
+          });
+          window.setTimeout(finish, 1500);
+        });
+      })
+      .then(function (local) {
+        var body = new FormData();
+        body.append('_csrf', csrf);
+        body.append('call_id', offer.call_id || '');
+        body.append('to_tag', offer.to_tag || '');
+        body.append('sdp', local && local.sdp ? local.sdp : '');
+        return fetch(spyAnswerUrl, {
+          method: 'POST',
+          body: body,
+          credentials: 'same-origin',
+          headers: { 'Accept': 'application/json' }
+        }).then(function (res) {
+          return res.text().then(function (text) {
+            var data = null;
+            try { data = text ? JSON.parse(text) : null; } catch (e) { data = null; }
+            return { data: data, text: text, status: res.status };
+          });
+        });
+      })
+      .then(function (pack) {
+        var data = pack.data || {};
+        if (!pack.data || !data.ok) {
+          var err = (data && (data.error || data.detail)) || (pack.text && pack.text.slice(0, 160)) || ('Spy answer failed HTTP ' + pack.status);
+          setInlineStatus(err, true);
+          showToast(err, false);
+          stopInlineSpy();
+          return;
+        }
+        setInlineStatus('Listening (this page)', true);
+        showToast('Spy listening — audio plays on this Calls Online page.', true);
+        try { if (aud) aud.play(); } catch (e3) { /* ignore */ }
+      })
+      .catch(function (err) {
+        var msg = 'Spy listen failed: ' + (err && err.message ? err.message : 'error');
+        setInlineStatus(msg, true);
+        showToast(msg, false);
+        stopInlineSpy();
+      });
+  }
+  var stopBtn = document.getElementById('os-spy-inline-stop');
+  if (stopBtn) stopBtn.addEventListener('click', function () { stopInlineSpy(); showToast('Spy stopped.', true); });
   document.querySelectorAll('form[data-os-hangup]').forEach(function (f) {
     f.addEventListener('submit', function () { window.clearTimeout(timer); });
   });
@@ -433,16 +552,9 @@ $refreshUrl = url('/calls-online?' . http_build_query(array_filter([
             to_tag: data.to_tag || '',
             ts: Date.now()
           };
-          publishSpyOffer(payload);
-          // Open/focus webphone AFTER offer is stored (server queue + localStorage).
-          ensureSpyPhone(ext);
-          var tries = 0;
-          var iv = window.setInterval(function () {
-            tries += 1;
-            publishSpyOffer(payload);
-            if (tries >= 20) window.clearInterval(iv);
-          }, 500);
-          showToast('Spy offer ready — spy phone should show Listening. Keep that window open.', true);
+          // Webphone spy listens on THIS page only. Do not also push the offer to the
+          // spy-phone popup — dual subscribe-answer races and breaks audio.
+          startInlineSpy(payload);
         } else if (data.ok) {
           showToast(data.detail || 'Spy INVITE sent to softphone — answer/auto-answer on X-Lite.', true);
         } else {
