@@ -9,6 +9,7 @@ use Ownswitch\Http\Response;
 use Ownswitch\Repositories\CustomerRepository;
 use Ownswitch\Services\Billing\LedgerService;
 use Ownswitch\Services\Billing\RatingService;
+use Ownswitch\Services\Payments\BankAccountService;
 
 /** Payments added to user accounts (balance credits). */
 final class PaymentController extends BaseController
@@ -59,10 +60,12 @@ final class PaymentController extends BaseController
             $st = $this->db()->prepare(
                 "SELECT le.id, le.created_at, le.entry_type, le.amount, le.currency, le.description, le.external_ref,
                         c.name AS customer_name, c.code AS customer_code,
-                        p.method AS payment_method, p.reference AS payment_reference
+                        p.method AS payment_method, p.reference AS payment_reference,
+                        ba.title AS bank_title, ba.account_type AS bank_account_type
                  FROM ledger_entries le
                  JOIN customers c ON c.id = le.customer_id
                  LEFT JOIN payments p ON p.ledger_entry_id = le.id
+                 LEFT JOIN bank_accounts ba ON ba.id = p.bank_account_id
                  WHERE {$sqlWhere}
                  ORDER BY {$orderBy} {$dir}, le.id DESC
                  LIMIT {$per} OFFSET " . (($page - 1) * $per)
@@ -97,7 +100,8 @@ final class PaymentController extends BaseController
         return $this->view('payments/form', [
             'title' => 'Add payment',
             'customers' => $this->customerOptions($r),
-            'values' => ['customer_id' => '', 'amount' => '', 'method' => 'bank', 'reference' => '', 'description' => ''],
+            'bankAccounts' => (new BankAccountService($this->db()))->all(),
+            'values' => ['customer_id' => '', 'amount' => '', 'method' => 'bank', 'reference' => '', 'bank_account_id' => '', 'description' => ''],
             'errors' => [],
         ]);
     }
@@ -108,14 +112,17 @@ final class PaymentController extends BaseController
             return $this->forbidden();
         }
         $scope = $this->scope($r);
+        $banks = new BankAccountService($this->db());
         $v = [
             'customer_id' => (string) ($r->post['customer_id'] ?? ''),
             'amount' => trim((string) ($r->post['amount'] ?? '')),
             'method' => trim((string) ($r->post['method'] ?? 'bank')),
             'reference' => trim((string) ($r->post['reference'] ?? '')),
+            'bank_account_id' => trim((string) ($r->post['bank_account_id'] ?? '')),
             'description' => trim((string) ($r->post['description'] ?? '')),
         ];
         $errors = [];
+        $bank = null;
         $cust = ctype_digit($v['customer_id']) ? (new CustomerRepository($this->db()))->find((int) $v['customer_id'], $scope) : null;
         if ($cust === null) {
             $errors[] = 'Select a valid user.';
@@ -132,10 +139,23 @@ final class PaymentController extends BaseController
         if (mb_strlen($v['description']) > 200) {
             $errors[] = 'Description is too long.';
         }
+        if ($v['method'] === 'bank') {
+            if ($v['bank_account_id'] !== '') {
+                if (!ctype_digit($v['bank_account_id']) || ($bank = $banks->find((int) $v['bank_account_id'])) === null) {
+                    $errors[] = 'Select a valid bank account.';
+                    $bank = null;
+                }
+            } elseif ($banks->all() !== []) {
+                $errors[] = 'Select the bank account used for this transfer.';
+            }
+        } else {
+            $v['bank_account_id'] = '';
+        }
         if ($errors) {
             return $this->view('payments/form', [
                 'title' => 'Add payment',
                 'customers' => $this->customerOptions($r),
+                'bankAccounts' => $banks->all(),
                 'values' => $v,
                 'errors' => $errors,
             ], 422);
@@ -146,6 +166,9 @@ final class PaymentController extends BaseController
         $desc = $v['description'] !== '' ? $v['description'] : ('Payment via ' . $v['method']);
         if ($v['reference'] !== '') {
             $desc .= ' (' . $v['reference'] . ')';
+        }
+        if ($bank !== null) {
+            $desc .= ' — ' . BankAccountService::label($bank);
         }
         $ledger = (new LedgerService($this->db()))->post([
             'customer_id' => (int) $cust['id'],
@@ -160,17 +183,22 @@ final class PaymentController extends BaseController
         ]);
         try {
             $this->db()->prepare(
-                'INSERT INTO payments (customer_id, invoice_id, amount, method, reference, ledger_entry_id, created_by) VALUES (?,?,?,?,?,?,?)'
+                'INSERT INTO payments (customer_id, invoice_id, amount, method, reference, bank_account_id, ledger_entry_id, created_by) VALUES (?,?,?,?,?,?,?,?)'
             )->execute([
                 (int) $cust['id'], null, $amount, $v['method'],
                 $v['reference'] !== '' ? $v['reference'] : null,
+                $bank !== null ? (int) $bank['id'] : null,
                 $ledger['id'], (int) $this->user($r)['id'],
             ]);
             $pid = (int) $this->db()->lastInsertId();
         } catch (\Throwable) {
             $pid = (int) $ledger['id'];
         }
-        $this->audit($r, 'payment_create', 'payments', $pid, null, ['customer_id' => $cust['id'], 'amount' => $amount]);
+        $this->audit($r, 'payment_create', 'payments', $pid, null, [
+            'customer_id' => $cust['id'],
+            'amount' => $amount,
+            'bank_account_id' => $bank !== null ? (int) $bank['id'] : null,
+        ]);
         return $this->redirect($r, '/payments', $ledger['duplicate'] ? 'Payment already recorded (duplicate submit ignored).' : 'Payment added to user account.');
     }
 

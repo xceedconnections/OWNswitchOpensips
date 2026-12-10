@@ -8,6 +8,7 @@ use Ownswitch\Http\Request;
 use Ownswitch\Http\Response;
 use Ownswitch\Repositories\CustomerRepository;
 use Ownswitch\Services\Billing\LedgerService;
+use Ownswitch\Services\Payments\BankAccountService;
 use Ownswitch\Services\Payments\OnlinePaymentService;
 use Ownswitch\Services\Payments\PaymentGatewayConfig;
 
@@ -163,6 +164,8 @@ final class OnlinePaymentController extends BaseController
         if (!empty($r->query('cancelled'))) {
             $errors[] = 'Payment was cancelled.';
         }
+        $bankReady = $cfg->bankEnabled();
+        $bankAccounts = $bankReady ? (new BankAccountService($this->db()))->enabled() : [];
         return $this->view('payments/add_funds', [
             'title' => 'Add funds',
             'values' => $values,
@@ -173,6 +176,8 @@ final class OnlinePaymentController extends BaseController
             'hasCustomer' => $cid !== null,
             'paypalReady' => in_array('paypal', $providers, true),
             'stripeReady' => in_array('stripe', $providers, true),
+            'bankReady' => $bankReady,
+            'bankAccounts' => $bankAccounts,
         ], $status);
     }
 }

@@ -76,6 +76,7 @@ final class SettingsService
         'stripe_publishable_key'      => ['Stripe publishable key', 'text', 'pk_test_… or pk_live_…', 'payments'],
         'stripe_secret_key'           => ['Stripe secret key', 'secret', 'sk_test_… or sk_live_…. Leave blank on save to keep the current key', 'payments'],
         'stripe_webhook_secret'       => ['Stripe webhook secret', 'secret', 'whsec_… from the Stripe webhook endpoint. Leave blank to keep', 'payments'],
+        'bank_transfer_enabled'       => ['Enable bank transfer', 'bool', 'Show International/Local bank details on Add funds when accounts are configured', 'payments'],
     ];
 
     /** @return array<string,string> */

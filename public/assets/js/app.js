@@ -103,8 +103,18 @@
         var email = form.querySelector('[data-refill-email]');
         var hintCust = document.querySelector('[data-refill-hint="customer"]');
         var hintProv = document.querySelector('[data-refill-hint="provider"]');
+        var method = form.querySelector('[data-refill-method]');
+        var bankWrap = form.querySelector('[data-refill-bank-wrap]');
+        var bank = form.querySelector('[data-refill-bank]');
         var emailsOn = form.getAttribute('data-refill-emails') === '1';
         if (!custPane || !provPane || !cust || !prov) { return; }
+
+        var syncBank = function () {
+            if (!bankWrap || !method) { return; }
+            var show = method.value === 'bank';
+            bankWrap.classList.toggle('d-none', !show);
+            if (bank && !show) { bank.value = ''; }
+        };
 
         var sync = function () {
             var provider = target.value === 'provider';
@@ -131,9 +141,11 @@
                     email.disabled = !emailsOn;
                 }
             }
+            syncBank();
         };
 
         target.addEventListener('change', sync);
+        if (method) { method.addEventListener('change', syncBank); }
         sync();
     })();
 

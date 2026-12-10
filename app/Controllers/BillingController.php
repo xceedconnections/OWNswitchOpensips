@@ -12,10 +12,12 @@ use Ownswitch\Services\Billing\CarrierBalanceService;
 use Ownswitch\Services\Billing\LedgerService;
 use Ownswitch\Services\Billing\RatingService;
 use Ownswitch\Services\Mail\MailService;
+use Ownswitch\Services\Payments\BankAccountService;
 
 final class BillingController extends BaseController
 {
     private const FIELDS = ['rate', 'initial', 'subsequent', 'duration', 'connect_fee', 'carrier_rate', 'carrier_initial', 'carrier_subsequent', 'carrier_connect_fee'];
+    private const METHODS = ['bank', 'cash', 'card', 'wallet', 'other'];
 
     public function previewForm(Request $r, array $p = []): Response
     {
@@ -44,12 +46,16 @@ final class BillingController extends BaseController
             'title' => 'Refills',
             'customers' => $this->customerOptions($r),
             'providers' => $this->providerOptions(),
+            'bankAccounts' => (new BankAccountService($this->db()))->all(),
             'values' => [
                 'target' => 'customer',
                 'customer_id' => '',
                 'carrier_id' => '',
                 'type' => 'topup',
                 'amount' => '',
+                'method' => 'bank',
+                'reference' => '',
+                'bank_account_id' => '',
                 'description' => '',
                 'send_email' => '0',
             ],
@@ -62,6 +68,7 @@ final class BillingController extends BaseController
     {
         $scope = $this->scope($r);
         $mail = new MailService($this->db());
+        $banks = new BankAccountService($this->db());
         $target = (string) ($r->post['target'] ?? 'customer') === 'provider' ? 'provider' : 'customer';
         $v = [
             'target' => $target,
@@ -69,12 +76,16 @@ final class BillingController extends BaseController
             'carrier_id' => (string) ($r->post['carrier_id'] ?? ''),
             'type' => (string) ($r->post['type'] ?? 'topup'),
             'amount' => trim((string) ($r->post['amount'] ?? '')),
+            'method' => trim((string) ($r->post['method'] ?? 'bank')),
+            'reference' => trim((string) ($r->post['reference'] ?? '')),
+            'bank_account_id' => trim((string) ($r->post['bank_account_id'] ?? '')),
             'description' => trim((string) ($r->post['description'] ?? '')),
             'send_email' => !empty($r->post['send_email']) ? '1' : '0',
         ];
         $errors = [];
         $cust = null;
         $carrier = null;
+        $bank = null;
         if ($target === 'customer') {
             $cust = ctype_digit($v['customer_id']) ? (new CustomerRepository($this->db()))->find((int) $v['customer_id'], $scope) : null;
             if ($cust === null) {
@@ -93,14 +104,44 @@ final class BillingController extends BaseController
         if (!preg_match($v['type'] === 'adjustment' ? '/^-?\d+(\.\d{1,6})?$/' : '/^\d+(\.\d{1,6})?$/', $v['amount']) || bccomp($v['amount'], '0', 6) === 0) {
             $errors[] = 'Amount must be a non-zero decimal with up to 6 places' . ($v['type'] === 'adjustment' ? ' (negative allowed).' : '.');
         }
-        if (mb_strlen($v['description']) < 3 || mb_strlen($v['description']) > 200) {
-            $errors[] = 'A description (3-200 chars) is required for the audit trail.';
+        if (!in_array($v['method'], self::METHODS, true)) {
+            $errors[] = 'Invalid payment method.';
+        }
+        if (mb_strlen($v['reference']) > 190) {
+            $errors[] = 'Reference is too long.';
+        }
+        if (mb_strlen($v['description']) > 200) {
+            $errors[] = 'Description is too long.';
+        }
+        if ($v['method'] === 'bank') {
+            if ($v['bank_account_id'] !== '') {
+                if (!ctype_digit($v['bank_account_id']) || ($bank = $banks->find((int) $v['bank_account_id'])) === null) {
+                    $errors[] = 'Select a valid bank account.';
+                    $bank = null;
+                }
+            } elseif ($banks->all() !== []) {
+                $errors[] = 'Select the bank account used for this transfer.';
+            }
+        } else {
+            $v['bank_account_id'] = '';
+        }
+        // Match payments/create: description optional; build a fallback for the audit trail.
+        if ($v['description'] === '') {
+            $fallback = 'Refill via ' . $v['method'];
+            if ($v['reference'] !== '') {
+                $fallback .= ' (' . $v['reference'] . ')';
+            }
+            if ($bank !== null) {
+                $fallback .= ' — ' . BankAccountService::label($bank);
+            }
+            $v['description'] = mb_substr($fallback, 0, 200);
         }
         if ($errors) {
             return $this->view('billing/topup', [
                 'title' => 'Refills',
                 'customers' => $this->customerOptions($r),
                 'providers' => $this->providerOptions(),
+                'bankAccounts' => $banks->all(),
                 'values' => $v,
                 'errors' => $errors,
                 'refillEmailsEnabled' => $mail->refillEmailsEnabled(),
@@ -123,6 +164,9 @@ final class BillingController extends BaseController
             $this->audit($r, 'carrier_ledger_' . $v['type'], 'carrier_ledger_entries', $res['id'], null, [
                 'carrier_id' => $carrier['id'],
                 'amount' => $amount,
+                'method' => $v['method'],
+                'reference' => $v['reference'] !== '' ? $v['reference'] : null,
+                'bank_account_id' => $bank !== null ? (int) $bank['id'] : null,
             ]);
             $bal = $svc->balance((int) $carrier['id']);
             $msg = $res['duplicate']
@@ -135,9 +179,38 @@ final class BillingController extends BaseController
         $res = $ledger->post([
             'customer_id' => (int) $cust['id'], 'reseller_id' => $cust['reseller_id'] !== null ? (int) $cust['reseller_id'] : null,
             'entry_type' => $v['type'], 'amount' => RatingService::round($amount, 6), 'currency' => (string) $cust['currency'],
-            'idempotency_key' => "manual:{$v['type']}:{$cust['id']}:{$nonce}", 'description' => $v['description'], 'created_by' => (int) $this->user($r)['id'],
+            'idempotency_key' => "manual:{$v['type']}:{$cust['id']}:{$nonce}",
+            'description' => $v['description'],
+            'external_ref' => $v['reference'] !== '' ? $v['reference'] : null,
+            'created_by' => (int) $this->user($r)['id'],
         ]);
-        $this->audit($r, 'ledger_' . $v['type'], 'ledger_entries', $res['id'], null, ['customer_id' => $cust['id'], 'amount' => $amount]);
+        // Persist method / bank on a payments row for customer top-ups (same shape as Payments → Add).
+        if (!$res['duplicate'] && $v['type'] === 'topup' && bccomp($amount, '0', 6) > 0) {
+            try {
+                $this->db()->prepare(
+                    'INSERT INTO payments (customer_id, invoice_id, amount, method, reference, bank_account_id, ledger_entry_id, created_by)
+                     VALUES (?,?,?,?,?,?,?,?)'
+                )->execute([
+                    (int) $cust['id'],
+                    null,
+                    RatingService::round($amount, 6),
+                    $v['method'],
+                    $v['reference'] !== '' ? $v['reference'] : null,
+                    $bank !== null ? (int) $bank['id'] : null,
+                    $res['id'],
+                    (int) $this->user($r)['id'],
+                ]);
+            } catch (\Throwable $e) {
+                error_log('[ownswitch] refill payment row: ' . $e->getMessage());
+            }
+        }
+        $this->audit($r, 'ledger_' . $v['type'], 'ledger_entries', $res['id'], null, [
+            'customer_id' => $cust['id'],
+            'amount' => $amount,
+            'method' => $v['method'],
+            'reference' => $v['reference'] !== '' ? $v['reference'] : null,
+            'bank_account_id' => $bank !== null ? (int) $bank['id'] : null,
+        ]);
         $msg = $res['duplicate'] ? 'Entry already posted (duplicate submit ignored).' : 'Ledger entry posted.';
         if (!$res['duplicate'] && $v['send_email'] === '1') {
             $balance = $ledger->balance((int) $cust['id']);
@@ -154,7 +227,7 @@ final class BillingController extends BaseController
                 $msg .= ' Email not sent: ' . $sent['detail'];
             }
         }
-        return $this->redirect($r, '/ledger?customer_id=' . (int) $cust['id'], $msg);
+        return $this->redirect($r, '/payments?customer_id=' . (int) $cust['id'], $msg);
     }
 
     /** @return array<int|string,string> */

@@ -432,6 +432,9 @@ $router->group('', ['auth', 'tenant', 'features', 'csrf'], function (Router $r) 
     $paySettings = new PaymentSettingsController();
     $r->get('/settings/payments', [$paySettings, 'edit'], [$STAFF]);
     $r->post('/settings/payments', [$paySettings, 'update'], [$STAFF]);
+    $r->post('/settings/payments/banks', [$paySettings, 'storeBank'], [$STAFF]);
+    $r->post('/settings/payments/banks/{id}', [$paySettings, 'updateBank'], [$STAFF]);
+    $r->post('/settings/payments/banks/{id}/delete', [$paySettings, 'destroyBank'], [$STAFF]);
 
     // Magnus scaffold modules (every remaining menu item)
     $r->get('/modules/{slug}', [new ModuleScaffoldController(), 'show'], [$STAFF]);
