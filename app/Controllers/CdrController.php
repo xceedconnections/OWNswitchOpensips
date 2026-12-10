@@ -329,27 +329,46 @@ final class CdrController extends BaseController
             ]);
         }
 
+        // Multi-round deletes can run several seconds per request.
+        if (\function_exists('set_time_limit')) {
+            @set_time_limit(180);
+        }
         $raw = $r->input('ids', []);
         $ids = is_array($raw) ? $raw : (is_string($raw) ? (preg_split('/[\s,]+/', $raw) ?: []) : []);
-        $batch = (int) $r->input('batch', 250);
-        $res = $svc->deleteChunk($scope, $mode, $filters, array_map('intval', $ids), $batch);
+        $batch = (int) $r->input('batch', 15000);
+        $rounds = (int) $r->input('rounds', 5);
+        $res = $svc->deleteChunk($scope, $mode, $filters, array_map('intval', $ids), $batch, $rounds);
         $totalHint = max(0, (int) $r->input('total', 0));
         $chunkDeleted = max(0, (int) ($res['deleted'] ?? 0));
-        $remaining = max(0, (int) ($res['remaining'] ?? 0));
-        $done = !empty($res['done']) || $remaining === 0;
+        $priorDeleted = max(0, (int) $r->input('deleted_so_far', 0));
+        $estimate = !empty($res['estimate_remaining']);
+        $done = !empty($res['done']);
 
-        // Prefer remaining-based progress for filtered/all (avoids cumulative counter drift).
+        // Accumulate deleted; for filtered/all skip COUNT and derive remaining from total − deleted.
+        $deletedSoFar = $priorDeleted + $chunkDeleted;
         if ($mode === 'filtered' || $mode === 'all') {
-            if ($totalHint <= 0) {
-                $totalHint = $chunkDeleted + $remaining;
+            if ($totalHint > 0) {
+                $deletedSoFar = min($totalHint, $deletedSoFar);
             }
-            $deletedSoFar = $done ? $totalHint : min($totalHint, max(0, $totalHint - $remaining));
+            if ($done) {
+                if ($totalHint > 0) {
+                    $deletedSoFar = $totalHint;
+                }
+                $remaining = 0;
+            } elseif ($estimate || $totalHint > 0) {
+                $remaining = $totalHint > 0 ? max(0, $totalHint - $deletedSoFar) : max(0, (int) ($res['remaining'] ?? 0));
+                $done = $remaining === 0;
+            } else {
+                $remaining = max(0, (int) ($res['remaining'] ?? 0));
+                $done = $done || $remaining === 0;
+            }
         } else {
-            $deletedSoFar = max(0, (int) $r->input('deleted_so_far', 0)) + $chunkDeleted;
+            $remaining = max(0, (int) ($res['remaining'] ?? 0));
             if ($totalHint <= 0) {
                 $totalHint = $deletedSoFar + $remaining;
             }
-            $deletedSoFar = min($totalHint > 0 ? $totalHint : $deletedSoFar, $deletedSoFar);
+            $deletedSoFar = $totalHint > 0 ? min($totalHint, $deletedSoFar) : $deletedSoFar;
+            $done = $done || $remaining === 0;
         }
 
         $percent = $done

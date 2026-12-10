@@ -266,21 +266,24 @@ final class CdrSearchService
     }
 
     /**
-     * Delete one chunk and report progress. Call repeatedly until done=true.
+     * Delete one or more chunks and report progress. Call repeatedly until done=true.
      *
      * @param list<int> $ids used when mode=selected
-     * @return array{ok:bool,detail:string,deleted:int,remaining:int,done:bool,batch:int}
+     * @return array{ok:bool,detail:string,deleted:int,remaining:int,done:bool,batch:int,next_ids?:list<int>}
      */
-    public function deleteChunk(TenantScope $scope, string $mode, array $filters, array $ids = [], int $batch = 250): array
+    public function deleteChunk(TenantScope $scope, string $mode, array $filters, array $ids = [], int $batch = 250, int $rounds = 1): array
     {
-        $batch = max(100, min(5000, $batch));
+        // Larger batches + multi-round per request cut HTTP/COUNT overhead on big purges.
+        $batch = max(500, min(25000, $batch));
+        $rounds = max(1, min(8, $rounds));
         $mode = strtolower(trim($mode));
         if ($mode === 'selected') {
             $ids = array_values(array_unique(array_filter(array_map('intval', $ids), static fn ($i) => $i > 0)));
             if ($ids === []) {
                 return ['ok' => true, 'detail' => 'Nothing selected.', 'deleted' => 0, 'remaining' => 0, 'done' => true, 'batch' => $batch];
             }
-            $chunk = array_slice($ids, 0, $batch);
+            $take = min(count($ids), $batch * $rounds);
+            $chunk = array_slice($ids, 0, $take);
             $n = $this->deleteByIds($scope, $chunk);
             $left = max(0, count($ids) - count($chunk));
             return [
@@ -317,21 +320,44 @@ final class CdrSearchService
         }
 
         [$where, $params] = $this->where($scope, $filters);
-        $st = $this->pdo->prepare("SELECT c.id FROM cdrs c WHERE {$where} ORDER BY c.id DESC LIMIT " . (int) $batch);
-        $st->execute($params);
-        $chunk = array_map('intval', $st->fetchAll(PDO::FETCH_COLUMN) ?: []);
-        if ($chunk === []) {
+        // No ORDER BY — delete does not need sorted ids and sorting large matches is expensive.
+        $selSql = "SELECT c.id FROM cdrs c WHERE {$where} LIMIT " . (int) $batch;
+        $sel = $this->pdo->prepare($selSql);
+
+        $deleted = 0;
+        $shortBatch = false;
+        for ($r = 0; $r < $rounds; $r++) {
+            $sel->execute($params);
+            $chunk = array_map('intval', $sel->fetchAll(PDO::FETCH_COLUMN) ?: []);
+            if ($chunk === []) {
+                $shortBatch = true;
+                break;
+            }
+            if (count($chunk) < $batch) {
+                $shortBatch = true;
+            }
+            // IDs already tenant-scoped by SELECT — skip the heavy scoped subquery on DELETE.
+            $deleted += $this->deleteIdsRaw($chunk);
+            if ($shortBatch) {
+                break;
+            }
+        }
+
+        if ($deleted === 0 && $shortBatch) {
             return ['ok' => true, 'detail' => 'Nothing left to delete.', 'deleted' => 0, 'remaining' => 0, 'done' => true, 'batch' => $batch];
         }
-        $n = $this->deleteByIds($scope, $chunk);
-        $left = $this->countMatching($scope, $filters);
+
+        // Avoid a full COUNT(*) every request (very slow on large CDR tables).
+        // When the last SELECT returned a short page, we are done; otherwise more remain.
+        $left = $shortBatch ? 0 : 1;
         return [
             'ok' => true,
-            'detail' => "Deleted {$n}; {$left} remaining.",
-            'deleted' => $n,
+            'detail' => "Deleted {$deleted}.",
+            'deleted' => $deleted,
             'remaining' => $left,
-            'done' => $left === 0,
+            'done' => $shortBatch,
             'batch' => $batch,
+            'estimate_remaining' => true,
         ];
     }
 
@@ -493,6 +519,33 @@ final class CdrSearchService
         $st = $this->pdo->prepare($sql);
         $st->execute([...$ids, ...$params]);
         $n = $st->rowCount();
+        $this->deleteCdrDependents($ids, $ph);
+        return $n > 0 ? $n : count($ids);
+    }
+
+    /**
+     * Fast path for ids already selected under tenant scope (filtered/all chunk deletes).
+     *
+     * @param list<int> $ids
+     */
+    private function deleteIdsRaw(array $ids): int
+    {
+        $ids = array_values(array_unique(array_filter(array_map('intval', $ids), static fn ($i) => $i > 0)));
+        if ($ids === []) {
+            return 0;
+        }
+        $ph = implode(',', array_fill(0, count($ids), '?'));
+        // Dependents first, then parent rows — no nested scope scan.
+        $this->deleteCdrDependents($ids, $ph);
+        $st = $this->pdo->prepare("DELETE FROM cdrs WHERE id IN ({$ph})");
+        $st->execute($ids);
+        $n = $st->rowCount();
+        return $n > 0 ? $n : count($ids);
+    }
+
+    /** @param list<int> $ids */
+    private function deleteCdrDependents(array $ids, string $ph): void
+    {
         try {
             $this->pdo->prepare("DELETE FROM cdr_attempt_legs WHERE cdr_id IN ({$ph})")->execute($ids);
         } catch (\Throwable) {
@@ -503,7 +556,6 @@ final class CdrSearchService
             $this->pdo->prepare("DELETE FROM cdr_summary_applied WHERE cdr_id IN ({$ph})")->execute($ids);
         } catch (\Throwable) {
         }
-        return $n;
     }
 
     /** Delete all CDRs matching filters (max 50k). Requires a date-bounded filter set. */

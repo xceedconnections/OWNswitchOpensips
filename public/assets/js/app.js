@@ -1642,25 +1642,32 @@
                             phase: 'delete',
                             total: total,
                             deleted_so_far: deletedSoFar,
-                            batch: 2000,
+                            batch: 15000,
+                            rounds: 5,
                             'ids[]': remainingIds
                         }).then(function (res) {
                             if (mode === 'selected' && Array.isArray(res.next_ids)) {
                                 remainingIds = res.next_ids.map(String);
                             }
 
-                            var left = Math.max(0, Number(res.remaining) || 0);
-                            // Derive deleted from remaining so the UI never exceeds total.
-                            if (mode === 'filtered' || mode === 'all') {
-                                deletedSoFar = res.done ? total : Math.max(0, Math.min(total, total - left));
+                            // Prefer server cumulative; fall back to adding this chunk.
+                            var serverDeleted = Number(res.deleted_so_far);
+                            if (!isNaN(serverDeleted) && serverDeleted >= deletedSoFar) {
+                                deletedSoFar = serverDeleted;
                             } else {
-                                deletedSoFar = Math.max(0, Number(res.deleted_so_far) || 0);
-                                if (total > 0) {
-                                    deletedSoFar = Math.min(total, deletedSoFar);
-                                }
+                                deletedSoFar += Math.max(0, Number(res.deleted) || 0);
+                            }
+                            if (total > 0) {
+                                deletedSoFar = Math.min(total, deletedSoFar);
                             }
 
-                            var pct = (res.done || left === 0)
+                            var left = Math.max(0, Number(res.remaining) || 0);
+                            if (mode === 'filtered' || mode === 'all') {
+                                left = total > 0 ? Math.max(0, total - deletedSoFar) : left;
+                            }
+
+                            var finished = !!(res.done) || left === 0 || (Number(res.deleted) || 0) === 0;
+                            var pct = finished
                                 ? 100
                                 : (total > 0
                                     ? Math.min(99, Math.floor((deletedSoFar / total) * 100))
@@ -1673,8 +1680,8 @@
                                     ' deleted · ' + left.toLocaleString() + ' left'
                             );
 
-                            if (res.done || left === 0) {
-                                finishOk(total > 0 ? total : deletedSoFar);
+                            if (finished) {
+                                finishOk(total > 0 ? Math.min(total, deletedSoFar || total) : deletedSoFar);
                                 return;
                             }
                             return step();
