@@ -273,7 +273,7 @@ final class CdrSearchService
      */
     public function deleteChunk(TenantScope $scope, string $mode, array $filters, array $ids = [], int $batch = 250): array
     {
-        $batch = max(50, min(1000, $batch));
+        $batch = max(100, min(5000, $batch));
         $mode = strtolower(trim($mode));
         if ($mode === 'selected') {
             $ids = array_values(array_unique(array_filter(array_map('intval', $ids), static fn ($i) => $i > 0)));
@@ -468,12 +468,8 @@ final class CdrSearchService
         if ($ids === []) {
             return 0;
         }
-        // Snapshot into report summaries first so purge does not erase Summary / PDD / SIP totals.
-        try {
-            (new \Ownswitch\Services\Reports\CallSummaryRollupService($this->pdo))->freezeDaysForCdrIds($ids);
-        } catch (\Throwable $e) {
-            error_log('[ownswitch] cdr delete freeze reports: ' . $e->getMessage());
-        }
+        // Simple delete only — never re-sync into report summaries.
+        // Whatever cron/ingest already wrote to reports stays until Wipe Reports.
         [$where, $params] = $this->where($scope, []);
         $ph = implode(',', array_fill(0, count($ids), '?'));
         // where() aliases table as c — use subquery for DELETE
@@ -483,6 +479,12 @@ final class CdrSearchService
         $n = $st->rowCount();
         try {
             $this->pdo->prepare("DELETE FROM cdr_attempt_legs WHERE cdr_id IN ({$ph})")->execute($ids);
+        } catch (\Throwable) {
+        }
+        // Drop apply ledger rows for deleted CDRs so a later --force rebuild cannot double-count,
+        // but do not change existing cdr_summary_* totals.
+        try {
+            $this->pdo->prepare("DELETE FROM cdr_summary_applied WHERE cdr_id IN ({$ph})")->execute($ids);
         } catch (\Throwable) {
         }
         return $n;

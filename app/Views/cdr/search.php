@@ -140,7 +140,7 @@ if ($laterCdr && $periodLabel === '') {
             <button type="submit" name="mode" value="selected" class="btn btn-outline-danger btn-sm">Delete selected</button>
             <button type="submit" name="mode" value="filtered" class="btn btn-outline-danger btn-sm">Delete filtered</button>
             <button type="submit" name="mode" value="all" class="btn btn-danger btn-sm">Delete all</button>
-            <span class="small text-muted ms-auto">Reports keep history · delete shows live %</span>
+            <span class="small text-muted ms-auto">Delete does not change reports · wipe reports separately</span>
         </div>
         <?php endif; ?>
     <div class="table-responsive">

@@ -1538,7 +1538,7 @@
                             phase: 'delete',
                             total: total,
                             deleted_so_far: deletedSoFar,
-                            batch: 250,
+                            batch: 2000,
                             'ids[]': remainingIds
                         }).then(function (res) {
                             deletedSoFar = res.deleted_so_far | deletedSoFar;
