@@ -76,10 +76,15 @@ $renderRow = static function (string $tid, bool $on, int $rank) use ($wfMeta, $w
             </div>
         </div>
         <?php if (!$readonly): ?>
-            <label class="os-wf-switch" title="<?= $on ? 'Switch off' : 'Switch on' ?>">
-                <input type="checkbox" data-wf-toggle<?= $on ? ' checked' : '' ?> aria-label="Use <?= e($title) ?> for calls">
-                <span class="os-wf-switch-ui"></span>
-            </label>
+            <div class="os-wf-actions">
+                <label class="os-wf-switch" title="<?= $on ? 'Switch off' : 'Switch on' ?>">
+                    <input type="checkbox" data-wf-toggle<?= $on ? ' checked' : '' ?> aria-label="Use <?= e($title) ?> for calls">
+                    <span class="os-wf-switch-ui"></span>
+                </label>
+                <button type="button" class="os-wf-remove" data-wf-remove title="Remove from group" aria-label="Remove <?= e($title) ?> from group">
+                    <i class="bi bi-x-lg"></i>
+                </button>
+            </div>
         <?php endif; ?>
     </div>
     <?php
@@ -178,10 +183,15 @@ $renderRow = static function (string $tid, bool $on, int $rank) use ($wfMeta, $w
                     <span class="os-wf-stat"><span data-wf-attempts>0</span> attempts · <span data-wf-share>0</span>%</span>
                 </div>
             </div>
-            <label class="os-wf-switch" title="Switch off">
-                <input type="checkbox" data-wf-toggle checked aria-label="Use trunk for calls">
-                <span class="os-wf-switch-ui"></span>
-            </label>
+            <div class="os-wf-actions">
+                <label class="os-wf-switch" title="Switch off">
+                    <input type="checkbox" data-wf-toggle checked aria-label="Use trunk for calls">
+                    <span class="os-wf-switch-ui"></span>
+                </label>
+                <button type="button" class="os-wf-remove" data-wf-remove title="Remove from group" aria-label="Remove trunk from group">
+                    <i class="bi bi-x-lg"></i>
+                </button>
+            </div>
         </div>
     </template>
 </div>

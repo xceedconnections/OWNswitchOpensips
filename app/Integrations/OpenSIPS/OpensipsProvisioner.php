@@ -348,6 +348,7 @@ final class OpensipsProvisioner
         $db = $this->db();
         // Match by context_info when set so several trunks (or SIP users) can share one peer IP.
         // Without this, the second trunk on the same IP would overwrite the first row's context.
+        // Some OpenSIPS schemas also UNIQUE(grp,ip,mask,port) — then one shared ACL row is enough.
         if ($context !== '') {
             $st = $db->prepare(
                 'SELECT id FROM address WHERE grp = ? AND ip = ? AND mask = ? AND port = ? AND context_info = ? LIMIT 1'
@@ -357,9 +358,23 @@ final class OpensipsProvisioner
                 $db->prepare('UPDATE address SET proto = ? WHERE id = ?')->execute([$proto, $id]);
                 return;
             }
-            $db->prepare('INSERT INTO address (grp, ip, mask, port, proto, pattern, context_info) VALUES (?,?,?,?,?,NULL,?)')
-                ->execute([$group, $ip, $mask, $port, $proto, $context]);
-            return;
+            try {
+                $db->prepare('INSERT INTO address (grp, ip, mask, port, proto, pattern, context_info) VALUES (?,?,?,?,?,NULL,?)')
+                    ->execute([$group, $ip, $mask, $port, $proto, $context]);
+                return;
+            } catch (\PDOException $e) {
+                // Duplicate (grp,ip,mask,port): keep the existing shared allowlist row.
+                if ((int) ($e->errorInfo[1] ?? 0) !== 1062) {
+                    throw $e;
+                }
+                $st = $db->prepare('SELECT id FROM address WHERE grp = ? AND ip = ? AND mask = ? AND port = ? LIMIT 1');
+                $st->execute([$group, $ip, $mask, $port]);
+                if ($id = $st->fetchColumn()) {
+                    $db->prepare('UPDATE address SET proto = ? WHERE id = ?')->execute([$proto, $id]);
+                    return;
+                }
+                throw $e;
+            }
         }
         $st = $db->prepare('SELECT id FROM address WHERE grp = ? AND ip = ? AND mask = ? AND port = ? LIMIT 1');
         $st->execute([$group, $ip, $mask, $port]);
@@ -617,15 +632,45 @@ final class OpensipsProvisioner
         return implode(';', $parts);
     }
 
-    public function removeTrunk(int $trunkId): void
+    public function removeTrunk(int $trunkId, string $host = ''): void
     {
         $gwid = self::gwid($trunkId);
         $db = $this->db();
+        $host = trim($host);
         if ($this->tableExists('dr_gateways')) {
+            if ($host === '') {
+                try {
+                    $st = $db->prepare('SELECT address FROM dr_gateways WHERE gwid = ? LIMIT 1');
+                    $st->execute([$gwid]);
+                    $addr = (string) ($st->fetchColumn() ?: '');
+                    if ($addr !== '' && preg_match('/^([^:;]+)/', $addr, $m)) {
+                        $host = $m[1];
+                    }
+                } catch (\Throwable) {
+                }
+            }
             $db->prepare('DELETE FROM dr_gateways WHERE gwid = ?')->execute([$gwid]);
         }
         if ($this->tableExists('address')) {
+            // Always drop this trunk's context-scoped row when present.
             $db->prepare('DELETE FROM address WHERE grp = ? AND context_info = ?')->execute([self::GRP_CARRIER, 'trunk:' . $trunkId]);
+            // Shared IP ACL (unique grp/ip/mask/port schemas): keep the allowlist while any
+            // other gateway still dials this host.
+            if ($host !== '' && filter_var($host, FILTER_VALIDATE_IP)) {
+                $others = 0;
+                try {
+                    $st = $db->prepare('SELECT COUNT(*) FROM dr_gateways WHERE address = ? OR address LIKE ?');
+                    $st->execute([$host, $host . ':%']);
+                    $others = (int) $st->fetchColumn();
+                } catch (\Throwable) {
+                    $others = 0;
+                }
+                if ($others === 0) {
+                    $mask = str_contains($host, ':') ? 128 : 32;
+                    $db->prepare('DELETE FROM address WHERE grp = ? AND ip = ? AND mask = ? AND port = 0')
+                        ->execute([self::GRP_CARRIER, $host, $mask]);
+                }
+            }
         }
         $this->removeRegistrant($trunkId);
     }
