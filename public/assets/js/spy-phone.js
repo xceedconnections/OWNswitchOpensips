@@ -28,6 +28,9 @@
   var callStartedAt = 0;
   var timerIv = 0;
   var listening = false;
+  var lastOfferKey = '';
+  var spyChannel = null;
+  try { spyChannel = new BroadcastChannel('ownswitch-spy'); } catch (e) { spyChannel = null; }
 
   function setStatus(text) {
     if (statusEl) statusEl.textContent = text;
@@ -37,6 +40,16 @@
     if (linkEl) {
       linkEl.setAttribute('data-state', state);
       linkEl.textContent = label;
+    }
+  }
+
+  function notifyParent(text, ok) {
+    var msg = { type: 'os-spy-status', text: String(text || ''), ok: !!ok };
+    if (window.opener) {
+      try { window.opener.postMessage(msg, window.location.origin); } catch (e) { /* ignore */ }
+    }
+    if (spyChannel) {
+      try { spyChannel.postMessage(msg); } catch (e2) { /* ignore */ }
     }
   }
 
@@ -91,6 +104,37 @@
     }
   }
 
+  function offerKey(offer) {
+    return String((offer && offer.call_id) || '') + '|' + String((offer && offer.to_tag) || '') + '|' + String((offer && offer.ts) || '');
+  }
+
+  function consumeOffer(offer) {
+    if (!offer || !offer.sdp) return;
+    var key = offerKey(offer);
+    if (key && key === lastOfferKey && listening) return;
+    lastOfferKey = key;
+    startWebRtcListen(offer);
+  }
+
+  function readStoredOffer() {
+    try {
+      var raw = localStorage.getItem('os_spy_offer') || sessionStorage.getItem('os_spy_offer');
+      if (!raw) return null;
+      var offer = JSON.parse(raw);
+      if (!offer || !offer.sdp) return null;
+      // Ignore stale offers older than 2 minutes.
+      if (offer.ts && (Date.now() - Number(offer.ts)) > 120000) return null;
+      return offer;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function clearStoredOffer() {
+    try { localStorage.removeItem('os_spy_offer'); } catch (e) { /* ignore */ }
+    try { sessionStorage.removeItem('os_spy_offer'); } catch (e2) { /* ignore */ }
+  }
+
   function startUa(cred) {
     if (typeof JsSIP === 'undefined') {
       setStatus('JsSIP failed to load');
@@ -129,18 +173,15 @@
       registered = true;
       setStatus('Ready — click Spy on a live call');
       setLink('online', 'Connected as ' + cred.username);
+      var ready = { type: 'os-spy-ready', username: cred.username };
       if (window.opener) {
-        try { window.opener.postMessage({ type: 'os-spy-ready', username: cred.username }, window.location.origin); } catch (e) { /* ignore */ }
+        try { window.opener.postMessage(ready, window.location.origin); } catch (e) { /* ignore */ }
       }
-      try {
-        var raw = sessionStorage.getItem('os_spy_offer');
-        if (raw) {
-          var offer = JSON.parse(raw);
-          if (offer && offer.sdp) {
-            startWebRtcListen(offer);
-          }
-        }
-      } catch (e) { /* ignore */ }
+      if (spyChannel) {
+        try { spyChannel.postMessage(ready); } catch (e2) { /* ignore */ }
+      }
+      var pending = readStoredOffer();
+      if (pending) consumeOffer(pending);
     });
     ua.on('unregistered', function () {
       registered = false;
@@ -152,6 +193,7 @@
       var cause = ev && ev.cause ? ev.cause : 'failed';
       setStatus('Registration failed: ' + cause);
       setLink('offline', 'Disconnected');
+      notifyParent('Spy phone registration failed: ' + cause, false);
     });
     // Keep INVITE auto-answer as a fallback for classic softphone-style monitor INVITEs.
     ua.on('newRTCSession', function (ev) {
@@ -172,6 +214,7 @@
         });
       } catch (e) {
         setStatus('Could not answer spy invite');
+        notifyParent('Could not answer spy invite', false);
         return;
       }
       listening = true;
@@ -188,6 +231,7 @@
         setStatus('Listening…');
         setLink('listening', 'Listening');
         startTimer();
+        notifyParent('Spy listening (SIP invite)', true);
       });
       s.on('ended', function () { stopListen(); });
       s.on('failed', function () { stopListen(); });
@@ -221,6 +265,7 @@
   function startWebRtcListen(offer) {
     if (!offer || !offer.sdp || !answerUrl || !csrfEl) {
       setStatus('Missing spy offer');
+      notifyParent('Missing spy offer fields', false);
       return;
     }
     stopListen();
@@ -228,9 +273,15 @@
     if (hangBtn) hangBtn.disabled = false;
     setStatus('Attaching spy audio…');
     setLink('listening', 'Listening');
+    notifyParent('Spy offer received — attaching audio…', true);
+
     pc = new RTCPeerConnection({
       iceServers: [{ urls: 'stun:stun.l.google.com:19302' }]
     });
+    try {
+      pc.addTransceiver('audio', { direction: 'recvonly' });
+    } catch (e) { /* older browsers */ }
+
     pc.addEventListener('track', function (ev) {
       if (!remoteAudio) return;
       if (ev.streams && ev.streams[0]) {
@@ -239,7 +290,7 @@
         var ms = new MediaStream([ev.track]);
         remoteAudio.srcObject = ms;
       }
-      try { remoteAudio.play(); } catch (e) { /* ignore */ }
+      try { remoteAudio.play(); } catch (e2) { /* ignore */ }
     });
     pc.addEventListener('connectionstatechange', function () {
       if (!pc) return;
@@ -247,24 +298,24 @@
         setStatus('Listening…');
         setLink('listening', 'Listening');
         if (!callStartedAt) startTimer();
-      } else if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected' || pc.connectionState === 'closed') {
-        if (listening && pc.connectionState !== 'closed') {
+        notifyParent('Spy listening', true);
+      } else if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') {
+        if (listening) {
           setStatus('Spy media ' + pc.connectionState);
+          notifyParent('Spy media ' + pc.connectionState, false);
         }
       }
     });
 
-    var remote = { type: 'offer', sdp: String(offer.sdp) };
+    var remote = { type: 'offer', sdp: String(offer.sdp).replace(/\r\n/g, '\n').replace(/\n/g, '\r\n') };
     pc.setRemoteDescription(remote)
       .then(function () {
-        // Listen-only: do not add a mic track.
-        return pc.createAnswer({ offerToReceiveAudio: true, offerToReceiveVideo: false });
+        return pc.createAnswer();
       })
       .then(function (answer) {
         return pc.setLocalDescription(answer).then(function () { return answer; });
       })
       .then(function (answer) {
-        // Wait briefly for ICE gathering so host candidates are included when possible.
         return new Promise(function (resolve) {
           if (pc.iceGatheringState === 'complete') {
             resolve(pc.localDescription || answer);
@@ -279,7 +330,7 @@
           pc.addEventListener('icegatheringstatechange', function () {
             if (pc.iceGatheringState === 'complete') finish();
           });
-          window.setTimeout(finish, 1200);
+          window.setTimeout(finish, 1500);
         });
       })
       .then(function (local) {
@@ -288,23 +339,41 @@
         body.append('call_id', offer.call_id || '');
         body.append('to_tag', offer.to_tag || '');
         body.append('sdp', local && local.sdp ? local.sdp : '');
-        return fetch(answerUrl, { method: 'POST', body: body, credentials: 'same-origin', headers: { 'Accept': 'application/json' } })
-          .then(function (res) { return res.json(); });
+        return fetch(answerUrl, {
+          method: 'POST',
+          body: body,
+          credentials: 'same-origin',
+          headers: { 'Accept': 'application/json' }
+        }).then(function (res) {
+          return res.text().then(function (text) {
+            var data = null;
+            try { data = text ? JSON.parse(text) : null; } catch (e) { data = null; }
+            return { okHttp: res.ok, status: res.status, data: data, text: text };
+          });
+        });
       })
-      .then(function (data) {
-        if (!data || !data.ok) {
-          setStatus((data && (data.error || data.detail)) || 'Spy answer failed');
+      .then(function (pack) {
+        var data = pack.data || {};
+        if (!pack.data || !data.ok) {
+          var err = (data && (data.error || data.detail))
+            || (pack.text && pack.text.slice(0, 160))
+            || ('Spy answer failed (HTTP ' + pack.status + ')');
+          setStatus(err);
+          notifyParent(err, false);
           stopListen();
           return;
         }
-        try { sessionStorage.removeItem('os_spy_offer'); } catch (e) { /* ignore */ }
+        clearStoredOffer();
         setStatus('Listening…');
         setLink('listening', 'Listening');
         startTimer();
         try { if (remoteAudio) remoteAudio.play(); } catch (e) { /* ignore */ }
+        notifyParent('Spy listening', true);
       })
       .catch(function (err) {
-        setStatus('Spy listen failed: ' + (err && err.message ? err.message : 'error'));
+        var msg = 'Spy listen failed: ' + (err && err.message ? err.message : 'error');
+        setStatus(msg);
+        notifyParent(msg, false);
         stopListen();
       });
   }
@@ -333,10 +402,35 @@
       return;
     }
     if (data.type === 'os-spy-offer' && data.sdp) {
-      try { sessionStorage.setItem('os_spy_offer', JSON.stringify(data)); } catch (e) { /* ignore */ }
-      startWebRtcListen(data);
+      try { localStorage.setItem('os_spy_offer', JSON.stringify(data)); } catch (e) { /* ignore */ }
+      try { sessionStorage.setItem('os_spy_offer', JSON.stringify(data)); } catch (e2) { /* ignore */ }
+      consumeOffer(data);
     }
   });
+
+  if (spyChannel) {
+    spyChannel.addEventListener('message', function (ev) {
+      var data = ev && ev.data ? ev.data : {};
+      if (data.type === 'os-spy-offer' && data.sdp) {
+        try { localStorage.setItem('os_spy_offer', JSON.stringify(data)); } catch (e) { /* ignore */ }
+        consumeOffer(data);
+      }
+    });
+  }
+
+  window.addEventListener('storage', function (ev) {
+    if (ev.key !== 'os_spy_offer' || !ev.newValue) return;
+    try {
+      var offer = JSON.parse(ev.newValue);
+      consumeOffer(offer);
+    } catch (e) { /* ignore */ }
+  });
+
+  // Catch an offer that arrived just before this window finished loading.
+  window.setTimeout(function () {
+    var pending = readStoredOffer();
+    if (pending && registered) consumeOffer(pending);
+  }, 800);
 
   if (accountEl && accountEl.value) {
     connect();

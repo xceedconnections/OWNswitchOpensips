@@ -245,7 +245,17 @@ $refreshUrl = url('/calls-online?' . http_build_query(array_filter([
   var spyPhoneBase = <?= json_encode(url('/calls-online/spy-phone'), JSON_THROW_ON_ERROR) ?>;
   var monitorUrl = <?= json_encode(url('/calls-online/monitor'), JSON_THROW_ON_ERROR) ?>;
   var csrf = <?= json_encode(csrf_token(), JSON_THROW_ON_ERROR) ?>;
-  var timer = window.setTimeout(function () { window.location.href = url; }, <?= (int) $refresh * 1000 ?>);
+  var refreshMs = <?= (int) $refresh * 1000 ?>;
+  var timer = window.setTimeout(function () { window.location.href = url; }, refreshMs);
+  var refreshPaused = false;
+  function pauseRefresh(ms) {
+    refreshPaused = true;
+    window.clearTimeout(timer);
+    window.setTimeout(function () {
+      refreshPaused = false;
+      timer = window.setTimeout(function () { window.location.href = url; }, refreshMs);
+    }, ms || 60000);
+  }
   document.querySelectorAll('form[data-os-hangup]').forEach(function (f) {
     f.addEventListener('submit', function () { window.clearTimeout(timer); });
   });
@@ -273,20 +283,59 @@ $refreshUrl = url('/calls-online?' . http_build_query(array_filter([
 
   var spyWin = null;
   var toast = document.getElementById('os-spy-toast');
+  var spyChannel = null;
+  try { spyChannel = new BroadcastChannel('ownswitch-spy'); } catch (e) { spyChannel = null; }
   function showToast(msg, ok) {
-    if (!toast) return;
+    if (!toast) {
+      try { window.alert(msg); } catch (e) { /* ignore */ }
+      return;
+    }
     toast.hidden = false;
     toast.className = 'alert py-2 px-3 mb-3 ' + (ok ? 'alert-success' : 'alert-danger');
     toast.textContent = msg;
+    try { toast.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch (e2) { /* ignore */ }
   }
   function spyPhoneUrl(ext) {
     ext = String(ext || '').trim();
     return spyPhoneBase + (ext ? ('?ext=' + encodeURIComponent(ext)) : '');
   }
-  function openSpyPhone(ext) {
+  function publishSpyOffer(payload) {
+    try { localStorage.setItem('os_spy_offer', JSON.stringify(payload)); } catch (e) { /* ignore */ }
+    try { sessionStorage.setItem('os_spy_offer', JSON.stringify(payload)); } catch (e2) { /* ignore */ }
+    if (spyChannel) {
+      try { spyChannel.postMessage(payload); } catch (e3) { /* ignore */ }
+    }
+    if (spyWin && !spyWin.closed) {
+      try { spyWin.postMessage(payload, window.location.origin); } catch (e4) { /* ignore */ }
+    }
+  }
+  /** Reuse named spy window without forcing a reload (reload drops registration). */
+  function ensureSpyPhone(ext) {
     var href = spyPhoneUrl(ext);
     var openBtn = document.getElementById('os-spy-open-phone');
     if (openBtn) openBtn.setAttribute('href', href);
+    var w = null;
+    try { w = window.open('', 'ownswitch_spy_phone'); } catch (e) { w = null; }
+    if (w && !w.closed) {
+      spyWin = w;
+      var needNav = false;
+      try {
+        var loc = String(w.location.href || '');
+        if (!loc || loc === 'about:blank' || loc.indexOf('/calls-online/spy-phone') === -1) {
+          needNav = true;
+        }
+      } catch (e2) {
+        needNav = true;
+      }
+      if (needNav) {
+        try { w.location.href = href; } catch (e3) {
+          spyWin = window.open(href, 'ownswitch_spy_phone');
+        }
+      } else {
+        try { w.focus(); } catch (e4) { /* ignore */ }
+      }
+      return spyWin;
+    }
     spyWin = window.open(href, 'ownswitch_spy_phone');
     if (!spyWin) {
       showToast('Popup blocked — use Open webphone (or allow popups for this site).', false);
@@ -331,12 +380,8 @@ $refreshUrl = url('/calls-online?' . http_build_query(array_filter([
         showToast('This Admin SIP is UDP softphone — register it in Eyebeam/X-Lite instead of the browser phone.', false);
         return;
       }
-      var w = window.open(spyPhoneUrl(ext), 'ownswitch_spy_phone');
-      if (w) {
-        spyWin = w;
-        ev.preventDefault();
-        try { w.focus(); } catch (e) { /* ignore */ }
-      }
+      ev.preventDefault();
+      ensureSpyPhone(ext);
     });
   }
   document.querySelectorAll('.os-spy-btn').forEach(function (btn) {
@@ -346,10 +391,12 @@ $refreshUrl = url('/calls-online?' . http_build_query(array_filter([
         showToast('Select an Admin SIP above first (System Tools → Admin SIP).', false);
         return;
       }
+      pauseRefresh(90000);
       var ptype = selectedPhoneType();
-      if (ptype !== 'udp' && (!spyWin || spyWin.closed)) {
-        openSpyPhone(ext);
+      if (ptype !== 'udp') {
+        ensureSpyPhone(ext);
       }
+      showToast('Starting spy…', true);
       var body = new FormData();
       body.append('_csrf', csrf);
       body.append('ajax', '1');
@@ -363,44 +410,45 @@ $refreshUrl = url('/calls-online?' . http_build_query(array_filter([
         body: body,
         credentials: 'same-origin',
         headers: { 'Accept': 'application/json' }
-      }).then(function (res) { return res.json().then(function (data) { return { res: res, data: data }; }); })
-        .then(function (pack) {
+      }).then(function (res) {
+        return res.text().then(function (text) {
+          var data = null;
+          try { data = text ? JSON.parse(text) : null; } catch (e) { data = null; }
+          return { res: res, data: data, text: text };
+        });
+      }).then(function (pack) {
           btn.disabled = false;
           var data = pack.data || {};
+          if (!pack.data) {
+            showToast((pack.text && pack.text.slice(0, 180)) || ('Spy failed (HTTP ' + pack.res.status + ')'), false);
+            return;
+          }
           if (data.ok && data.webrtc && data.sdp) {
-            if (!spyWin || spyWin.closed) {
-              openSpyPhone(ext);
-            }
+            ensureSpyPhone(ext);
             var payload = {
               type: 'os-spy-offer',
               sdp: data.sdp,
               call_id: data.call_id || '',
-              to_tag: data.to_tag || ''
+              to_tag: data.to_tag || '',
+              ts: Date.now()
             };
-            try { sessionStorage.setItem('os_spy_offer', JSON.stringify(payload)); } catch (e) { /* ignore */ }
+            publishSpyOffer(payload);
             var tries = 0;
             var iv = window.setInterval(function () {
               tries += 1;
-              if (spyWin && !spyWin.closed) {
-                try {
-                  spyWin.postMessage(payload, window.location.origin);
-                  window.clearInterval(iv);
-                } catch (e) { /* keep trying */ }
-              }
-              if (tries >= 40) {
-                window.clearInterval(iv);
-              }
-            }, 200);
-            showToast(data.detail || 'Spy offer sent to webphone — listening…', true);
+              publishSpyOffer(payload);
+              if (tries >= 25) window.clearInterval(iv);
+            }, 400);
+            showToast(data.detail || 'Spy offer sent — check the spy phone window (Listening).', true);
           } else if (data.ok) {
             showToast(data.detail || 'Spy INVITE sent to softphone — answer/auto-answer on Eyebeam/X-Lite.', true);
           } else {
             showToast(data.error || data.detail || 'Spy failed', false);
           }
         })
-        .catch(function () {
+        .catch(function (err) {
           btn.disabled = false;
-          showToast('Spy request failed.', false);
+          showToast('Spy request failed: ' + (err && err.message ? err.message : 'network error'), false);
         });
     });
   });
@@ -409,11 +457,30 @@ $refreshUrl = url('/calls-online?' . http_build_query(array_filter([
     var msg = ev.data || {};
     if (msg.type === 'os-spy-ready') {
       try {
-        var raw = sessionStorage.getItem('os_spy_offer');
-        if (!raw || !spyWin || spyWin.closed) return;
-        spyWin.postMessage(JSON.parse(raw), window.location.origin);
+        var raw = localStorage.getItem('os_spy_offer') || sessionStorage.getItem('os_spy_offer');
+        if (!raw) return;
+        var payload = JSON.parse(raw);
+        publishSpyOffer(payload);
       } catch (e) { /* ignore */ }
     }
+    if (msg.type === 'os-spy-status') {
+      showToast(String(msg.text || 'Spy phone update'), !!msg.ok);
+    }
   });
+  if (spyChannel) {
+    spyChannel.addEventListener('message', function (ev) {
+      var msg = ev && ev.data ? ev.data : {};
+      if (msg.type === 'os-spy-status') {
+        showToast(String(msg.text || 'Spy phone update'), !!msg.ok);
+      }
+      if (msg.type === 'os-spy-ready') {
+        try {
+          var raw = localStorage.getItem('os_spy_offer') || sessionStorage.getItem('os_spy_offer');
+          if (!raw) return;
+          publishSpyOffer(JSON.parse(raw));
+        } catch (e) { /* ignore */ }
+      }
+    });
+  }
 })();
 </script>

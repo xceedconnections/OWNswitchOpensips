@@ -33,6 +33,15 @@ final class CsrfMiddleware implements MiddlewareInterface
                 $this->session->flash('danger', 'Your sign-in form expired. Please try again.');
                 return Response::redirect(($request->basePath !== '' ? $request->basePath : '') . '/login');
             }
+            $wantsJson = $request->wantsJson()
+                || (string) ($request->post['ajax'] ?? '') === '1'
+                || str_contains((string) ($request->header('Accept') ?? ''), 'application/json');
+            if ($wantsJson) {
+                return Response::json([
+                    'ok' => false,
+                    'error' => 'Invalid or missing CSRF token. Reload the page and try again.',
+                ], 419);
+            }
             return new Response('Invalid or missing CSRF token. Reload the page and try again.', 419, ['Content-Type' => 'text/plain; charset=UTF-8']);
         }
         return $next($request);
