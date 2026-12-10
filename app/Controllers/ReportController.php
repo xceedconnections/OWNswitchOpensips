@@ -90,12 +90,11 @@ final class ReportController extends BaseController
         return Response::redirect(url('/cdrs' . ($qs !== '' ? '?' . $qs : '')));
     }
 
-    /** Post-dial delay (setup → answer) for answered calls. */
+    /** Post-dial delay from frozen daily summaries (survives CDR purge). */
     public function pdd(Request $r, array $p = []): Response
     {
-        [$from, $to, $fromTs, $toTs] = $this->dateRangeUtc($r, 7);
+        [$from, $to] = $this->dateRange($r, 7);
         $scope = $this->scope($r);
-        [$tw, $tp] = $scope->where('owned', 'c');
         $res = [
             'attempts' => 0,
             'failed' => 0,
@@ -109,68 +108,71 @@ final class ReportController extends BaseController
             'rows' => [],
         ];
         try {
-            $all = $this->db()->prepare(
-                "SELECT COUNT(*) AS attempts,
-                        SUM(CASE WHEN c.disposition = 'ANSWERED' AND c.duration_actual > 0 THEN 1 ELSE 0 END) AS answered,
-                        COALESCE(SUM(CASE WHEN c.disposition = 'ANSWERED' THEN c.duration_actual ELSE 0 END), 0) AS seconds
-                 FROM cdrs c
-                 WHERE ({$tw}) AND c.setup_at >= ? AND c.setup_at < ?"
-            );
-            $all->execute([...$tp, $fromTs, $toTs]);
-            $aggAll = $all->fetch(\PDO::FETCH_ASSOC) ?: [];
-            $attempts = (int) ($aggAll['attempts'] ?? 0);
-            $answeredAll = (int) ($aggAll['answered'] ?? 0);
-            $seconds = (int) ($aggAll['seconds'] ?? 0);
+            if ($scope->isGlobal()) {
+                $st = $this->db()->prepare(
+                    'SELECT COALESCE(SUM(calls),0) AS attempts,
+                            COALESCE(SUM(answered),0) AS answered,
+                            COALESCE(SUM(failed),0) AS failed,
+                            COALESCE(SUM(session_time),0) AS seconds,
+                            COALESCE(SUM(pdd_sum_ms),0) AS pdd_sum_ms,
+                            COALESCE(SUM(pdd_count),0) AS pdd_count,
+                            COALESCE(AVG(NULLIF(pdd_p50_ms,0)),0) AS p50_ms,
+                            COALESCE(AVG(NULLIF(pdd_p95_ms,0)),0) AS p95_ms
+                     FROM cdr_summary_day WHERE day >= ? AND day <= ?'
+                );
+                $st->execute([$from, $to]);
+            } else {
+                $cid = (int) ($scope->customerId ?? 0);
+                $rid = (int) ($scope->resellerId ?? 0);
+                $st = $this->db()->prepare(
+                    'SELECT COALESCE(SUM(calls),0) AS attempts,
+                            COALESCE(SUM(answered),0) AS answered,
+                            COALESCE(SUM(failed),0) AS failed,
+                            COALESCE(SUM(session_time),0) AS seconds,
+                            COALESCE(SUM(pdd_sum_ms),0) AS pdd_sum_ms,
+                            COALESCE(SUM(pdd_count),0) AS pdd_count,
+                            0 AS p50_ms, 0 AS p95_ms
+                     FROM cdr_summary_day_user
+                     WHERE day >= ? AND day <= ?
+                       AND (' . ($cid > 0 ? 'customer_id = ?' : 'reseller_id = ?') . ')'
+                );
+                $st->execute([$from, $to, $cid > 0 ? $cid : $rid]);
+            }
+            $agg = $st->fetch(\PDO::FETCH_ASSOC) ?: [];
+            $attempts = (int) ($agg['attempts'] ?? 0);
+            $answeredAll = (int) ($agg['answered'] ?? 0);
+            $seconds = (int) ($agg['seconds'] ?? 0);
+            $pddCount = (int) ($agg['pdd_count'] ?? 0);
             $stats = \Ownswitch\Services\Reports\AsrAcdService::compute($attempts, $answeredAll, $seconds);
             $res['attempts'] = $attempts;
             $res['answered'] = $answeredAll;
-            $res['failed'] = max(0, $attempts - $answeredAll);
+            $res['failed'] = (int) ($agg['failed'] ?? max(0, $attempts - $answeredAll));
             $res['asr'] = $stats['asr'];
             $res['acd'] = $stats['acd'];
             $res['duration_min'] = number_format($seconds / 60, 2, '.', '');
             $res['talk_seconds'] = $seconds;
+            $res['avg_pdd_ms'] = $pddCount > 0
+                ? (string) round(((float) ($agg['pdd_sum_ms'] ?? 0)) / $pddCount, 1)
+                : '0';
+            $res['p50_ms'] = (string) round((float) ($agg['p50_ms'] ?? 0), 1);
+            $res['p95_ms'] = (string) round((float) ($agg['p95_ms'] ?? 0), 1);
 
-            $st = $this->db()->prepare(
-                "SELECT COUNT(*) AS answered,
-                        ROUND(AVG(TIMESTAMPDIFF(MICROSECOND, c.setup_at, c.answer_at) / 1000), 1) AS avg_pdd_ms
-                 FROM cdrs c
-                 WHERE ({$tw}) AND c.setup_at >= ? AND c.setup_at < ?
-                   AND c.answer_at IS NOT NULL AND c.disposition = 'ANSWERED'"
-            );
-            $st->execute([...$tp, $fromTs, $toTs]);
-            $agg = $st->fetch(\PDO::FETCH_ASSOC) ?: [];
-            $res['avg_pdd_ms'] = (string) ($agg['avg_pdd_ms'] ?? '0');
-
-            $samples = $this->db()->prepare(
-                "SELECT TIMESTAMPDIFF(MICROSECOND, c.setup_at, c.answer_at) / 1000 AS pdd_ms
-                 FROM cdrs c
-                 WHERE ({$tw}) AND c.setup_at >= ? AND c.setup_at < ?
-                   AND c.answer_at IS NOT NULL AND c.disposition = 'ANSWERED'
-                 ORDER BY pdd_ms ASC
-                 LIMIT 5000"
-            );
-            $samples->execute([...$tp, $fromTs, $toTs]);
-            $vals = array_map(static fn ($row) => (float) $row['pdd_ms'], $samples->fetchAll(\PDO::FETCH_ASSOC) ?: []);
-            $n = count($vals);
-            if ($n > 0) {
-                $res['p50_ms'] = (string) round($vals[(int) floor(($n - 1) * 0.50)], 1);
-                $res['p95_ms'] = (string) round($vals[(int) floor(($n - 1) * 0.95)], 1);
+            if ($scope->isStaff()) {
+                $byTrunk = $this->db()->prepare(
+                    "SELECT MAX(dim_label) AS label,
+                            COALESCE(SUM(pdd_count),0) AS answered,
+                            CASE WHEN SUM(pdd_count) > 0
+                                 THEN ROUND(SUM(pdd_sum_ms) / SUM(pdd_count), 1) ELSE 0 END AS avg_pdd_ms
+                     FROM cdr_summary_day_trunk
+                     WHERE day >= ? AND day <= ?
+                     GROUP BY trunk_id
+                     HAVING answered > 0
+                     ORDER BY answered DESC
+                     LIMIT 50"
+                );
+                $byTrunk->execute([$from, $to]);
+                $res['rows'] = $byTrunk->fetchAll(\PDO::FETCH_ASSOC) ?: [];
             }
-
-            $byTrunk = $this->db()->prepare(
-                "SELECT COALESCE(NULLIF(t.name, ''), (SELECT ct.name FROM carrier_trunks ct WHERE c.sip_trace LIKE CONCAT('%OpenSIPS drouting gateway/gw-', ct.id, '/%') ORDER BY ct.id ASC LIMIT 1), '(none)') AS label,
-                        COUNT(*) AS answered,
-                        ROUND(AVG(TIMESTAMPDIFF(MICROSECOND, c.setup_at, c.answer_at) / 1000), 1) AS avg_pdd_ms
-                 FROM cdrs c
-                 LEFT JOIN carrier_trunks t ON t.id = c.carrier_trunk_id
-                 WHERE ({$tw}) AND c.setup_at >= ? AND c.setup_at < ?
-                   AND c.answer_at IS NOT NULL AND c.disposition = 'ANSWERED'
-                 GROUP BY label
-                 ORDER BY answered DESC
-                 LIMIT 50"
-            );
-            $byTrunk->execute([...$tp, $fromTs, $toTs]);
-            $res['rows'] = $byTrunk->fetchAll(\PDO::FETCH_ASSOC) ?: [];
         } catch (\Throwable $e) {
             error_log('[ownswitch] pdd report: ' . $e->getMessage());
         }
@@ -216,18 +218,37 @@ final class ReportController extends BaseController
             $label = 'Last ' . $hours . ' hour' . ($hours === 1 ? '' : 's');
         }
         $scope = $this->scope($r);
-        [$tw, $tp] = $scope->where('owned', 'c');
         $rows = [];
         $total = 0;
         try {
+            // Map UTC window onto summary calendar days (system rollup TZ ≈ report days).
+            $dayFrom = substr($fromUtc, 0, 10);
+            $dayTo = substr($toUtc, 0, 10);
+            if ($window !== 'custom' && $window !== 'today') {
+                $dayFrom = (new \DateTimeImmutable($fromUtc, new \DateTimeZone('UTC')))->format('Y-m-d');
+                $dayTo = (new \DateTimeImmutable($toUtc, new \DateTimeZone('UTC')))->format('Y-m-d');
+            }
+            $params = [$dayFrom, $dayTo];
+            $tenant = '1 = 1';
+            if (!$scope->isGlobal()) {
+                if ($scope->customerId !== null) {
+                    $tenant = 'customer_id = ?';
+                    $params[] = $scope->customerId;
+                } elseif ($scope->resellerId !== null) {
+                    $tenant = 'reseller_id = ?';
+                    $params[] = $scope->resellerId;
+                } else {
+                    $tenant = '1 = 0';
+                }
+            }
             $st = $this->db()->prepare(
-                "SELECT COALESCE(c.sip_response, 0) AS code, COUNT(*) AS calls
-                 FROM cdrs c
-                 WHERE ({$tw}) AND c.setup_at >= ? AND c.setup_at < ?
-                 GROUP BY code
-                 ORDER BY calls DESC, code ASC"
+                "SELECT sip_code AS code, COALESCE(SUM(calls),0) AS calls
+                 FROM cdr_summary_day_sip
+                 WHERE day >= ? AND day <= ? AND ({$tenant})
+                 GROUP BY sip_code
+                 ORDER BY calls DESC, sip_code ASC"
             );
-            $st->execute([...$tp, $fromUtc, $toUtc]);
+            $st->execute($params);
             $raw = $st->fetchAll(\PDO::FETCH_ASSOC) ?: [];
             foreach ($raw as $row) {
                 $total += (int) $row['calls'];

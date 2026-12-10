@@ -26,7 +26,7 @@ $basePath = '/reports/' . $slug;
 <div class="os-page-head">
     <div>
         <h1 class="os-page-title"><?= e($title) ?></h1>
-        <p class="os-page-sub"><?= e($blurb !== '' ? $blurb : 'Call summary from CDRs') ?> · <?= e(tz_label()) ?></p>
+        <p class="os-page-sub"><?= e($blurb !== '' ? $blurb : 'Call summary') ?> · stored daily totals (survive CDR purge) · <?= e(tz_label()) ?></p>
     </div>
 </div>
 
@@ -80,8 +80,8 @@ $basePath = '/reports/' . $slug;
 <div class="os-table-wrap os-report-card">
 <?php if (($tot['calls'] ?? 0) === 0): ?>
     <div class="os-empty">
-        <div class="os-empty-title">No calls in this period</div>
-        <div>Nothing to report for <?= e($from) ?> – <?= e($to) ?>.</div>
+        <div class="os-empty-title">No stored totals in this period</div>
+        <div>Nothing in report summaries for <?= e($from) ?> – <?= e($to) ?>. After deploy, run <code>php bin/rollup_reports.php</code> once while CDRs still exist (cron keeps today/yesterday fresh).</div>
     </div>
 <?php else: ?>
     <div class="table-responsive">

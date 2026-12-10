@@ -8,7 +8,8 @@ use Ownswitch\Support\TenantScope;
 use PDO;
 
 /**
- * MagnusBilling-style call summaries from CDRs (session time, ASR, ACD, buy/sell/profit).
+ * MagnusBilling-style call summaries from frozen cdr_summary_* tables
+ * (filled by CallSummaryRollupService / bin/rollup_reports.php).
  */
 final class CallSummaryService
 {
@@ -101,7 +102,6 @@ final class CallSummaryService
     {
         $meta = self::REPORTS[$slug] ?? self::REPORTS['summary-day'];
         if (($meta['staff_only'] || $meta['dim'] === 'trunk') && !$scope->isGlobal()) {
-            // Resellers/customers: fall back to user-safe dimensions
             if ($meta['dim'] === 'trunk') {
                 $meta['dim'] = 'customer';
             }
@@ -109,34 +109,47 @@ final class CallSummaryService
         }
 
         $showCost = $scope->isStaff();
+        $columns = [];
         $select = [];
         $group = [];
-        $columns = [];
-        $tz = \Ownswitch\Support\Timezone::normalize($tz);
-        $offsetSec = (new \DateTimeImmutable('now', new \DateTimeZone($tz)))->getOffset();
 
         if ($meta['bucket'] === 'day') {
-            $select[] = 'DATE(DATE_ADD(c.setup_at, INTERVAL ' . (int) $offsetSec . ' SECOND)) AS bucket';
-            $group[] = 'bucket';
+            $select[] = 's.day AS bucket';
+            $group[] = 's.day';
             $columns[] = 'Day';
         } elseif ($meta['bucket'] === 'month') {
-            $select[] = "DATE_FORMAT(DATE_ADD(c.setup_at, INTERVAL " . (int) $offsetSec . " SECOND), '%Y-%m') AS bucket";
-            $group[] = 'bucket';
+            $select[] = "DATE_FORMAT(s.day, '%Y-%m') AS bucket";
+            $group[] = "DATE_FORMAT(s.day, '%Y-%m')";
             $columns[] = 'Month';
         }
 
+        $table = 'cdr_summary_day';
+        $tenantSql = '1 = 1';
+        $tenantParams = [];
+
         if ($meta['dim'] === 'customer') {
-            $select[] = "COALESCE(NULLIF(cu.name, ''), NULLIF(sa.username, ''), CONCAT('SIP ', NULLIF(c.src, '')), '(unattributed)') AS dim_label";
-            $group[] = 'dim_label';
+            $table = 'cdr_summary_day_user';
+            $select[] = 'MAX(s.dim_label) AS dim_label';
+            $group[] = 's.customer_id';
             $columns[] = 'User';
+            [$tenantSql, $tenantParams] = $this->tenantWhere($scope, 's');
         } elseif ($meta['dim'] === 'trunk') {
-            $select[] = $this->trunkLabelSql() . ' AS dim_label';
-            $group[] = 'dim_label';
+            $table = 'cdr_summary_day_trunk';
+            $select[] = 'MAX(s.dim_label) AS dim_label';
+            $group[] = 's.trunk_id';
             $columns[] = 'Trunk';
         } elseif ($meta['dim'] === 'destination') {
-            $select[] = "COALESCE(NULLIF(p.destination, ''), NULLIF(c.dst_prefix, ''), '(unknown)') AS dim_label";
-            $group[] = 'dim_label';
+            $table = 'cdr_summary_day_destination';
+            $select[] = 'MAX(s.dim_label) AS dim_label';
+            $group[] = 's.dst_key';
             $columns[] = 'Destination';
+            [$tenantSql, $tenantParams] = $this->tenantWhere($scope, 's');
+        } else {
+            // Totals: staff use global day table; tenants sum their user rows.
+            if (!$scope->isGlobal()) {
+                $table = 'cdr_summary_day_user';
+                [$tenantSql, $tenantParams] = $this->tenantWhere($scope, 's');
+            }
         }
 
         if ($select === []) {
@@ -144,31 +157,20 @@ final class CallSummaryService
             $columns[] = 'Period';
         }
 
-        $metrics = "COUNT(*) AS calls,
-            SUM(CASE WHEN c.disposition = 'ANSWERED' AND c.duration_actual > 0 THEN 1 ELSE 0 END) AS answered,
-            COALESCE(SUM(CASE WHEN c.disposition = 'ANSWERED' THEN c.duration_actual ELSE 0 END), 0) AS session_time,
-            COALESCE(SUM(c.customer_charge), 0) AS sell,
-            COALESCE(SUM(c.carrier_cost), 0) AS buy,
-            COALESCE(SUM(c.gross_margin), 0) AS profit";
-
-        [$tw, $tp] = $scope->where('owned', 'c');
-        $joins = ' LEFT JOIN customers cu ON cu.id = c.customer_id';
-        if ($meta['dim'] === 'customer') {
-            $joins .= ' LEFT JOIN sip_accounts sa ON sa.id = c.sip_account_id';
-        }
-        if ($meta['dim'] === 'trunk') {
-            $joins .= ' LEFT JOIN carrier_trunks t ON t.id = c.carrier_trunk_id';
-        }
-        if ($meta['dim'] === 'destination') {
-            $joins .= ' LEFT JOIN prefixes p ON p.prefix = c.dst_prefix';
-        }
+        $metrics = 'COALESCE(SUM(s.calls),0) AS calls,
+            COALESCE(SUM(s.answered),0) AS answered,
+            COALESCE(SUM(s.failed),0) AS failed,
+            COALESCE(SUM(s.session_time),0) AS session_time,
+            COALESCE(SUM(s.sell),0) AS sell,
+            COALESCE(SUM(s.buy),0) AS buy,
+            COALESCE(SUM(s.profit),0) AS profit';
 
         $groupSql = $group !== [] ? ' GROUP BY ' . implode(', ', $group) : '';
         $orderParts = [];
-        if (in_array('bucket', $group, true)) {
+        if ($meta['bucket'] === 'day' || $meta['bucket'] === 'month') {
             $orderParts[] = 'bucket DESC';
         }
-        if (in_array('dim_label', $group, true)) {
+        if ($meta['dim'] !== null) {
             $orderParts[] = 'dim_label ASC';
         }
         if ($orderParts === []) {
@@ -177,25 +179,25 @@ final class CallSummaryService
         $order = ' ORDER BY ' . implode(', ', $orderParts);
 
         $sql = 'SELECT ' . implode(', ', $select) . ', ' . $metrics
-            . ' FROM cdrs c' . $joins
-            . " WHERE ({$tw}) AND c.setup_at >= ? AND c.setup_at < ?"
+            . ' FROM ' . $table . ' s'
+            . " WHERE ({$tenantSql}) AND s.day >= ? AND s.day <= ?"
             . $groupSql . $order . ' LIMIT 2000';
 
-        [$fromUtc, $toUtc] = \Ownswitch\Support\Timezone::localDayRangeToUtc($from, $to, $tz);
         $st = $this->pdo->prepare($sql);
-        $st->execute([...$tp, $fromUtc, $toUtc]);
+        $st->execute([...$tenantParams, $from, $to]);
         $rows = [];
         $tot = ['calls' => 0, 'failed' => 0, 'answered' => 0, 'session_time' => 0, 'duration_min' => '0.00', 'sell' => '0', 'buy' => '0', 'profit' => '0'];
         foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
             $calls = (int) $r['calls'];
             $answered = (int) $r['answered'];
+            $failed = (int) ($r['failed'] ?? max(0, $calls - $answered));
             $session = (int) $r['session_time'];
             $stats = AsrAcdService::compute($calls, $answered, $session);
             $row = [
                 'bucket' => (string) ($r['bucket'] ?? ''),
                 'dim_label' => (string) ($r['dim_label'] ?? ''),
                 'calls' => $calls,
-                'failed' => max(0, $calls - $answered),
+                'failed' => $failed,
                 'answered' => $answered,
                 'session_time' => $session,
                 'duration_min' => number_format($session / 60, 2, '.', ''),
@@ -210,7 +212,7 @@ final class CallSummaryService
             }
             $rows[] = $row;
             $tot['calls'] += $calls;
-            $tot['failed'] += max(0, $calls - $answered);
+            $tot['failed'] += $failed;
             $tot['answered'] += $answered;
             $tot['session_time'] += $session;
             $tot['sell'] = bcadd($tot['sell'], (string) $r['sell'], 6);
@@ -231,21 +233,23 @@ final class CallSummaryService
             'show_cost' => $showCost,
             'columns' => $columns,
             'meta' => $meta,
+            'source' => 'cdr_summary',
         ];
     }
 
-    /**
-     * Trunk display name. Calls that failed before carrier_trunk_id was stored still
-     * name the gateway from the dialplan line OpenSIPS drouting gateway/gw-N in the SIP trace.
-     */
-    private function trunkLabelSql(): string
+    /** @return array{0:string,1:list<mixed>} */
+    private function tenantWhere(TenantScope $scope, string $alias): array
     {
-        return "COALESCE(
-            NULLIF(t.name, ''),
-            (SELECT ct.name FROM carrier_trunks ct
-              WHERE c.sip_trace LIKE CONCAT('%OpenSIPS drouting gateway/gw-', ct.id, '/%')
-              ORDER BY ct.id ASC LIMIT 1),
-            IF(c.carrier_trunk_id IS NULL, NULL, CONCAT('Trunk #', c.carrier_trunk_id)),
-            '(none)')";
+        $p = $alias . '.';
+        if ($scope->isGlobal()) {
+            return ['1 = 1', []];
+        }
+        if ($scope->customerId !== null && ($scope->isCustomerRole() || $scope->role === 'reporter')) {
+            return [$p . 'customer_id = ?', [$scope->customerId]];
+        }
+        if ($scope->resellerId !== null && ($scope->role === 'reseller' || $scope->role === 'reporter')) {
+            return [$p . 'reseller_id = ?', [$scope->resellerId]];
+        }
+        return ['1 = 0', []];
     }
 }

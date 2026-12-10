@@ -17,7 +17,7 @@ $basePath = '/reports/sip-response';
 <div class="os-page-head">
     <div>
         <h1 class="os-page-title">SIP Response Breakdown</h1>
-        <p class="os-page-sub"><?= e($label) ?> · <?= e(number_format($total)) ?> calls</p>
+        <p class="os-page-sub"><?= e($label) ?> · <?= e(number_format($total)) ?> calls · stored daily SIP totals</p>
     </div>
 </div>
 <div class="os-report-page">
