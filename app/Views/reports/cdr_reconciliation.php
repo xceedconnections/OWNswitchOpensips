@@ -9,7 +9,7 @@ $basePath = '/reports/cdr-reconciliation';
 <div class="os-page-head">
     <div>
         <h1 class="os-page-title">CDR Reconciliation <span class="os-count"><?= e((string) $result['total']) ?></span></h1>
-        <p class="os-page-sub">Unrated, unattributed and rating-discrepancy CDRs for finance cleanup</p>
+        <p class="os-page-sub">Live CDR issue list for finance cleanup (needs rows still in <code>cdrs</code> — unlike Summary/PDD/SIP stored totals)</p>
     </div>
 </div>
 <div class="os-report-page">

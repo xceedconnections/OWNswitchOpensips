@@ -9,7 +9,7 @@ $basePath = '/reports/pdd';
 <div class="os-page-head">
     <div>
         <h1 class="os-page-title">PDD Report</h1>
-        <p class="os-page-sub">Failed and answered calls, ASR, ACD, duration, and post-dial delay on answered calls</p>
+        <p class="os-page-sub">From stored daily totals (survive CDR purge) · ASR, ACD, duration, and post-dial delay</p>
     </div>
 </div>
 <div class="os-report-page">

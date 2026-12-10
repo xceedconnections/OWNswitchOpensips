@@ -201,6 +201,17 @@ cat >/etc/cron.d/ownswitch-sip-firewall <<'EOF'
 */15 * * * * root /usr/bin/php /opt/ownswitch/current/bin/ensure-sip-firewall-mode.php >/dev/null 2>&1
 EOF
 chmod 0644 /etc/cron.d/ownswitch-sip-firewall
+
+# Magnus-style CDR report summaries (Summary / PDD / SIP) — freeze closed days.
+cat >/etc/cron.d/ownswitch-report-rollup <<'EOF'
+# Refresh today/yesterday report totals from live CDRs; older days stay frozen.
+*/10 * * * * ownswitch /usr/bin/php /opt/ownswitch/current/bin/rollup_reports.php >>/var/log/ownswitch/rollup.log 2>&1
+EOF
+chmod 0644 /etc/cron.d/ownswitch-report-rollup
+# One-shot backfill after deploy (safe: skips already-frozen days)
+if [[ -f /opt/ownswitch/current/bin/rollup_reports.php ]]; then
+  sudo -u ownswitch /usr/bin/php /opt/ownswitch/current/bin/rollup_reports.php >>/var/log/ownswitch/rollup.log 2>&1 || true
+fi
 if [[ -x /usr/local/sbin/ownswitch-fail2ban ]]; then
   /usr/local/sbin/ownswitch-fail2ban ensure-sip || echo "WARN: sip jail ensure failed" >&2
 fi
