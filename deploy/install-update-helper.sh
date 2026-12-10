@@ -39,6 +39,10 @@ ls -la /usr/local/sbin/ownswitch-update
 if [[ -f "$SRC/deploy/install-ssl-webrtc-helpers.sh" ]]; then
   bash "$SRC/deploy/install-ssl-webrtc-helpers.sh"
 fi
+# Disk Clean helper (Settings → Disk Clean).
+if [[ -f "$SRC/deploy/install-disk-clean-helper.sh" ]]; then
+  bash "$SRC/deploy/install-disk-clean-helper.sh"
+fi
 
 # Restart helper (Settings → Restart). Always refresh from this SRC.
 if [[ -f "$SRC/deploy/install-restart-helper.sh" ]]; then
