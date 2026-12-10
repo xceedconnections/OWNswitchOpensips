@@ -173,9 +173,11 @@ final class Menu
 
         $out = [];
         $seen = [];
-        $push = static function (array $row) use (&$out, &$seen, $allowed): void {
+        $push = static function (array $row) use (&$out, &$seen, $allowed, $sectionOf): void {
             $path = (string) ($row['path'] ?? '');
-            if ($path === '' || empty($allowed[$path])) {
+            // Allow /page?tab=… when the base menu path is permitted (tabs are not separate menu rows).
+            $basePath = (string) (strtok($path, '?') ?: $path);
+            if ($path === '' || $basePath === '' || empty($allowed[$basePath])) {
                 return;
             }
             $title = trim((string) ($row['title'] ?? ''));
@@ -195,10 +197,14 @@ final class Menu
                 }
             }
             $keywords = array_values(array_unique($keywords));
+            $section = trim((string) ($row['section'] ?? ''));
+            if ($section === '') {
+                $section = (string) ($sectionOf[$basePath] ?? '');
+            }
             $out[] = [
                 'title' => $title,
                 'path' => $path,
-                'section' => (string) ($row['section'] ?? ''),
+                'section' => $section,
                 'type' => (string) ($row['type'] ?? 'page'),
                 'keywords' => $keywords,
                 'blurb' => (string) ($row['blurb'] ?? ''),
@@ -230,13 +236,19 @@ final class Menu
             }
         }
 
+        // Tab deep-links (System Tools, Settings, Payments, Access, …).
+        foreach (self::tabbedSearchEntries() as $tab) {
+            $push($tab);
+        }
+
         foreach (self::parameterCatalog() as $param) {
             $path = (string) ($param['path'] ?? '');
-            $pageTitle = (string) ($param['page'] ?? ($sectionOf[$path] ?? 'Page'));
+            $basePath = (string) (strtok($path, '?') ?: $path);
+            $pageTitle = (string) ($param['page'] ?? ($sectionOf[$basePath] ?? 'Page'));
             $push([
                 'title' => (string) ($param['title'] ?? ''),
                 'path' => $path,
-                'section' => $sectionOf[$path] ?? '',
+                'section' => $sectionOf[$basePath] ?? '',
                 'type' => 'param',
                 'keywords' => array_map('strval', (array) ($param['keywords'] ?? [])),
                 'blurb' => 'On page: ' . $pageTitle,
@@ -244,6 +256,133 @@ final class Menu
         }
 
         return $out;
+    }
+
+    /**
+     * Searchable tab targets for pages that use ?tab=… navigation.
+     *
+     * @return list<array{title:string,path:string,section:string,type:string,keywords:list<string>,blurb:string}>
+     */
+    private static function tabbedSearchEntries(): array
+    {
+        return [
+            // System Tools
+            [
+                'title' => 'Disk Clean',
+                'path' => '/settings/system-tools?tab=disk',
+                'section' => 'Settings',
+                'type' => 'page',
+                'keywords' => ['disk', 'clean', 'vacuum', 'log', 'space', 'journal'],
+                'blurb' => 'System Tools → Disk Clean',
+            ],
+            [
+                'title' => 'Restart',
+                'path' => '/settings/system-tools?tab=restart',
+                'section' => 'Settings',
+                'type' => 'page',
+                'keywords' => ['restart', 'reboot', 'opensips', 'reload', 'service'],
+                'blurb' => 'System Tools → Restart',
+            ],
+            [
+                'title' => 'API',
+                'path' => '/settings/system-tools?tab=api',
+                'section' => 'Settings',
+                'type' => 'page',
+                'keywords' => ['api', 'desktop', 'softphone', 'gate', 'token'],
+                'blurb' => 'System Tools → API',
+            ],
+            [
+                'title' => 'Cron',
+                'path' => '/settings/system-tools?tab=cron',
+                'section' => 'Settings',
+                'type' => 'page',
+                'keywords' => ['cron', 'schedule', 'report', 'rollup', 'backup', 'binlog', 'timer'],
+                'blurb' => 'System Tools → Cron',
+            ],
+            [
+                'title' => 'Firewall',
+                'path' => '/settings/system-tools?tab=firewall',
+                'section' => 'Settings',
+                'type' => 'page',
+                'keywords' => ['firewall', 'fail2ban', 'ban', 'unban', 'security', 'allowlist', 'sip', '5060', 'portal'],
+                'blurb' => 'System Tools → Firewall',
+            ],
+            [
+                'title' => 'Wipe Reports',
+                'path' => '/settings/system-tools?tab=wipe',
+                'section' => 'Settings',
+                'type' => 'page',
+                'keywords' => ['wipe', 'reports', 'summary', 'rollup', 'clear summaries'],
+                'blurb' => 'System Tools → Wipe Reports',
+            ],
+            // Main Settings tabs
+            [
+                'title' => 'Settings · General',
+                'path' => '/settings?tab=general',
+                'section' => 'Settings',
+                'type' => 'page',
+                'keywords' => ['general', 'branding', 'logo', 'timezone', 'capacity', 'cps', 'kill switch', 'smtp'],
+                'blurb' => 'Settings → General',
+            ],
+            [
+                'title' => 'Settings · Email',
+                'path' => '/settings?tab=email',
+                'section' => 'Settings',
+                'type' => 'page',
+                'keywords' => ['email', 'smtp', 'mail', 'outbound'],
+                'blurb' => 'Settings → Email',
+            ],
+            [
+                'title' => 'Settings · Font',
+                'path' => '/settings?tab=font',
+                'section' => 'Settings',
+                'type' => 'page',
+                'keywords' => ['font', 'theme', 'dark', 'light', 'size', 'appearance'],
+                'blurb' => 'Settings → Font setting',
+            ],
+            // Payments
+            [
+                'title' => 'Payments · PayPal',
+                'path' => '/settings/payments?tab=paypal',
+                'section' => 'Settings',
+                'type' => 'page',
+                'keywords' => ['paypal', 'payment', 'gateway'],
+                'blurb' => 'Payments → PayPal',
+            ],
+            [
+                'title' => 'Payments · Stripe',
+                'path' => '/settings/payments?tab=stripe',
+                'section' => 'Settings',
+                'type' => 'page',
+                'keywords' => ['stripe', 'payment', 'card', 'gateway'],
+                'blurb' => 'Payments → Stripe',
+            ],
+            [
+                'title' => 'Payments · Bank',
+                'path' => '/settings/payments?tab=bank',
+                'section' => 'Settings',
+                'type' => 'page',
+                'keywords' => ['bank', 'wire', 'transfer', 'payment', 'account'],
+                'blurb' => 'Payments → Bank',
+            ],
+            // Access matrix (vendor)
+            [
+                'title' => 'Access · Admin',
+                'path' => '/settings/admin-access?tab=admin',
+                'section' => 'Settings',
+                'type' => 'page',
+                'keywords' => ['access', 'admin', 'permission', 'feature', 'role', 'visibility'],
+                'blurb' => 'Access → Admin features',
+            ],
+            [
+                'title' => 'Access · User',
+                'path' => '/settings/admin-access?tab=user',
+                'section' => 'Settings',
+                'type' => 'page',
+                'keywords' => ['access', 'user', 'customer', 'permission', 'feature', 'role', 'visibility'],
+                'blurb' => 'Access → User features',
+            ],
+        ];
     }
 
     /**
@@ -268,7 +407,8 @@ final class Menu
             '/ip-endpoints' => ['ip', 'endpoint', 'peer', 'acl'],
             '/cdrs', '/reports/latest-cdr' => ['cdr', 'call history', 'calls', 'detail record'],
             '/settings' => ['settings', 'config', 'capacity', 'kill switch', 'smtp'],
-            '/settings/system-tools' => ['cron', 'disk', 'restart', 'api', 'tools', 'cleanup', 'firewall', 'fail2ban', 'ban'],
+            // Tab-specific terms live on tabbedSearchEntries() so search opens the right ?tab=.
+            '/settings/system-tools' => ['tools', 'system tools'],
             '/settings/backup' => ['backup', 'restore', 'dump'],
             '/cli-restrictions' => ['cli', 'callerid restrict', 'ani'],
             '/callerid-groups' => ['callerid', 'cli', 'cid', 'ani'],
@@ -323,14 +463,16 @@ final class Menu
             ['title' => 'CallerID groups', 'path' => '/callerid-groups', 'page' => 'CallerID', 'keywords' => ['callerid', 'cli', 'cid', 'ani']],
             ['title' => 'CLI restriction', 'path' => '/cli-restrictions', 'page' => 'CLI Restriction', 'keywords' => ['cli', 'restrict', 'ani', 'callerid']],
             ['title' => 'DNC list', 'path' => '/dnc', 'page' => 'DNC', 'keywords' => ['dnc', 'do not call', 'blacklist']],
-            ['title' => 'Disk clean', 'path' => '/settings/system-tools', 'page' => 'System Tools', 'keywords' => ['disk', 'clean', 'vacuum', 'log']],
-            ['title' => 'Cron jobs', 'path' => '/settings/system-tools', 'page' => 'System Tools', 'keywords' => ['cron', 'schedule', 'report', 'backup']],
+            ['title' => 'Disk clean', 'path' => '/settings/system-tools?tab=disk', 'page' => 'System Tools', 'keywords' => ['disk', 'clean', 'vacuum', 'log']],
+            ['title' => 'Cron jobs', 'path' => '/settings/system-tools?tab=cron', 'page' => 'System Tools', 'keywords' => ['cron', 'schedule', 'report', 'backup', 'binlog']],
             ['title' => 'Backup', 'path' => '/settings/backup', 'page' => 'Backup/Restore', 'keywords' => ['backup', 'restore', 'export', 'dump']],
             ['title' => 'SSL certificate', 'path' => '/settings/ssl', 'page' => 'SSL', 'keywords' => ['ssl', 'tls', 'https', 'cert']],
             ['title' => 'Firewall / fail2ban', 'path' => '/settings/system-tools?tab=firewall', 'page' => 'System Tools', 'keywords' => ['firewall', 'ban', 'fail2ban', 'security', 'allowlist']],
             ['title' => 'Live CPS', 'path' => '/calls-online', 'page' => 'Calls Online', 'keywords' => ['cps', 'live', 'online', 'active']],
             ['title' => 'Dial Lab CPS/CC', 'path' => '/dial-lab', 'page' => 'Dial Lab', 'keywords' => ['cps', 'cc', 'lab', 'test', 'dummy']],
-            ['title' => 'Wipe reports', 'path' => '/settings/system-tools', 'page' => 'System Tools', 'keywords' => ['wipe', 'reports', 'summary', 'rollup']],
+            ['title' => 'Wipe reports', 'path' => '/settings/system-tools?tab=wipe', 'page' => 'System Tools', 'keywords' => ['wipe', 'reports', 'summary', 'rollup']],
+            ['title' => 'Restart OpenSIPS', 'path' => '/settings/system-tools?tab=restart', 'page' => 'System Tools', 'keywords' => ['restart', 'reload', 'opensips']],
+            ['title' => 'Desktop API gate', 'path' => '/settings/system-tools?tab=api', 'page' => 'System Tools', 'keywords' => ['api', 'desktop', 'softphone']],
             ['title' => 'Refill balance', 'path' => '/billing/refill', 'page' => 'Refills', 'keywords' => ['refill', 'credit', 'balance', 'topup']],
             ['title' => 'Voucher redeem', 'path' => '/billing/redeem-voucher', 'page' => 'Redeem voucher', 'keywords' => ['voucher', 'redeem', 'code', 'coupon']],
         ];
