@@ -22,6 +22,37 @@ final class CallSummaryRollupService
     }
 
     /**
+     * Lightweight cron path: only sync CDRs from the last N minutes that are not yet
+     * in report summaries. Avoids full-table pending scans / day rebuilds so a 5‑min
+     * schedule stays cheap on CPU.
+     *
+     * @return array{days:list<string>,wrote:int,skipped_frozen:int,tz:string,applied:int,pending_left:int,window_min:int}
+     */
+    public function rollupRecent(int $windowMinutes = 10, int $limit = 5000): array
+    {
+        $this->ensureAppliedTable();
+        $tzName = (new SettingsService($this->pdo))->get('system_timezone', 'UTC') ?: 'UTC';
+        $tzName = \Ownswitch\Support\Timezone::normalize((string) $tzName);
+        $windowMinutes = max(2, min(120, $windowMinutes));
+        // Cap per tick: interval is usually 5 min; a small batch is enough for catch-up.
+        $limit = max(100, min(20000, $limit));
+        $applied = $this->applyPendingSince($windowMinutes, $limit);
+
+        $this->setMeta('last_rollup_at', gmdate('Y-m-d H:i:s'));
+        $this->setMeta('rollup_tz', $tzName);
+
+        return [
+            'days' => [],
+            'wrote' => 0,
+            'skipped_frozen' => 0,
+            'tz' => $tzName,
+            'applied' => $applied,
+            'pending_left' => 0,
+            'window_min' => $windowMinutes,
+        ];
+    }
+
+    /**
      * @return array{days:list<string>,wrote:int,skipped_frozen:int,tz:string,applied:int,pending_left:int}
      */
     public function rollup(?\DateTimeImmutable $from = null, ?\DateTimeImmutable $to = null, bool $force = false): array
@@ -63,15 +94,18 @@ final class CallSummaryRollupService
             }
         }
 
+        // Skip expensive full pending COUNT unless a force rebuild was requested.
         $pendingLeft = 0;
-        try {
-            $pendingLeft = (int) $this->pdo->query(
-                'SELECT COUNT(*) FROM cdrs c
-                 LEFT JOIN cdr_summary_applied a ON a.cdr_id = c.id
-                 WHERE a.cdr_id IS NULL'
-            )->fetchColumn();
-        } catch (\Throwable) {
-            $pendingLeft = 0;
+        if ($force) {
+            try {
+                $pendingLeft = (int) $this->pdo->query(
+                    'SELECT COUNT(*) FROM cdrs c
+                     LEFT JOIN cdr_summary_applied a ON a.cdr_id = c.id
+                     WHERE a.cdr_id IS NULL'
+                )->fetchColumn();
+            } catch (\Throwable) {
+                $pendingLeft = 0;
+            }
         }
 
         $this->setMeta('last_rollup_at', gmdate('Y-m-d H:i:s'));
@@ -161,6 +195,28 @@ final class CallSummaryRollupService
              ORDER BY c.id ASC
              LIMIT " . (int) $limit
         );
+        $ids = array_map('intval', $st->fetchAll(PDO::FETCH_COLUMN) ?: []);
+        return $this->applyCdrIds($ids);
+    }
+
+    /**
+     * Apply unapplied CDRs whose setup_at falls inside the recent window (UTC).
+     * Uses setup_at filter so cron never walks the whole CDR table.
+     */
+    public function applyPendingSince(int $windowMinutes = 10, int $limit = 5000): int
+    {
+        $this->ensureAppliedTable();
+        $windowMinutes = max(2, min(120, $windowMinutes));
+        $limit = max(1, min(50000, $limit));
+        $since = gmdate('Y-m-d H:i:s', time() - ($windowMinutes * 60));
+        $st = $this->pdo->prepare(
+            "SELECT c.id FROM cdrs c
+             LEFT JOIN cdr_summary_applied a ON a.cdr_id = c.id
+             WHERE c.setup_at >= ? AND a.cdr_id IS NULL
+             ORDER BY c.id ASC
+             LIMIT " . (int) $limit
+        );
+        $st->execute([$since]);
         $ids = array_map('intval', $st->fetchAll(PDO::FETCH_COLUMN) ?: []);
         return $this->applyCdrIds($ids);
     }

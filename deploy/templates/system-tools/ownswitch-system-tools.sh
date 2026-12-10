@@ -11,6 +11,7 @@
 #   ownswitch-system-tools cron-run-backup
 #   ownswitch-system-tools cron-run-report
 #   ownswitch-system-tools binlog-status
+#   ownswitch-system-tools binlog-prune
 set -euo pipefail
 
 CMD="${1:-status}"
@@ -99,6 +100,9 @@ disk_clean() {
 
   journalctl --vacuum-time=7d --vacuum-size=500M >/dev/null 2>&1 || true
   apt-get clean >/dev/null 2>&1 || true
+
+  # Keep MySQL binlogs to ~1 day (matches backup retention); drop older files.
+  binlog_prune_quiet || true
 
   disk_status
   kv message "Disk cleanup finished."
@@ -209,11 +213,19 @@ cron_list() {
   kv report_interval_min "$report_mins"
   kv report_schedule "$(human_report_interval "$report_mins")"
   kv report_cron_active "$([[ -f "$REPORT_CRON" ]] && echo active || echo missing)"
-  local report_last=""
+  local report_last="" report_mtime=""
   if [[ -f /var/log/ownswitch/rollup.log ]]; then
-    report_last="$(tail -n 40 /var/log/ownswitch/rollup.log 2>/dev/null | grep -E 'CDR report summaries|report:rollup' | tail -1 || true)"
+    report_last="$(tail -n 80 /var/log/ownswitch/rollup.log 2>/dev/null | grep -E 'CDR report summaries|report:rollup' | tail -1 || true)"
+    report_mtime="$(stat -c %Y /var/log/ownswitch/rollup.log 2>/dev/null || true)"
   fi
   kv report_last_line "${report_last}"
+  kv report_log_mtime "${report_mtime}"
+  # Next */N wall-clock slot (UTC epoch)
+  local now_epoch next_epoch
+  now_epoch="$(date -u +%s)"
+  next_epoch=$(( (now_epoch / (report_mins * 60) + 1) * report_mins * 60 ))
+  kv report_next_epoch "${next_epoch}"
+  kv report_next_utc "$(date -u -d "@${next_epoch}" '+%Y-%m-%d %H:%M:%S UTC' 2>/dev/null || true)"
 
   # Scheduler + autotune
   kv scheduler_active "$(systemctl is-active ownswitch-scheduler.timer 2>/dev/null || echo unknown)"
@@ -309,24 +321,51 @@ cron_run_report() {
   kv message "Report rollup finished. $(echo "$out" | tr '\n' ' ' | cut -c1-240)"
 }
 
+binlog_prune_quiet() {
+  command -v mysql >/dev/null 2>&1 || return 0
+  # Enforce ~1 day retention (same window as daily backup).
+  mysql -e "SET GLOBAL binlog_expire_logs_seconds = 86400" >/dev/null 2>&1 || true
+  mysql -e "PURGE BINARY LOGS BEFORE DATE_SUB(NOW(), INTERVAL 1 DAY)" >/dev/null 2>&1 || true
+}
+
 binlog_status() {
   kv helper 1
-  local expire="" size="" files=""
+  local expire="" size="" files="" total_bytes="" oldest="" newest="" pruned="0"
   if command -v mysql >/dev/null 2>&1; then
+    # Drop anything older than the 1-day retention before reporting.
+    before="$(mysql -N -e 'SHOW BINARY LOGS' 2>/dev/null | wc -l | tr -d ' ' || true)"
+    binlog_prune_quiet || true
+    after="$(mysql -N -e 'SHOW BINARY LOGS' 2>/dev/null | wc -l | tr -d ' ' || true)"
+    if [[ "${before:-0}" =~ ^[0-9]+$ && "${after:-0}" =~ ^[0-9]+$ && "$before" -gt "$after" ]]; then
+      pruned="$((before - after))"
+    fi
     expire="$(mysql -N -e "SHOW VARIABLES LIKE 'binlog_expire_logs_seconds'" 2>/dev/null | awk '{print $2}' || true)"
     size="$(mysql -N -e "SHOW VARIABLES LIKE 'max_binlog_size'" 2>/dev/null | awk '{print $2}' || true)"
     files="$(mysql -N -e 'SHOW BINARY LOGS' 2>/dev/null | wc -l | tr -d ' ' || true)"
+    total_bytes="$(mysql -N -e 'SHOW BINARY LOGS' 2>/dev/null | awk '{s+=$2} END{print s+0}' || true)"
+    oldest="$(mysql -N -e 'SHOW BINARY LOGS' 2>/dev/null | head -1 | awk '{print $1}' || true)"
+    newest="$(mysql -N -e 'SHOW BINARY LOGS' 2>/dev/null | tail -1 | awk '{print $1}' || true)"
   fi
   kv binlog_expire_seconds "${expire:-}"
   kv binlog_max_size "${size:-}"
   kv binlog_file_count "${files:-0}"
+  kv binlog_total_bytes "${total_bytes:-0}"
+  kv binlog_oldest "${oldest:-}"
+  kv binlog_newest "${newest:-}"
+  kv binlog_pruned "${pruned}"
   if [[ -n "$expire" && "$expire" =~ ^[0-9]+$ ]]; then
     kv binlog_expire_days "$(awk -v s="$expire" 'BEGIN{printf "%.1f", s/86400}')"
   else
     kv binlog_expire_days ""
   fi
   kv ok 1
-  kv message "Binlog status collected."
+  kv message "Binlog status collected (retention ~1 day; ${pruned} old file(s) pruned)."
+}
+
+binlog_prune() {
+  binlog_prune_quiet
+  binlog_status
+  kv message "Binlog pruned to ~1 day retention."
 }
 
 case "$CMD" in
@@ -345,6 +384,7 @@ case "$CMD" in
   cron-run-backup) cron_run_backup ;;
   cron-run-report) cron_run_report ;;
   binlog-status) binlog_status ;;
+  binlog-prune) binlog_prune ;;
   *)
     kv ok 0
     kv message "Unknown command: $CMD"

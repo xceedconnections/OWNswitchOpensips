@@ -13,7 +13,7 @@ use Ownswitch\Services\System\SystemToolsService;
 
 final class SystemToolsController extends BaseController
 {
-    private const TABS = ['disk', 'restart', 'api', 'cron', 'wipe'];
+    private const TABS = ['disk', 'restart', 'api', 'cron', 'firewall', 'wipe'];
 
     public function index(Request $r, array $p = []): Response
     {
@@ -34,6 +34,10 @@ final class SystemToolsController extends BaseController
                 $wipeStatus = [];
             }
         }
+        $firewall = [];
+        if ($tab === 'firewall') {
+            $firewall = (new FirewallController())->tabData($r);
+        }
 
         return $this->view('settings/system_tools', [
             'title' => 'System Tools',
@@ -49,6 +53,7 @@ final class SystemToolsController extends BaseController
             'apiEnabled' => $apiEnabled,
             'wipeStatus' => $wipeStatus,
             'wipeJustDone' => (string) $r->query('wiped', '') === '1',
+            'firewall' => $firewall,
         ]);
     }
 

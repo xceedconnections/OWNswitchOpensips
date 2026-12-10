@@ -91,7 +91,7 @@ final class FeatureVisibilityService
             'menu.settings.cli' => ['CLI Restriction', 'admin', '/cli-restrictions', 'Settings'],
             'menu.settings.callerid' => ['CallerID', 'admin', '/callerid-groups', 'Settings'],
             'menu.settings.dnc' => ['DNC', 'admin', '/dnc', 'Settings'],
-            'menu.settings.firewall' => ['Firewall', 'admin', '/settings/firewall', 'Settings'],
+            'menu.settings.firewall' => ['Firewall', 'admin', '/settings/system-tools?tab=firewall', 'Settings'],
             'menu.settings.system_tools' => ['System Tools', 'admin', '/settings/system-tools', 'Settings'],
             'menu.settings.disk_clean' => ['Disk Clean (legacy)', 'admin', '/settings/disk-clean', 'Settings'],
             'menu.settings.restart' => ['Restart (legacy)', 'admin', '/settings/restart', 'Settings'],

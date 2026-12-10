@@ -1,10 +1,14 @@
 <?php
 /** @var array $status @var bool $available @var string $helperPath @var string $q @var array $result @var array $query */
-$s = $status;
+/** @var list<string> $allowList @var bool $embedded @var string $firewallBase */
+$s = $status ?? [];
 $available = !empty($available);
 $q = (string) ($q ?? '');
 $result = $result ?? ['total' => 0, 'page' => 1, 'pages' => 1, 'perPage' => 10];
 $query = $query ?? [];
+$allowList = is_array($allowList ?? null) ? $allowList : [];
+$embedded = !empty($embedded);
+$firewallBase = (string) ($firewallBase ?? url('/settings/system-tools?tab=firewall'));
 $jails = $s['jails'] ?? [];
 $sip = $jails['opensips-auth'] ?? [
     'label' => 'SIP auth', 'enabled' => !empty($s['enabled']), 'maxretry' => $s['maxretry'] ?? '5',
@@ -19,8 +23,10 @@ $portal = $jails['ownswitch-portal'] ?? [
 $entries = $s['ban_entries'] ?? [];
 $details = $s['ban_details'] ?? [];
 $bannedTotal = (int) ($result['total'] ?? count($entries));
-$refreshQs = $query !== [] ? ('?' . http_build_query($query)) : '';
+$refreshQs = $query !== [] ? ('?' . http_build_query($query)) : '?tab=firewall';
+$listUrl = url('/settings/system-tools' . $refreshQs);
 ?>
+<?php if (!$embedded): ?>
 <div class="os-page-head">
     <div>
         <h1 class="os-page-title">Firewall</h1>
@@ -33,6 +39,17 @@ $refreshQs = $query !== [] ? ('?' . http_build_query($query)) : '';
         <a class="btn btn-outline-secondary btn-sm" href="<?= e(url('/settings')) ?>"><i class="bi bi-gear me-1"></i>Settings</a>
     </div>
 </div>
+<?php else: ?>
+<div class="d-flex flex-wrap gap-2 justify-content-between align-items-center mb-3">
+    <p class="small text-muted mb-0">
+        Blocks unauthorized SIP on port <?= e((string) ($sip['sip_port'] ?? '5060')) ?> and portal login floods.
+        Wrong passwords ban per the thresholds below. Permanent allow IPs are never auto-banned until removed.
+    </p>
+    <?php if ($available): ?>
+        <a class="btn btn-outline-secondary btn-sm" href="<?= e(url('/settings/firewall/export')) ?>"><i class="bi bi-download me-1"></i>Export bans</a>
+    <?php endif; ?>
+</div>
+<?php endif; ?>
 
 <?php if (empty($s['ok'])): ?>
     <div class="alert alert-warning">
@@ -44,7 +61,7 @@ $refreshQs = $query !== [] ? ('?' . http_build_query($query)) : '';
         <div class="os-kpi os-kpi--teal"><div class="lbl">SIP jail</div><div class="val"><?= !empty($sip['enabled']) ? 'On' : 'Off' ?></div><div class="sub">OpenSIPS · UDP/TCP <?= e((string) ($sip['sip_port'] ?? '5060')) ?></div></div>
         <div class="os-kpi os-kpi--blue"><div class="lbl">Portal jail</div><div class="val"><?= !empty($portal['enabled']) ? 'On' : 'Off' ?></div><div class="sub">ownswitch-portal · HTTP/S</div></div>
         <div class="os-kpi os-kpi--amber"><div class="lbl">Banned now</div><div class="val"><?= e((string) ($s['currently_banned'] ?? count($entries))) ?></div><div class="sub">active blocks</div></div>
-        <div class="os-kpi os-kpi--violet"><div class="lbl">Auto-unban</div><div class="val"><?= e((string) ($sip['bantime'] ?? '1h')) ?></div><div class="sub">after ban duration</div></div>
+        <div class="os-kpi os-kpi--violet"><div class="lbl">Permanent allow</div><div class="val"><?= e((string) count($allowList)) ?></div><div class="sub">never auto-banned</div></div>
     </div>
 <?php endif; ?>
 
@@ -75,12 +92,45 @@ $refreshQs = $query !== [] ? ('?' . http_build_query($query)) : '';
                     <div class="mb-3">
                         <label class="form-label" for="bt_<?= e($jid) ?>">Ban duration</label>
                         <input class="form-control form-control-sm" id="bt_<?= e($jid) ?>" name="bantime" value="<?= e((string) ($cfg['bantime'] ?? '1h')) ?>" required<?= !$available ? ' disabled' : '' ?>>
-                        <div class="form-text">IP auto-unbans after this time.</div>
+                        <div class="form-text">IP auto-unbans after this time (not permanent bans).</div>
                     </div>
                     <button type="submit" class="btn btn-primary btn-sm" data-once<?= !$available ? ' disabled' : '' ?>>Save</button>
                 </form>
             </div>
         <?php endforeach; ?>
+
+        <div class="os-panel p-3 mb-3">
+            <h2 class="h6 mb-1">Permanent allow IPs</h2>
+            <p class="small text-muted mb-3">
+                These IPs stay allowed forever (fail2ban ignore). Remove to restore normal ban behavior for SIP 5060 and portal login.
+            </p>
+            <form method="post" action="<?= e(url('/settings/firewall/allow-add')) ?>" class="row g-2 align-items-end mb-3">
+                <?= csrf_field() ?>
+                <div class="col">
+                    <label class="form-label" for="allow_ip">Add IP</label>
+                    <input class="form-control form-control-sm" id="allow_ip" name="ip" placeholder="1.2.3.4" required pattern="^[0-9a-fA-F:.]+$"<?= !$available ? ' disabled' : '' ?>>
+                </div>
+                <div class="col-auto">
+                    <button type="submit" class="btn btn-outline-success btn-sm" data-once<?= !$available ? ' disabled' : '' ?>>Add permanent</button>
+                </div>
+            </form>
+            <?php if ($allowList === []): ?>
+                <div class="small text-muted">No permanent allow IPs yet.</div>
+            <?php else: ?>
+                <ul class="list-group list-group-flush">
+                    <?php foreach ($allowList as $aip): ?>
+                        <li class="list-group-item px-0 d-flex justify-content-between align-items-center">
+                            <span class="os-mono"><?= e((string) $aip) ?></span>
+                            <form method="post" action="<?= e(url('/settings/firewall/allow-remove')) ?>" data-confirm="Remove <?= e((string) $aip) ?> from permanent allow? Normal bans will apply again.">
+                                <?= csrf_field() ?>
+                                <input type="hidden" name="ip" value="<?= e((string) $aip) ?>">
+                                <button type="submit" class="btn btn-outline-danger btn-sm" data-once>Remove</button>
+                            </form>
+                        </li>
+                    <?php endforeach; ?>
+                </ul>
+            <?php endif; ?>
+        </div>
 
         <div class="os-panel p-3 mb-3">
             <h2 class="h6 mb-1">Manual ban</h2>
@@ -163,9 +213,10 @@ $refreshQs = $query !== [] ? ('?' . http_build_query($query)) : '';
             <div class="px-3 py-2 border-bottom">
                 <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center mb-2">
                     <span class="fw-semibold">Currently banned <span class="text-muted fw-normal">(<?= e((string) $bannedTotal) ?>)</span></span>
-                    <a class="btn btn-outline-secondary btn-sm" href="<?= e(url('/settings/firewall' . $refreshQs)) ?>"><i class="bi bi-arrow-clockwise"></i></a>
+                    <a class="btn btn-outline-secondary btn-sm" href="<?= e($listUrl) ?>"><i class="bi bi-arrow-clockwise"></i></a>
                 </div>
-                <form method="get" action="<?= e(url('/settings/firewall')) ?>" class="row g-2 align-items-end">
+                <form method="get" action="<?= e(url('/settings/system-tools')) ?>" class="row g-2 align-items-end">
+                    <input type="hidden" name="tab" value="firewall">
                     <div class="col">
                         <label class="form-label small mb-0" for="ban_q">Search IP</label>
                         <input class="form-control form-control-sm" type="search" id="ban_q" name="q" value="<?= e($q) ?>" placeholder="e.g. 1.2.3.4" autocomplete="off">
@@ -173,7 +224,7 @@ $refreshQs = $query !== [] ? ('?' . http_build_query($query)) : '';
                     <div class="col-auto">
                         <button type="submit" class="btn btn-outline-secondary btn-sm">Search</button>
                         <?php if ($q !== ''): ?>
-                            <a class="btn btn-link btn-sm" href="<?= e(url('/settings/firewall')) ?>">Clear</a>
+                            <a class="btn btn-link btn-sm" href="<?= e(url('/settings/system-tools?tab=firewall')) ?>">Clear</a>
                         <?php endif; ?>
                     </div>
                 </form>
@@ -242,7 +293,10 @@ $refreshQs = $query !== [] ? ('?' . http_build_query($query)) : '';
                         </div>
                     <?php endforeach; ?>
                 </div>
-                <?php include __DIR__ . '/../partials/pagination.php'; ?>
+                <?php
+                $listBase = '/settings/system-tools';
+                include __DIR__ . '/../partials/pagination.php';
+                ?>
             <?php endif; ?>
         </div>
         <p class="small text-muted mt-2 mb-0">Helper: <code><?= e($helperPath) ?></code> · CAPTCHA + fail2ban protect portal login; SIP digest failures ban on 5060</p>

@@ -8,12 +8,34 @@ use Ownswitch\Http\Request;
 use Ownswitch\Http\Response;
 use Ownswitch\Services\System\Fail2banService;
 
-/** Settings → Firewall: SIP + portal fail2ban bans + thresholds. */
+/** Settings → System Tools → Firewall: SIP + portal fail2ban bans + permanent allowlist. */
 final class FirewallController extends BaseController
 {
     private const PER_PAGE = 10;
+    private const BASE = '/settings/system-tools?tab=firewall';
 
     public function index(Request $r, array $p = []): Response
+    {
+        // Firewall lives under System Tools as a tab.
+        $qs = [];
+        $q = trim((string) $r->query('q', ''));
+        $page = (int) $r->query('page', 1);
+        if ($q !== '') {
+            $qs['q'] = $q;
+        }
+        if ($page > 1) {
+            $qs['page'] = (string) $page;
+        }
+        $url = self::BASE . ($qs !== [] ? '&' . http_build_query($qs) : '');
+        return $this->redirect($r, $url);
+    }
+
+    /**
+     * Data payload for System Tools → Firewall tab (and legacy embeds).
+     *
+     * @return array<string,mixed>
+     */
+    public function tabData(Request $r): array
     {
         $svc = new Fail2banService();
         $status = $svc->status(false);
@@ -46,18 +68,19 @@ final class FirewallController extends BaseController
         $status['ban_entries'] = $slice;
         $status['ban_details'] = $details;
 
-        $query = [];
+        $query = ['tab' => 'firewall'];
         if ($q !== '') {
             $query['q'] = $q;
         }
 
-        return $this->view('settings/firewall', [
-            'title' => 'Firewall',
+        return [
+            'title' => 'System Tools',
             'status' => $status,
             'available' => $svc->available(),
             'helperPath' => '/usr/local/sbin/ownswitch-fail2ban',
             'q' => $q,
             'query' => $query,
+            'allowList' => $svc->allowList(),
             'result' => [
                 'rows' => $slice,
                 'total' => $total,
@@ -65,7 +88,9 @@ final class FirewallController extends BaseController
                 'perPage' => self::PER_PAGE,
                 'pages' => $pages,
             ],
-        ]);
+            'firewallBase' => self::BASE,
+            'embedded' => true,
+        ];
     }
 
     public function unban(Request $r, array $p = []): Response
@@ -83,7 +108,23 @@ final class FirewallController extends BaseController
         $jail = trim((string) $r->input('jail', Fail2banService::JAIL_SIP));
         $res = (new Fail2banService())->ban($ip, $jail);
         $this->audit($r, 'firewall_ban', 'firewall', null, null, ['ip' => $ip, 'jail' => $jail, 'ok' => $res['ok']]);
-        return $this->redirect($r, '/settings/firewall', $res['detail'], $res['ok'] ? 'success' : 'danger');
+        return $this->redirect($r, self::BASE, $res['detail'], $res['ok'] ? 'success' : 'danger');
+    }
+
+    public function allowAdd(Request $r, array $p = []): Response
+    {
+        $ip = trim((string) $r->input('ip', ''));
+        $res = (new Fail2banService())->allowAdd($ip);
+        $this->audit($r, 'firewall_allow_add', 'firewall', null, null, ['ip' => $ip, 'ok' => $res['ok']]);
+        return $this->redirect($r, self::BASE, $res['detail'], $res['ok'] ? 'success' : 'danger');
+    }
+
+    public function allowRemove(Request $r, array $p = []): Response
+    {
+        $ip = trim((string) $r->input('ip', ''));
+        $res = (new Fail2banService())->allowRemove($ip);
+        $this->audit($r, 'firewall_allow_remove', 'firewall', null, null, ['ip' => $ip, 'ok' => $res['ok']]);
+        return $this->redirect($r, self::BASE, $res['detail'], $res['ok'] ? 'success' : 'danger');
     }
 
     public function export(Request $r, array $p = []): Response
@@ -114,7 +155,7 @@ final class FirewallController extends BaseController
             'failed' => $res['failed'],
             'ok' => $res['ok'],
         ]);
-        return $this->redirect($r, '/settings/firewall', $res['detail'], $res['ok'] ? 'success' : 'danger');
+        return $this->redirect($r, self::BASE, $res['detail'], $res['ok'] ? 'success' : 'danger');
     }
 
     public function importUnban(Request $r, array $p = []): Response
@@ -132,7 +173,7 @@ final class FirewallController extends BaseController
             'skipped' => $res['skipped'],
             'ok' => $res['ok'],
         ]);
-        return $this->redirect($r, '/settings/firewall', $res['detail'], $res['ok'] ? 'success' : 'danger');
+        return $this->redirect($r, self::BASE, $res['detail'], $res['ok'] ? 'success' : 'danger');
     }
 
     public function saveConfig(Request $r, array $p = []): Response
@@ -147,12 +188,12 @@ final class FirewallController extends BaseController
         ];
         $res = (new Fail2banService())->setConfig($cfg);
         $this->audit($r, 'firewall_config', 'firewall', null, null, $cfg + ['ok' => $res['ok']]);
-        return $this->redirect($r, '/settings/firewall', $res['detail'] !== '' ? $res['detail'] : ($res['ok'] ? 'Saved.' : 'Save failed'), $res['ok'] ? 'success' : 'danger');
+        return $this->redirect($r, self::BASE, $res['detail'] !== '' ? $res['detail'] : ($res['ok'] ? 'Saved.' : 'Save failed'), $res['ok'] ? 'success' : 'danger');
     }
 
     private function firewallReturnPath(Request $r): string
     {
-        $q = [];
+        $q = ['tab' => 'firewall'];
         $search = trim((string) $r->input('return_q', $r->query('q', '')));
         $page = (int) $r->input('return_page', $r->query('page', 1));
         if ($search !== '') {
@@ -161,7 +202,7 @@ final class FirewallController extends BaseController
         if ($page > 1) {
             $q['page'] = (string) $page;
         }
-        return '/settings/firewall' . ($q !== [] ? ('?' . http_build_query($q)) : '');
+        return '/settings/system-tools?' . http_build_query($q);
     }
 
     /** Prefer uploaded .txt/.csv; fall back to textarea body. */

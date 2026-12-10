@@ -1,6 +1,7 @@
 <?php
 /** @var string $tab @var bool $helper @var array $diskStatus @var bool $diskJustCleaned @var string $diskFreed @var array $cron @var array $restartStatus @var bool $apiEnabled */
-$tab = in_array(($tab ?? 'disk'), ['disk', 'restart', 'api', 'cron', 'wipe'], true) ? $tab : 'disk';
+$tab = in_array(($tab ?? 'disk'), ['disk', 'restart', 'api', 'cron', 'firewall', 'wipe'], true) ? $tab : 'disk';
+$firewall = is_array($firewall ?? null) ? $firewall : [];
 $wipeStatus = is_array($wipeStatus ?? null) ? $wipeStatus : [];
 $wipeJustDone = !empty($wipeJustDone);
 $s = is_array($diskStatus ?? null) ? $diskStatus : [];
@@ -44,7 +45,7 @@ if (!isset($reportIntervals[$reportIntervalMin])) {
 <div class="os-page-head">
     <div>
         <h1 class="os-page-title">System Tools</h1>
-        <p class="os-page-sub">Disk cleanup, restarts, API gate, and scheduled jobs</p>
+        <p class="os-page-sub">Disk cleanup, restarts, API gate, cron, firewall, and scheduled jobs</p>
     </div>
     <a class="btn btn-outline-secondary btn-sm" href="<?= e(url('/settings')) ?>"><i class="bi bi-gear me-1"></i>Settings</a>
 </div>
@@ -65,6 +66,7 @@ sudo bash /opt/ownswitch-src/deploy/install-disk-clean-helper.sh</pre>
         'restart' => ['Restart', 'bi-arrow-repeat'],
         'api' => ['API', 'bi-plugin'],
         'cron' => ['Cron', 'bi-clock-history'],
+        'firewall' => ['Firewall', 'bi-bricks'],
         'wipe' => ['Wipe Reports', 'bi-eraser'],
     ];
     foreach ($tabs as $id => [$label, $icon]):
@@ -327,9 +329,20 @@ sudo bash /opt/ownswitch-src/deploy/install-disk-clean-helper.sh</pre>
                     </form>
                 </div>
                 <p class="small text-muted mb-3">
-                    Copies live Call History into Summary / PDD / SIP report tables on this interval.
-                    Deleting CDRs freezes those days first so reports keep totals.
+                    Light sync only: applies CDRs from the last ~10 minutes into Summary / PDD / SIP tables.
+                    Past days are already locked — no full re-scan every tick (keeps CPU low on a 5‑min schedule).
                 </p>
+                <?php if ($reportJob): ?>
+                    <p class="small mb-3">
+                        <?php if (($reportJob['last'] ?? '') !== ''): ?>
+                            <span class="text-muted">Last run:</span> <span class="os-mono"><?= e((string) $reportJob['last']) ?></span>
+                            <br>
+                        <?php endif; ?>
+                        <?php if (($reportJob['next'] ?? '') !== ''): ?>
+                            <span class="text-muted">Next run:</span> <span class="os-mono"><?= e((string) $reportJob['next']) ?></span>
+                        <?php endif; ?>
+                    </p>
+                <?php endif; ?>
                 <form method="post" action="<?= e(url('/settings/system-tools/cron')) ?>">
                     <?= csrf_field() ?>
                     <input type="hidden" name="job" value="report">
@@ -408,8 +421,11 @@ sudo bash /opt/ownswitch-src/deploy/install-disk-clean-helper.sh</pre>
 
     <div class="os-panel p-3">
         <h2 class="h6 mb-2">MySQL binary log (binlog)</h2>
-        <p class="small text-muted mb-3">Retention after each daily backup (~1 day). Not packed inside backup archives.</p>
-        <table class="table table-sm mb-0 os-table" style="max-width:28rem">
+        <p class="small text-muted mb-3">
+            Kept for ~1 day after each daily backup (not packed inside backup archives).
+            File count rises with write volume: each file rotates at max size (≈256&nbsp;MB), so a busy day can show many files while still inside the 1‑day window. Older than 1 day are purged automatically (and on Disk Clean).
+        </p>
+        <table class="table table-sm mb-0 os-table" style="max-width:32rem">
             <tr>
                 <td class="text-muted">Expire after</td>
                 <td class="fw-semibold">
@@ -429,8 +445,40 @@ sudo bash /opt/ownswitch-src/deploy/install-disk-clean-helper.sh</pre>
                 <td class="text-muted">Files on disk</td>
                 <td class="os-mono"><?= e((string) ($binlog['file_count'] ?? '0')) ?></td>
             </tr>
+            <?php if (($binlog['total_bytes'] ?? '') !== '' && (string) $binlog['total_bytes'] !== '0'): ?>
+                <tr>
+                    <td class="text-muted">Total size</td>
+                    <td class="os-mono"><?= e(\Ownswitch\Services\System\SystemToolsService::formatBytes((int) $binlog['total_bytes'])) ?></td>
+                </tr>
+            <?php endif; ?>
+            <?php if (($binlog['oldest'] ?? '') !== '' || ($binlog['newest'] ?? '') !== ''): ?>
+                <tr>
+                    <td class="text-muted">Oldest → newest</td>
+                    <td class="os-mono small"><?= e((string) ($binlog['oldest'] ?: '—')) ?> → <?= e((string) ($binlog['newest'] ?: '—')) ?></td>
+                </tr>
+            <?php endif; ?>
+            <?php if (($binlog['pruned'] ?? '') !== '' && (int) $binlog['pruned'] > 0): ?>
+                <tr>
+                    <td class="text-muted">Just pruned</td>
+                    <td class="fw-semibold text-success"><?= e((string) $binlog['pruned']) ?> old file(s)</td>
+                </tr>
+            <?php endif; ?>
         </table>
     </div>
+
+<?php elseif ($tab === 'firewall'): ?>
+    <?php
+    $status = $firewall['status'] ?? [];
+    $available = !empty($firewall['available']);
+    $helperPath = (string) ($firewall['helperPath'] ?? '/usr/local/sbin/ownswitch-fail2ban');
+    $q = (string) ($firewall['q'] ?? '');
+    $query = is_array($firewall['query'] ?? null) ? $firewall['query'] : ['tab' => 'firewall'];
+    $result = is_array($firewall['result'] ?? null) ? $firewall['result'] : ['total' => 0, 'page' => 1, 'pages' => 1, 'perPage' => 10];
+    $allowList = is_array($firewall['allowList'] ?? null) ? $firewall['allowList'] : [];
+    $embedded = true;
+    $firewallBase = '/settings/system-tools?tab=firewall';
+    include __DIR__ . '/firewall.php';
+    ?>
 
 <?php elseif ($tab === 'wipe'): ?>
     <?php if ($wipeJustDone): ?>

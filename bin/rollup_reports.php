@@ -5,12 +5,17 @@ declare(strict_types=1);
 /**
  * Magnus-style CDR report rollups (frozen daily summaries).
  *
+ * Cron (default, low CPU):
  *   php bin/rollup_reports.php
- *   php bin/rollup_reports.php --from=2026-11-01 --to=2026-12-10
- *   php bin/rollup_reports.php --from=2026-11-01 --to=2026-12-10 --force
+ *   php bin/rollup_reports.php --recent=10
  *
- * Open days (today/yesterday) refresh from live CDRs. Older days freeze once written
- * so deleting CDRs does not wipe Summary / PDD / SIP reports.
+ * Full catch-up / range rebuild (manual Sync):
+ *   php bin/rollup_reports.php --full
+ *   php bin/rollup_reports.php --from=2026-11-01 --to=2026-12-10 --force
+ *   php bin/rollup_reports.php --legacy   (also refresh stats_hourly/daily)
+ *
+ * Default cron only applies CDRs from the last ~10 minutes that are not yet in
+ * report summaries — past days are already locked via ingest / prior ticks.
  */
 
 if (PHP_SAPI !== 'cli') {
@@ -22,10 +27,27 @@ use Ownswitch\App;
 use Ownswitch\Services\Reports\CallSummaryRollupService;
 use Ownswitch\Services\Reports\StatsRollupService;
 
-$o = ['force' => false];
+$o = [
+    'force' => false,
+    'full' => false,
+    'legacy' => false,
+    'recent' => 10,
+];
 foreach (array_slice($argv, 1) as $a) {
     if ($a === '--force') {
         $o['force'] = true;
+        continue;
+    }
+    if ($a === '--full') {
+        $o['full'] = true;
+        continue;
+    }
+    if ($a === '--legacy') {
+        $o['legacy'] = true;
+        continue;
+    }
+    if (preg_match('/^--recent=(\d{1,3})$/', $a, $m)) {
+        $o['recent'] = max(2, min(120, (int) $m[1]));
         continue;
     }
     if (preg_match('/^--(from|to)=(\d{4}-\d{2}-\d{2})$/', $a, $m)) {
@@ -46,27 +68,44 @@ if ($from !== null && $to !== null && $from > $to) {
     exit(2);
 }
 
+$svc = new CallSummaryRollupService($pdo);
+$light = !$o['full'] && !$o['force'] && $from === null && $to === null;
+
 try {
-    $r = (new CallSummaryRollupService($pdo))->rollup($from, $to, (bool) $o['force']);
-    echo sprintf(
-        "CDR report summaries: applied=%d wrote=%d skipped_frozen=%d tz=%s days=%d\n",
-        (int) ($r['applied'] ?? 0),
-        $r['wrote'],
-        $r['skipped_frozen'],
-        $r['tz'],
-        count($r['days'])
-    );
+    if ($light) {
+        // Overlap the cron interval so a slightly late tick still catches missed rows.
+        $window = max((int) $o['recent'], 10);
+        $r = $svc->rollupRecent($window, 5000);
+        echo sprintf(
+            "CDR report summaries: applied=%d wrote=0 skipped_frozen=0 tz=%s days=0 window=%dm\n",
+            (int) ($r['applied'] ?? 0),
+            $r['tz'],
+            (int) ($r['window_min'] ?? $window)
+        );
+    } else {
+        $r = $svc->rollup($from, $to, (bool) $o['force']);
+        echo sprintf(
+            "CDR report summaries: applied=%d wrote=%d skipped_frozen=%d tz=%s days=%d\n",
+            (int) ($r['applied'] ?? 0),
+            $r['wrote'],
+            $r['skipped_frozen'],
+            $r['tz'],
+            count($r['days'])
+        );
+    }
 } catch (\Throwable $e) {
     fwrite(STDERR, 'cdr summary rollup failed: ' . $e->getMessage() . "\n");
     exit(1);
 }
 
-// Keep legacy stats_hourly / stats_daily fresh for any older consumers.
-try {
-    $legacyFrom = $from ?? new \DateTimeImmutable('-1 day', $utc);
-    $legacyTo = $to ?? new \DateTimeImmutable('now', $utc);
-    $s = (new StatsRollupService($pdo))->rollup($legacyFrom, $legacyTo);
-    echo sprintf("Legacy stats rollup: hourly=%d daily=%d\n", $s['hourly'], $s['daily']);
-} catch (\Throwable $e) {
-    fwrite(STDERR, 'legacy stats rollup: ' . $e->getMessage() . "\n");
+// Legacy stats tables: skip on the light cron path (major CPU). Opt in with --legacy / --full.
+if ($o['legacy'] || $o['full'] || ($from !== null && $to !== null)) {
+    try {
+        $legacyFrom = $from ?? new \DateTimeImmutable('-2 hours', $utc);
+        $legacyTo = $to ?? new \DateTimeImmutable('now', $utc);
+        $s = (new StatsRollupService($pdo))->rollup($legacyFrom, $legacyTo);
+        echo sprintf("Legacy stats rollup: hourly=%d daily=%d\n", $s['hourly'], $s['daily']);
+    } catch (\Throwable $e) {
+        fwrite(STDERR, 'legacy stats rollup: ' . $e->getMessage() . "\n");
+    }
 }

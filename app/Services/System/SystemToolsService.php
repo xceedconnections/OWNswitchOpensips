@@ -6,7 +6,6 @@ namespace Ownswitch\Services\System;
 
 use Ownswitch\App;
 use Ownswitch\Services\Reports\CallSummaryRollupService;
-use Ownswitch\Services\Reports\StatsRollupService;
 
 /**
  * Settings → System Tools (Disk Clean + Cron schedule + binlog info).
@@ -115,6 +114,12 @@ final class SystemToolsService
             'editable' => '1',
             'runnable' => '1',
         ];
+        $reportLast = $this->reportLastRollupDisplay();
+        $reportNext = $this->reportNextRunDisplay($reportMin);
+        $logLine = trim((string) ($f['report_last_line'] ?? ''));
+        if ($reportLast === '' && $logLine !== '') {
+            $reportLast = $logLine;
+        }
         $jobs[] = [
             'id' => 'report_rollup',
             'name' => 'CDR → Reports rollup',
@@ -124,8 +129,8 @@ final class SystemToolsService
             'interval_min' => (string) $reportMin,
             'active' => (string) ($f['report_cron_active'] ?? (is_file('/etc/cron.d/ownswitch-report-rollup') ? 'active' : 'unknown')),
             'enabled' => '',
-            'next' => '',
-            'last' => trim((string) ($f['report_last_line'] ?? '')),
+            'next' => $reportNext,
+            'last' => $reportLast,
             'editable' => '1',
             'runnable' => '1',
         ];
@@ -184,6 +189,10 @@ final class SystemToolsService
             'expire_days' => (string) ($bf['binlog_expire_days'] ?? ''),
             'max_size' => (string) ($bf['binlog_max_size'] ?? ''),
             'file_count' => (string) ($bf['binlog_file_count'] ?? '0'),
+            'total_bytes' => (string) ($bf['binlog_total_bytes'] ?? ''),
+            'oldest' => (string) ($bf['binlog_oldest'] ?? ''),
+            'newest' => (string) ($bf['binlog_newest'] ?? ''),
+            'pruned' => (string) ($bf['binlog_pruned'] ?? ''),
         ];
 
         return [
@@ -257,25 +266,51 @@ final class SystemToolsService
         }
         try {
             $pdo = App::db();
-            $r = (new CallSummaryRollupService($pdo))->rollup();
-            try {
-                $utc = new \DateTimeZone('UTC');
-                (new StatsRollupService($pdo))->rollup(
-                    new \DateTimeImmutable('-1 day', $utc),
-                    new \DateTimeImmutable('now', $utc)
-                );
-            } catch (\Throwable) {
-            }
+            // Same light path as cron: last ~10 min only (no full CDR scan / legacy stats).
+            $r = (new CallSummaryRollupService($pdo))->rollupRecent(10, 5000);
             return [
                 'ok' => true,
                 'detail' => sprintf(
-                    'Report rollup finished (wrote %d day(s), skipped %d frozen/locked).',
-                    (int) ($r['wrote'] ?? 0),
-                    (int) ($r['skipped_frozen'] ?? 0)
+                    'Report rollup finished (applied %d recent CDR(s) into summaries).',
+                    (int) ($r['applied'] ?? 0)
                 ),
             ];
         } catch (\Throwable $e) {
             return ['ok' => false, 'detail' => 'Report rollup failed: ' . mb_substr($e->getMessage(), 0, 300)];
+        }
+    }
+
+    /** Last successful CDR→Reports rollup from meta (UTC display). */
+    private function reportLastRollupDisplay(): string
+    {
+        try {
+            $at = (new CallSummaryRollupService(App::db()))->lastRollupAt();
+            if ($at === '') {
+                return '';
+            }
+            return $at . ' UTC';
+        } catch (\Throwable) {
+            return '';
+        }
+    }
+
+    /** Next wall-clock cron slot for an every-N-minute schedule (UTC). */
+    private function reportNextRunDisplay(int $intervalMin): string
+    {
+        $intervalMin = max(1, $intervalMin);
+        try {
+            $now = new \DateTimeImmutable('now', new \DateTimeZone('UTC'));
+            $mins = ((int) $now->format('H')) * 60 + (int) $now->format('i');
+            $mod = $mins % $intervalMin;
+            $add = $mod === 0 && (int) $now->format('s') === 0 ? 0 : ($intervalMin - $mod);
+            if ($add === 0) {
+                $add = $intervalMin;
+            }
+            $next = $now->setTime((int) $now->format('H'), (int) $now->format('i'), 0)
+                ->modify('+' . $add . ' minutes');
+            return $next->format('Y-m-d H:i:s') . ' UTC';
+        } catch (\Throwable) {
+            return '';
         }
     }
 
@@ -344,8 +379,8 @@ final class SystemToolsService
                 'interval_min' => (string) $reportMin,
                 'active' => 'unknown',
                 'enabled' => '',
-                'next' => '',
-                'last' => '',
+                'next' => $this->reportNextRunDisplay($reportMin),
+                'last' => $this->reportLastRollupDisplay(),
                 'editable' => '1',
                 'runnable' => '1',
             ],

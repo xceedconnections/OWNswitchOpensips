@@ -13,6 +13,9 @@
 #   ownswitch-fail2ban reload
 #   ownswitch-fail2ban ip-log <ip>
 #   ownswitch-fail2ban geo <ip>
+#   ownswitch-fail2ban allow-list
+#   ownswitch-fail2ban allow-add <ip>
+#   ownswitch-fail2ban allow-remove <ip>
 set -euo pipefail
 
 SIP_JAIL=opensips-auth
@@ -24,6 +27,7 @@ SIP_FILTER=/etc/fail2ban/filter.d/opensips-auth.conf
 PORTAL_FILTER=/etc/fail2ban/filter.d/ownswitch-portal.conf
 SIP_PORT="${SIP_PORT:-5060}"
 SIP_AUTH_LOG=/var/log/opensips/auth.log
+ALLOW_FILE=/etc/ownswitch/firewall-allowlist.txt
 
 die() { echo "ERR:$1" >&2; exit 1; }
 
@@ -283,7 +287,43 @@ env_get() {
   sed -n "s/^${key}=//p" "$file" | head -1 | tr -d '\r' | sed -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'$//"
 }
 
-# This host, plus carrier trunk addresses, so a trunk reply is never banned.
+ensure_allow_file() {
+  install -d -m 0755 /etc/ownswitch
+  if [[ ! -f "$ALLOW_FILE" ]]; then
+    cat >"$ALLOW_FILE" <<'EOF'
+# Ownswitch permanent firewall allowlist (fail2ban ignoreip).
+# One IPv4/IPv6 per line. These IPs are never auto-banned for SIP or portal.
+# Remove a line (or use portal → System Tools → Firewall) to restore normal bans.
+EOF
+    chmod 0644 "$ALLOW_FILE"
+  fi
+}
+
+# Permanent allowlist IPs only (space-separated).
+permanent_allow_ips() {
+  ensure_allow_file
+  local ips="" line
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="$(echo "$line" | sed 's/#.*//' | tr -d '[:space:]')"
+    [[ -n "$line" ]] || continue
+    if [[ "$line" =~ ^[0-9a-fA-F:.]+(/[0-9]{1,3})?$ ]]; then
+      ips="$ips $line"
+    fi
+  done <"$ALLOW_FILE"
+  echo "$ips" | tr ' ' '\n' | awk 'NF && !seen[$0]++' | sort | tr '\n' ' ' | sed 's/[[:space:]]*$//'
+}
+
+# Localhost + permanent allowlist (portal jail).
+portal_ignore_ips() {
+  local ips="127.0.0.1/8 ::1" ip
+  for ip in $(hostname -I 2>/dev/null); do
+    ips="$ips $ip"
+  done
+  ips="$ips $(permanent_allow_ips)"
+  echo "$ips" | tr ' ' '\n' | awk 'NF && !seen[$0]++' | sort | tr '\n' ' ' | sed 's/[[:space:]]*$//'
+}
+
+# This host, carrier trunks, plus permanent allowlist — never ban these on SIP.
 sip_ignore_ips() {
   local ips="127.0.0.1/8 ::1" ip host db_user db_pass db_name db_host cnf
   for ip in $(hostname -I 2>/dev/null); do
@@ -316,9 +356,81 @@ sip_ignore_ips() {
     done < <(mysql --defaults-extra-file="$cnf" -N -e "SELECT DISTINCT host FROM carrier_trunks WHERE status='active' AND host<>''" "$db_name" 2>/dev/null || true)
     rm -f "$cnf"
   fi
+  ips="$ips $(permanent_allow_ips)"
   echo "$ips" | tr ' ' '\n' | awk 'NF && !seen[$0]++' | sort | tr '\n' ' ' | sed 's/[[:space:]]*$//'
 }
 
+rewrite_jails_with_allowlist() {
+  local maxretry findtime bantime enabled
+  maxretry="$(read_kv maxretry "$SIP_JAIL_FILE" 5)"
+  findtime="$(read_kv findtime "$SIP_JAIL_FILE" 10m)"
+  bantime="$(read_kv bantime "$SIP_JAIL_FILE" 1h)"
+  enabled="$(read_kv enabled "$SIP_JAIL_FILE" true)"
+  write_sip_jail "$maxretry" "$findtime" "$bantime" "$enabled"
+  if [[ -f "$PORTAL_FILTER" ]]; then
+    maxretry="$(read_kv maxretry "$PORTAL_JAIL_FILE" 5)"
+    findtime="$(read_kv findtime "$PORTAL_JAIL_FILE" 10m)"
+    bantime="$(read_kv bantime "$PORTAL_JAIL_FILE" 1h)"
+    enabled="$(read_kv enabled "$PORTAL_JAIL_FILE" true)"
+    write_portal_jail "$maxretry" "$findtime" "$bantime" "$enabled"
+  fi
+  fail2ban-client reload >/dev/null 2>&1 || systemctl reload fail2ban >/dev/null 2>&1 || true
+}
+
+cmd_allow_list() {
+  ensure_allow_file
+  local ips count=0
+  ips="$(permanent_allow_ips)"
+  echo "allow_file=${ALLOW_FILE}"
+  echo "allow_list=${ips}"
+  for ip in $ips; do
+    echo "ip=${ip}"
+    count=$((count + 1))
+  done
+  echo "count=${count}"
+  echo "detail=ok"
+}
+
+cmd_allow_add() {
+  local ip="${1:-}"
+  [[ -n "$ip" ]] || die "usage: allow-add <ip>"
+  [[ "$ip" =~ ^[0-9a-fA-F:.]+(/[0-9]{1,3})?$ ]] || die "invalid IP"
+  ensure_allow_file
+  if grep -E "^[[:space:]]*${ip//./\\.}([[:space:]]|$)" "$ALLOW_FILE" >/dev/null 2>&1; then
+    echo "ok=1"
+    echo "detail=Already on permanent allowlist: ${ip}"
+    return 0
+  fi
+  printf '%s\n' "$ip" >>"$ALLOW_FILE"
+  # If currently banned, lift so traffic works immediately.
+  fail2ban-client set "$SIP_JAIL" unbanip "$ip" >/dev/null 2>&1 || true
+  fail2ban-client set "$PORTAL_JAIL" unbanip "$ip" >/dev/null 2>&1 || true
+  rewrite_jails_with_allowlist
+  echo "ok=1"
+  echo "detail=Added permanent allow IP ${ip} (SIP + portal ignore until removed)"
+}
+
+cmd_allow_remove() {
+  local ip="${1:-}" tmp
+  [[ -n "$ip" ]] || die "usage: allow-remove <ip>"
+  [[ "$ip" =~ ^[0-9a-fA-F:.]+(/[0-9]{1,3})?$ ]] || die "invalid IP"
+  ensure_allow_file
+  tmp="$(mktemp)"
+  awk -v target="$ip" '
+    {
+      line=$0
+      gsub(/#.*/, "", line)
+      gsub(/[[:space:]]/, "", line)
+      if (line == target) next
+      print $0
+    }
+  ' "$ALLOW_FILE" >"$tmp"
+  mv "$tmp" "$ALLOW_FILE"
+  chmod 0644 "$ALLOW_FILE"
+  rewrite_jails_with_allowlist
+  echo "ok=1"
+  echo "detail=Removed permanent allow IP ${ip} - normal ban rules apply again"
+}
 write_sip_jail() {
   local maxretry="$1" findtime="$2" bantime="$3" enabled="$4"
   local dest="${5:-$SIP_JAIL_FILE}"
@@ -381,6 +493,8 @@ cmd_ensure_sip() {
 
 write_portal_jail() {
   local maxretry="$1" findtime="$2" bantime="$3" enabled="$4"
+  local ignore
+  ignore="$(portal_ignore_ips)"
   cat >"$PORTAL_JAIL_FILE" <<EOF
 # Managed by Ownswitch (portal Firewall / deploy)
 [ownswitch-portal]
@@ -393,6 +507,7 @@ journalmatch = SYSLOG_IDENTIFIER=ownswitch-portal
 maxretry = ${maxretry}
 findtime = ${findtime}
 bantime  = ${bantime}
+ignoreip = ${ignore}
 action   = %(action_)s
 EOF
   chmod 0644 "$PORTAL_JAIL_FILE"
@@ -543,8 +658,11 @@ case "${1:-}" in
   ensure-sip) shift; cmd_ensure_sip "$@" ;;
   ip-log)     shift; cmd_ip_log "$@" ;;
   geo)        shift; cmd_geo "$@" ;;
+  allow-list) shift; cmd_allow_list "$@" ;;
+  allow-add)  shift; cmd_allow_add "$@" ;;
+  allow-remove) shift; cmd_allow_remove "$@" ;;
   *)
-    echo "usage: $0 {status-all|status|banned|unban|ban|ban-many|unban-many|config|set-config|reload|ensure-sip|ip-log|geo}" >&2
+    echo "usage: $0 {status-all|status|banned|unban|ban|ban-many|unban-many|config|set-config|reload|ensure-sip|ip-log|geo|allow-list|allow-add|allow-remove}" >&2
     exit 2
     ;;
 esac

@@ -461,6 +461,57 @@ final class Fail2banService
     }
 
     /**
+     * Permanent allowlist (fail2ban ignoreip) — never auto-banned until removed.
+     *
+     * @return list<string>
+     */
+    public function allowList(): array
+    {
+        if (!$this->available()) {
+            return [];
+        }
+        [$code, $out] = $this->run(['allow-list']);
+        if ($code !== 0) {
+            return [];
+        }
+        $ips = [];
+        foreach (preg_split("/\r\n|\n|\r/", $out) ?: [] as $line) {
+            $line = trim($line);
+            if (str_starts_with($line, 'ip=')) {
+                $ip = trim(substr($line, 3));
+                if ($ip !== '' && filter_var($ip, FILTER_VALIDATE_IP)) {
+                    $ips[] = $ip;
+                }
+            }
+        }
+        return array_values(array_unique($ips));
+    }
+
+    /** @return array{ok:bool,detail:string} */
+    public function allowAdd(string $ip): array
+    {
+        if (!filter_var($ip, FILTER_VALIDATE_IP)) {
+            return ['ok' => false, 'detail' => 'Invalid IP'];
+        }
+        [$code, $out, $err] = $this->run(['allow-add', $ip]);
+        $kv = $this->parseKv($code === 0 ? $out : ($err ?: $out));
+        $detail = (string) ($kv['detail'] ?? trim($code === 0 ? $out : ($err ?: $out)));
+        return ['ok' => $code === 0, 'detail' => $detail !== '' ? $detail : ($code === 0 ? 'Added.' : 'Add failed')];
+    }
+
+    /** @return array{ok:bool,detail:string} */
+    public function allowRemove(string $ip): array
+    {
+        if (!filter_var($ip, FILTER_VALIDATE_IP)) {
+            return ['ok' => false, 'detail' => 'Invalid IP'];
+        }
+        [$code, $out, $err] = $this->run(['allow-remove', $ip]);
+        $kv = $this->parseKv($code === 0 ? $out : ($err ?: $out));
+        $detail = (string) ($kv['detail'] ?? trim($code === 0 ? $out : ($err ?: $out)));
+        return ['ok' => $code === 0, 'detail' => $detail !== '' ? $detail : ($code === 0 ? 'Removed.' : 'Remove failed')];
+    }
+
+    /**
      * @param array{maxretry?:string,findtime?:string,bantime?:string,enabled?:string,jail?:string} $cfg
      * @return array{ok:bool,detail:string}
      */
