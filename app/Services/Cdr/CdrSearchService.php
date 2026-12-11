@@ -31,6 +31,7 @@ final class CdrSearchService
         'FAILED' => 'FAILED',
         'CANCELLED' => 'CANCELLED',
         'N-B' => 'No Balance',
+        'R-R' => 'Reserve Restricted',
         'UCAP' => 'User CAP',
         'TCAP' => 'Trunk CAP',
         'CLI' => 'CLI restricted',
@@ -133,8 +134,12 @@ final class CdrSearchService
         $fr = 'COALESCE(c.failure_reason, \'\')';
         return match ($code) {
             'N-B' => [
-                "(c.sip_response = 402 OR {$fr} LIKE ? OR {$fr} LIKE ? OR {$fr} LIKE ? OR {$fr} = ? OR {$fr} LIKE ?)",
-                ['%No Balance%', '%no balance%', '%Payment Required%', 'N-B', '402%'],
+                "((c.sip_response = 402 OR {$fr} LIKE ? OR {$fr} LIKE ? OR {$fr} LIKE ? OR {$fr} = ? OR {$fr} LIKE ?) AND {$fr} NOT LIKE ? AND {$fr} NOT LIKE ? AND {$fr} <> ?)",
+                ['%No Balance%', '%no balance%', '%Payment Required%', 'N-B', '402%', '%Reserve Restricted%', '%reserve restricted%', 'R-R'],
+            ],
+            'R-R' => [
+                "({$fr} LIKE ? OR {$fr} LIKE ? OR {$fr} LIKE ? OR {$fr} = ? OR {$fr} = ?)",
+                ['%Reserve Restricted%', '%reserve restricted%', '%reserve-restricted%', 'R-R', '402 Reserve Restricted'],
             ],
             'UCAP', 'U-C' => [
                 "({$fr} LIKE ? OR {$fr} LIKE ? OR {$fr} LIKE ? OR {$fr} LIKE ? OR {$fr} = ? OR {$fr} = ?)",
@@ -439,7 +444,7 @@ final class CdrSearchService
         $capCode = CapBlockNote::code($reason);
         if ($capCode !== null) {
             $r['result_label'] = CapBlockNote::resultLabel($reason);
-            // SIP CODE: N-B / UCAP / TCAP. RESULT uses result_label (No Balance for N-B).
+            // SIP CODE: N-B / R-R / UCAP / TCAP. RESULT uses result_label.
             $r['sip_code_label'] = $capCode . ' — ' . $reason;
             $r['sip_code_short'] = $capCode;
         } else {

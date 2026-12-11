@@ -193,12 +193,12 @@ if ($laterCdr && $periodLabel === '') {
             $sipCode = (int) ($c['sip_response'] ?? 0);
             $blockCode = \Ownswitch\Support\CapBlockNote::code($why);
             if ($blockCode === null && $sipCode === 402) {
-                $blockCode = 'N-B';
+                $blockCode = \Ownswitch\Support\CapBlockNote::isReserveRestricted($why) ? 'R-R' : 'N-B';
             }
             if ($blockCode !== null) {
                 $resultText = ($c['result_label'] ?? '') !== ''
                     ? (string) $c['result_label']
-                    : ($blockCode === 'N-B' ? 'No Balance' : $blockCode);
+                    : ($blockCode === 'N-B' ? 'No Balance' : ($blockCode === 'R-R' ? 'Reserve Restricted' : $blockCode));
             } elseif ($why === 'CLI restricted' || stripos($why, 'CLI restricted') !== false) {
                 $resultText = 'CLI restricted';
             } elseif (stripos($why, 'Congestion') !== false) {
@@ -213,7 +213,7 @@ if ($laterCdr && $periodLabel === '') {
                 'BUSY' => 'warning',
                 'NO_ANSWER' => 'info',
                 'CANCELLED' => 'secondary',
-                'No Balance', 'N-B', 'UCAP', 'TCAP', 'U-C', 'T-C', 'CLI restricted', 'Congestion', 'Unrated Destination' => 'danger',
+                'No Balance', 'N-B', 'Reserve Restricted', 'R-R', 'UCAP', 'TCAP', 'U-C', 'T-C', 'CLI restricted', 'Congestion', 'Unrated Destination' => 'danger',
                 default => 'danger',
             };
             $rowCls = $disp === 'ANSWERED' ? 'os-cdr-row--answered' : (in_array($disp, ['FAILED', 'BUSY', 'NO_ANSWER', 'CANCELLED'], true) ? 'os-cdr-row--failed' : '');

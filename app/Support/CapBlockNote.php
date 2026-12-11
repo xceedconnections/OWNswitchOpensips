@@ -6,7 +6,7 @@ namespace Ownswitch\Support;
 
 /**
  * Text stored on a CDR when a trunk/SIP-user rate CAP or wallet limit blocks a call.
- * CDR SIP-code / RESULT column uses N-B, UCAP, TCAP.
+ * CDR SIP-code / RESULT column uses N-B, R-R, UCAP, TCAP.
  */
 final class CapBlockNote
 {
@@ -72,6 +72,11 @@ final class CapBlockNote
         return 'No Balance';
     }
 
+    public static function reserveRestrictedLine(): string
+    {
+        return 'Reserve Restricted';
+    }
+
     /** @param list<array{id:int,name:string,buy:string,cap:string}> $skips */
     public static function summary(array $skips): string
     {
@@ -97,8 +102,24 @@ final class CapBlockNote
         return mb_substr('Blocked by trunk CAP: ' . implode('; ', $bits), 0, 180);
     }
 
+    public static function isReserveRestricted(string $reason): bool
+    {
+        $r = strtolower(trim($reason));
+        if ($r === '') {
+            return false;
+        }
+        return str_contains($r, 'reserve restricted')
+            || str_contains($r, 'reserve-restricted')
+            || $r === 'r-r'
+            || $r === 'reserve_restricted'
+            || str_starts_with($r, '402 reserve');
+    }
+
     public static function isNoBalance(string $reason): bool
     {
+        if (self::isReserveRestricted($reason)) {
+            return false;
+        }
         $r = strtolower(trim($reason));
         if ($r === '') {
             return false;
@@ -137,9 +158,12 @@ final class CapBlockNote
         return self::isTrunk($reason) || self::isUser($reason);
     }
 
-    /** CDR RESULT + SIP-code column: N-B / UCAP / TCAP. */
+    /** CDR RESULT + SIP-code column: N-B / R-R / UCAP / TCAP. */
     public static function code(string $reason): ?string
     {
+        if (self::isReserveRestricted($reason)) {
+            return 'R-R';
+        }
         if (self::isNoBalance($reason)) {
             return 'N-B';
         }
@@ -158,13 +182,16 @@ final class CapBlockNote
 
     /**
      * List RESULT column for wallet / CAP blocks.
-     * N-B shows as "No Balance"; UCAP / TCAP keep short codes.
+     * N-B → "No Balance"; R-R → "Reserve Restricted"; UCAP / TCAP keep short codes.
      */
     public static function resultLabel(string $reason): string
     {
         $code = self::code($reason);
         if ($code === 'N-B') {
             return 'No Balance';
+        }
+        if ($code === 'R-R') {
+            return 'Reserve Restricted';
         }
         return $code ?? '';
     }

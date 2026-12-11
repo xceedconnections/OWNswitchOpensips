@@ -88,10 +88,28 @@ final class DialInviteService
         }
         $creditLimit = (string) ($acct['credit_limit'] ?? '0');
         $reserveBalance = (string) ($acct['reserve_balance'] ?? '0');
-        $avail = $this->availableCreditHot($customerId, $billingMode, $creditLimit, $reserveBalance);
+        // reserve_balance=0 → same as classic wallet check. Reserve floor only blocks *new*
+        // INVITEs; running calls are untouched (CDR settle may still consume into the floor).
+        [$walletBal, $walletRes] = $this->walletParts($customerId);
+        $rawAvail = \Ownswitch\Services\Billing\LedgerService::computeAvailable(
+            $walletBal,
+            $walletRes,
+            $creditLimit,
+            '0'
+        );
+        $avail = \Ownswitch\Services\Billing\LedgerService::computeAvailable(
+            $walletBal,
+            $walletRes,
+            $creditLimit,
+            $reserveBalance
+        );
+        DialHotCache::set('avail:' . $customerId, $avail, 2);
         if (bccomp($avail, '0', 6) <= 0) {
             $fields['allow'] = '0';
-            return ['ok' => false, 'deny' => 'no_balance', 'fields' => $fields];
+            // Still has funds above 0 but not above the reserve floor → R-R (not N-B).
+            $reserveOn = bccomp($reserveBalance !== '' ? $reserveBalance : '0', '0', 6) > 0;
+            $deny = ($reserveOn && bccomp($rawAvail, '0', 6) > 0) ? 'reserve_restricted' : 'no_balance';
+            return ['ok' => false, 'deny' => $deny, 'fields' => $fields];
         }
 
         // Feature flags first so DENY responses still tell OpenSIPS what to skip.
@@ -232,29 +250,28 @@ final class DialInviteService
         return $row;
     }
 
-    /** Spendable credit with 2s hot cache — one PK read per customer under dialer CPS. */
-    private function availableCreditHot(int $customerId, string $billingMode, string $creditLimit, string $reserveBalance = '0'): string
+    /**
+     * Latest balance/reserved for a customer (short-lived; dialer CPS).
+     *
+     * @return array{0:string,1:string} [balance, reserved]
+     */
+    private function walletParts(int $customerId): array
     {
-        $key = 'avail:' . $customerId;
+        $key = 'wallet:' . $customerId;
         $cached = DialHotCache::get($key);
-        if (is_string($cached) && $cached !== '') {
-            return $cached;
+        if (is_array($cached) && isset($cached[0], $cached[1])) {
+            return [(string) $cached[0], (string) $cached[1]];
         }
         try {
             $st = $this->pdo->prepare('SELECT balance, reserved FROM balances WHERE customer_id = ? LIMIT 1');
             $st->execute([$customerId]);
             $row = $st->fetch(PDO::FETCH_ASSOC) ?: ['balance' => '0', 'reserved' => '0'];
-            $avail = \Ownswitch\Services\Billing\LedgerService::computeAvailable(
-                (string) ($row['balance'] ?? '0'),
-                (string) ($row['reserved'] ?? '0'),
-                $creditLimit,
-                $reserveBalance
-            );
+            $parts = [(string) ($row['balance'] ?? '0'), (string) ($row['reserved'] ?? '0')];
         } catch (\Throwable) {
-            $avail = '0';
+            $parts = ['0', '0'];
         }
-        DialHotCache::set($key, $avail, 2);
-        return $avail;
+        DialHotCache::set($key, $parts, 2);
+        return $parts;
     }
 
     /**

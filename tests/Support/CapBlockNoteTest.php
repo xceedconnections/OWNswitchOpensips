@@ -63,4 +63,13 @@ final class CapBlockNoteTest extends TestCase
         $this->assertSame('No Balance', CapBlockNote::resultLabel('402 No Balance'));
         $this->assertSame('No Balance', CapBlockNote::resultLabel('No Balance'));
     }
+
+    public function test_reserve_restricted_code_is_rr(): void
+    {
+        $this->assertTrue(CapBlockNote::isReserveRestricted('Reserve Restricted'));
+        $this->assertTrue(CapBlockNote::isReserveRestricted('402 Reserve Restricted'));
+        $this->assertFalse(CapBlockNote::isNoBalance('402 Reserve Restricted'));
+        $this->assertSame('R-R', CapBlockNote::code('Reserve Restricted'));
+        $this->assertSame('Reserve Restricted', CapBlockNote::resultLabel('402 Reserve Restricted'));
+    }
 }

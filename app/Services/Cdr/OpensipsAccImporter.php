@@ -103,7 +103,7 @@ final class OpensipsAccImporter
                 break;
             }
             // Disabled SIP: consume ACC row but do not create portal CDR / reports.
-            // Keep 402 No Balance (and CAP/CLI) so Result filters can show N-B / UCAP / TCAP.
+            // Keep 402 No Balance / Reserve Restricted (and CAP/CLI) so Result filters can show N-B / R-R / UCAP / TCAP.
             if ($this->isDisabledSipPayload($payload)) {
                 if ($id > $maxId) {
                     $maxId = $id;
