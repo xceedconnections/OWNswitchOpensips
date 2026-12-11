@@ -190,8 +190,8 @@ if ($user && in_array($user['role'] ?? '', ['customer_owner', 'customer_tech'], 
             <?php if ($logoUrl): ?>
                 <img src="<?= e($logoUrl) ?>" alt="<?= e($footerBrand) ?>" class="os-logo-img">
             <?php else: ?>
-                <span class="os-logo-mark">Ow</span>
-                <span class="os-logo-text">Ownswitch</span>
+                <span class="os-logo-mark">ON</span>
+                <span class="os-logo-text"><?= e($footerBrand) ?></span>
             <?php endif; ?>
         </a>
         <button type="button" class="os-pin-btn" id="osSidebarPin" aria-pressed="true" title="Unpin menu" aria-label="Unpin menu">
@@ -269,8 +269,8 @@ if ($user && in_array($user['role'] ?? '', ['customer_owner', 'customer_tech'], 
             <?php if ($logoUrl): ?>
                 <img src="<?= e($logoUrl) ?>" alt="<?= e($footerBrand) ?>" class="os-logo-img">
             <?php else: ?>
-                <span class="os-logo-mark">Ow</span>
-                <span class="os-logo-text">Ownswitch</span>
+                <span class="os-logo-mark">ON</span>
+                <span class="os-logo-text"><?= e($footerBrand) ?></span>
             <?php endif; ?>
         </a>
 
