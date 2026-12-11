@@ -344,7 +344,7 @@ if ($user && in_array($user['role'] ?? '', ['customer_owner', 'customer_tech'], 
 <main class="os-auth-page">
     <div class="os-auth-wrap">
         <?php foreach ($flashes as $f): ?>
-            <div class="alert alert-<?= e(in_array($f['type'], ['success', 'danger', 'warning', 'info'], true) ? $f['type'] : 'info') ?>" role="alert"><?= e($f['message']) ?></div>
+            <div class="alert alert-<?= e(in_array($f['type'], ['success', 'danger', 'warning', 'info'], true) ? $f['type'] : 'info') ?> os-login-flash" role="alert"><?= e($f['message']) ?></div>
         <?php endforeach; ?>
         <?= $content ?>
         <p class="os-auth-foot mb-0">ON-Switch - Powered By <a href="https://xceedconnections.com/onswitch-hosted-switch-cloud.php" target="_blank" rel="noopener noreferrer">Xceed Connections</a></p>
