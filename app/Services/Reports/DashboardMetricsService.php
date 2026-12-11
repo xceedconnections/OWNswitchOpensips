@@ -104,13 +104,16 @@ final class DashboardMetricsService
             $tz = \Ownswitch\Support\Timezone::normalize($tz);
             $todayYmd = \Ownswitch\Support\Timezone::today($tz);
             // Prefer report summaries so money survives CDR delete.
-            $out['moneyToday'] = $this->moneyFromSummary($scope, $todayYmd, $todayYmd);
+            [$t0, $t1] = $this->summaryDayRange($todayYmd, $todayYmd, $tz);
+            $out['moneyToday'] = $this->moneyFromSummary($scope, $t0, $t1);
             $weekStartYmd = (new \DateTimeImmutable('now', new \DateTimeZone($tz)))
                 ->modify('monday this week')->format('Y-m-d');
-            $out['moneyWeek'] = $this->moneyFromSummary($scope, $weekStartYmd, $todayYmd);
+            [$w0, $w1] = $this->summaryDayRange($weekStartYmd, $todayYmd, $tz);
+            $out['moneyWeek'] = $this->moneyFromSummary($scope, $w0, $w1);
             $monthStartYmd = (new \DateTimeImmutable('now', new \DateTimeZone($tz)))
                 ->modify('first day of this month')->format('Y-m-d');
-            $out['moneyMonth'] = $this->moneyFromSummary($scope, $monthStartYmd, $todayYmd);
+            [$m0, $m1] = $this->summaryDayRange($monthStartYmd, $todayYmd, $tz);
+            $out['moneyMonth'] = $this->moneyFromSummary($scope, $m0, $m1);
 
             $needCdr = ((float) $out['moneyToday']['sell'] === 0.0)
                 && ((float) $out['moneyWeek']['sell'] === 0.0)
@@ -188,13 +191,16 @@ final class DashboardMetricsService
             $yYmd = \Ownswitch\Support\Timezone::daysAgo($tz, 1);
             $from7 = \Ownswitch\Support\Timezone::daysAgo($tz, 6);
             $from30 = \Ownswitch\Support\Timezone::daysAgo($tz, 29);
+            [$storeFrom7, $storeTo7] = $this->summaryDayRange($from7, $todayYmd, $tz);
+            [$storeFrom30, $storeTo30] = $this->summaryDayRange($from30, $todayYmd, $tz);
+            [$storeY, $storeYTo] = $this->summaryDayRange($yYmd, $yYmd, $tz);
 
-            // Prefer frozen report summaries (survive CDR purge).
-            $out['daily7'] = $this->dailyUsageFromSummary($scope, $from7, $todayYmd);
-            $sum7 = $this->summaryTotals($scope, $from7, $todayYmd);
+            // Prefer frozen report summaries (survive CDR purge). Always aim for 7 rows.
+            $out['daily7'] = $this->buildDaily7($scope, $tz, $from7, $todayYmd);
+            $sum7 = $this->summaryTotals($scope, $storeFrom7, $storeTo7);
             $out['asr7'] = (string) ($sum7['asr'] ?? '0');
-            $out['spend30'] = $this->summaryTotals($scope, $from30, $todayYmd)['spend'];
-            $out['yesterday_pace'] = $this->summaryTotals($scope, $yYmd, $yYmd)['spend'];
+            $out['spend30'] = $this->summaryTotals($scope, $storeFrom30, $storeTo30)['spend'];
+            $out['yesterday_pace'] = $this->summaryTotals($scope, $storeY, $storeYTo)['spend'];
 
             $out['routes'] = $this->routeHealth($scope);
 
@@ -206,18 +212,13 @@ final class DashboardMetricsService
             $since24 = gmdate('Y-m-d H:i:s', time() - 86400);
             $todayStart = \Ownswitch\Support\Timezone::localMidnightUtc($todayYmd, $tz);
 
-            // Live windows still use CDRs when present; fall back already filled from summaries.
-            if ($out['daily7'] === []) {
-                $since7 = \Ownswitch\Support\Timezone::localMidnightUtc($from7, $tz);
-                $out['daily7'] = $this->dailyUsage($tw, $tp, $since7, $tz);
-            }
             $out['lastCdrAt'] = $this->lastCdrAt($tw, $tp);
             $out['failed24'] = $this->failedBreakdown($tw, $tp, $since24);
             $out['today'] = $this->aggregate($tw, $tp, $todayStart);
             $out['window60'] = $this->aggregate($tw, $tp, $since60);
             // If today live CDR aggregate is empty but summaries have today, prefer summary spend/ASR.
             if ((int) ($out['today']['attempts'] ?? 0) === 0) {
-                $todaySum = $this->summaryTotals($scope, $todayYmd, $todayYmd);
+                $todaySum = $this->summaryTotals($scope, $storeTo7, $storeTo7);
                 if ((int) ($todaySum['attempts'] ?? 0) > 0) {
                     $out['today'] = $todaySum;
                 }
@@ -358,11 +359,110 @@ final class DashboardMetricsService
     }
 
     /**
+     * Build the dashboard “Daily usage · last 7 days” rows.
+     *
+     * 1) Prefer a 7-day calendar skeleton filled from report summaries + CDR backfill.
+     * 2) If the calendar window only has ≤1 non-empty day (sparse/locked rollups after CDR
+     *    purge), fall back to the latest up-to-7 days that already exist in cdr_summary_*.
+     *
+     * @return list<array{day:string,attempts:int,answered:int,minutes:float,cost:string,asr:string}>
+     */
+    private function buildDaily7(TenantScope $scope, string $viewerTz, string $fromYmd, string $toYmd): array
+    {
+        $calendar = $this->daily7Calendar($scope, $viewerTz, $fromYmd, $toYmd);
+        $nonEmpty = 0;
+        foreach ($calendar as $row) {
+            if ((int) ($row['attempts'] ?? 0) > 0) {
+                $nonEmpty++;
+            }
+        }
+        if ($nonEmpty > 1) {
+            return $calendar;
+        }
+
+        // Sparse calendar window — show the latest summary days that Reports already has.
+        [$storeFrom, $storeTo] = $this->summaryDayRange($fromYmd, $toYmd, $viewerTz);
+        // Look far enough back that purged-CDR frozen days still appear (Reports → Summary per Day).
+        $lookbackFrom = (new \DateTimeImmutable($storeTo))->modify('-366 days')->format('Y-m-d');
+        $hist = $this->dailyUsageFromSummary($scope, $lookbackFrom, $storeTo, 7);
+        if ($hist !== []) {
+            return $hist;
+        }
+
+        return $calendar;
+    }
+
+    /**
+     * Seven local calendar days (newest first), filled from summaries then live CDRs.
+     *
+     * @return list<array{day:string,attempts:int,answered:int,minutes:float,cost:string,asr:string}>
+     */
+    private function daily7Calendar(TenantScope $scope, string $viewerTz, string $fromYmd, string $toYmd): array
+    {
+        $days = [];
+        try {
+            $zone = new \DateTimeZone(\Ownswitch\Support\Timezone::normalize($viewerTz));
+            $cursor = \DateTimeImmutable::createFromFormat('!Y-m-d', $fromYmd, $zone)
+                ?: new \DateTimeImmutable('today', $zone);
+            $end = \DateTimeImmutable::createFromFormat('!Y-m-d', $toYmd, $zone) ?: $cursor;
+            while ($cursor <= $end) {
+                $ymd = $cursor->format('Y-m-d');
+                $days[$ymd] = [
+                    'day' => $ymd,
+                    'attempts' => 0,
+                    'answered' => 0,
+                    'minutes' => 0.0,
+                    'cost' => '0',
+                    'asr' => '0',
+                ];
+                $cursor = $cursor->modify('+1 day');
+            }
+        } catch (\Throwable) {
+            return [];
+        }
+
+        [$storeFrom, $storeTo] = $this->summaryDayRange($fromYmd, $toYmd, $viewerTz);
+        foreach ($this->dailyUsageFromSummary($scope, $storeFrom, $storeTo, 14) as $row) {
+            $d = (string) ($row['day'] ?? '');
+            if (isset($days[$d])) {
+                $days[$d] = $row;
+            }
+        }
+
+        $needCdr = false;
+        foreach ($days as $row) {
+            if ((int) ($row['attempts'] ?? 0) === 0) {
+                $needCdr = true;
+                break;
+            }
+        }
+        if ($needCdr && $this->tableExists('cdrs')) {
+            try {
+                [$tw, $tp] = $scope->where('owned', 'c');
+                $since = \Ownswitch\Support\Timezone::localMidnightUtc($fromYmd, $viewerTz);
+                foreach ($this->dailyUsage($tw, $tp, $since, $viewerTz) as $row) {
+                    $d = (string) ($row['day'] ?? '');
+                    if (!isset($days[$d]) || (int) ($days[$d]['attempts'] ?? 0) > 0) {
+                        continue;
+                    }
+                    if ((int) ($row['attempts'] ?? 0) > 0) {
+                        $days[$d] = $row;
+                    }
+                }
+            } catch (\Throwable $e) {
+                error_log('[ownswitch] daily7Calendar cdr: ' . $e->getMessage());
+            }
+        }
+
+        return array_values(array_reverse($days));
+    }
+
+    /**
      * Daily usage from frozen cdr_summary_* (same source as Reports → Summary per Day).
      *
      * @return list<array{day:string,attempts:int,answered:int,minutes:float,cost:string,asr:string}>
      */
-    private function dailyUsageFromSummary(TenantScope $scope, string $fromYmd, string $toYmd): array
+    private function dailyUsageFromSummary(TenantScope $scope, string $fromYmd, string $toYmd, int $limit = 7): array
     {
         try {
             if (!$this->tableExists('cdr_summary_day') && !$this->tableExists('cdr_summary_day_user')) {
@@ -372,6 +472,7 @@ final class DashboardMetricsService
             if (!$this->tableExists($table)) {
                 return [];
             }
+            $limit = max(1, min(31, $limit));
             $st = $this->pdo->prepare(
                 "SELECT s.day AS day,
                     COALESCE(SUM(s.calls),0) AS attempts,
@@ -382,7 +483,7 @@ final class DashboardMetricsService
                  WHERE ({$tenantSql}) AND s.day >= ? AND s.day <= ?
                  GROUP BY s.day
                  ORDER BY s.day DESC
-                 LIMIT 7"
+                 LIMIT {$limit}"
             );
             $st->execute([...$tenantParams, $fromYmd, $toYmd]);
             $out = [];
@@ -403,6 +504,33 @@ final class DashboardMetricsService
             error_log('[ownswitch] dailyUsageFromSummary: ' . $e->getMessage());
             return [];
         }
+    }
+
+    /** Map a viewer-local Y-m-d range onto cdr_summary_* day buckets (rollup TZ).
+     * @return array{0:string,1:string}
+     */
+    private function summaryDayRange(string $fromYmd, string $toYmd, string $viewerTz): array
+    {
+        return \Ownswitch\Support\Timezone::overlappingYmdRange(
+            $fromYmd,
+            $toYmd,
+            $viewerTz,
+            $this->storageTimezone()
+        );
+    }
+
+    private function storageTimezone(): string
+    {
+        try {
+            $st = $this->pdo->prepare('SELECT v FROM cdr_summary_meta WHERE k = ? LIMIT 1');
+            $st->execute(['rollup_tz']);
+            $v = trim((string) ($st->fetchColumn() ?: ''));
+            if ($v !== '') {
+                return \Ownswitch\Support\Timezone::normalize($v);
+            }
+        } catch (\Throwable) {
+        }
+        return \Ownswitch\Support\Timezone::systemDefault();
     }
 
     /**
