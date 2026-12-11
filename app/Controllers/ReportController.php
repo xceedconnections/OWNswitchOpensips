@@ -95,10 +95,11 @@ final class ReportController extends BaseController
             } catch (\Throwable) {
             }
             $msg = sprintf(
-                'Reports rebuilt from live CDRs for %s → %s (%d day(s) written, %d CDR(s) applied). Pending left: %d.',
+                'Reports sync for %s → %s: %d day(s) rewritten from live CDRs, %d skipped (locked or no CDRs — frozen totals kept), %d CDR(s) applied. Pending left: %d.',
                 $from->format('Y-m-d'),
                 $to->format('Y-m-d'),
                 (int) ($res['wrote'] ?? 0),
+                (int) ($res['skipped_frozen'] ?? 0),
                 (int) ($res['applied'] ?? 0),
                 (int) ($res['pending_left'] ?? 0)
             );

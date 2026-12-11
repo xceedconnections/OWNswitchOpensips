@@ -111,15 +111,8 @@ final class CallSummaryService
 
         $viewerTz = Timezone::normalize($tz);
         $storageTz = $this->storageTimezone();
-        // Profile TZ != rollup TZ: day/month buckets must follow the viewer's calendar.
-        if (
-            $viewerTz !== $storageTz
-            && ($meta['bucket'] === 'day' || $meta['bucket'] === 'month')
-            && ($meta['dim'] === null || $meta['dim'] === 'customer' || $meta['dim'] === 'trunk')
-        ) {
-            return $this->runLiveForViewerTz($meta, $scope, $from, $to, $viewerTz);
-        }
-
+        // Always read frozen cdr_summary_* (survive CDR delete). Map viewer calendar → rollup TZ.
+        // Do NOT fall back to live CDRs for day/month reports — that made purged days look empty.
         [$storeFrom, $storeTo] = Timezone::overlappingYmdRange($from, $to, $viewerTz, $storageTz);
 
         $showCost = $scope->isStaff();

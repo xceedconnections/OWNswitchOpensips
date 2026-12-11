@@ -38,6 +38,15 @@ final class CallSummaryRollupService
         $limit = max(100, min(20000, $limit));
         $applied = $this->applyPendingSince($windowMinutes, $limit);
 
+        // Lock yesterday so a later force-rebuild / empty CDR set cannot erase frozen totals.
+        try {
+            $yesterday = (new \DateTimeImmutable('now', new \DateTimeZone($tzName)))
+                ->modify('-1 day')
+                ->format('Y-m-d');
+            $this->lockDay($yesterday);
+        } catch (\Throwable) {
+        }
+
         $this->setMeta('last_rollup_at', gmdate('Y-m-d H:i:s'));
         $this->setMeta('rollup_tz', $tzName);
 
@@ -75,7 +84,8 @@ final class CallSummaryRollupService
         $skipped = 0;
         $days = [];
 
-        // Force: rebuild the selected calendar range from live CDRs so reports match Call history.
+        // Force: rebuild from live CDRs only when the day still has CDRs and is not locked.
+        // Empty/locked days keep frozen summaries (Magnus-style) until admin Wipe Reports.
         if ($force && $from !== null && $to !== null) {
             $tz = new \DateTimeZone($tzName);
             $days = $this->enumerateDays($from->setTimezone($tz), $to->setTimezone($tz));
@@ -84,11 +94,19 @@ final class CallSummaryRollupService
                 $days = array_slice($days, 0, 62);
             }
             foreach ($days as $day) {
+                if ($this->dayLocked($day)) {
+                    $skipped++;
+                    continue;
+                }
                 if ($this->rollupDay($day, $tzName)) {
                     $wrote++;
                     $this->markDayCdrsApplied($day, $tzName);
+                    // Past calendar days stay frozen so a later empty rebuild cannot wipe them.
+                    $today = (new \DateTimeImmutable('now', $tz))->format('Y-m-d');
+                    if ($day < $today) {
+                        $this->lockDay($day);
+                    }
                 } else {
-                    // Still clear stale summary if the day has zero live CDRs now.
                     $skipped++;
                 }
             }
@@ -652,6 +670,11 @@ final class CallSummaryRollupService
 
     private function rollupDay(string $day, string $tzName): bool
     {
+        // Locked days are immutable until Wipe Reports.
+        if ($this->dayLocked($day)) {
+            return false;
+        }
+
         [$fromUtc, $toUtc] = \Ownswitch\Support\Timezone::localDayRangeToUtc($day, $day, $tzName);
 
         $metrics = "COUNT(*) AS calls,
@@ -668,6 +691,12 @@ final class CallSummaryRollupService
         $st->execute([$fromUtc, $toUtc]);
         $tot = $st->fetch(PDO::FETCH_ASSOC) ?: [];
         $calls = (int) ($tot['calls'] ?? 0);
+        // Critical Magnus rule: never wipe frozen summaries when live CDRs are gone.
+        // (Previously DELETE ran before this check and erased report totals after CDR purge.)
+        if ($calls === 0) {
+            return false;
+        }
+
         $p50 = 0.0;
         $p95 = 0.0;
         if ((int) ($tot['pdd_count'] ?? 0) > 0) {
@@ -680,10 +709,6 @@ final class CallSummaryRollupService
         $this->pdo->prepare('DELETE FROM cdr_summary_day_destination WHERE day = ?')->execute([$day]);
         $this->pdo->prepare('DELETE FROM cdr_summary_day_sip WHERE day = ?')->execute([$day]);
         $this->pdo->prepare('DELETE FROM cdr_summary_applied WHERE day = ?')->execute([$day]);
-
-        if ($calls === 0) {
-            return false;
-        }
 
         $answered = (int) ($tot['answered'] ?? 0);
         $this->pdo->prepare(

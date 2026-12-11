@@ -488,8 +488,8 @@ final class CdrSearchService
         if ($ids === []) {
             return 0;
         }
-        // Simple delete only — never re-sync into report summaries.
-        // Whatever cron/ingest already wrote to reports stays until Wipe Reports.
+        // Apply any not-yet-summarized CDRs + lock those days before purge (Magnus-style freeze).
+        $this->freezeSummariesBeforeDelete($ids);
         [$where, $params] = $this->where($scope, []);
         $ph = implode(',', array_fill(0, count($ids), '?'));
         // where() aliases table as c — use subquery for DELETE
@@ -512,6 +512,7 @@ final class CdrSearchService
         if ($ids === []) {
             return 0;
         }
+        $this->freezeSummariesBeforeDelete($ids);
         $ph = implode(',', array_fill(0, count($ids), '?'));
         // Dependents first, then parent rows — no nested scope scan.
         $this->deleteCdrDependents($ids, $ph);
@@ -519,6 +520,17 @@ final class CdrSearchService
         $st->execute($ids);
         $n = $st->rowCount();
         return $n > 0 ? $n : count($ids);
+    }
+
+    /** Ensure CDRs are in report summaries and lock those days before CDR rows disappear. */
+    private function freezeSummariesBeforeDelete(array $ids): void
+    {
+        try {
+            (new \Ownswitch\Services\Reports\CallSummaryRollupService($this->pdo))
+                ->freezeDaysForCdrIds($ids);
+        } catch (\Throwable $e) {
+            error_log('[ownswitch] freeze summaries before CDR delete: ' . $e->getMessage());
+        }
     }
 
     /** @param list<int> $ids */

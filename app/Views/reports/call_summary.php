@@ -43,7 +43,7 @@ $basePath = '/reports/' . $slug;
             <input type="hidden" name="to" value="<?= e($to) ?>">
             <input type="hidden" name="back" value="<?= e('/reports/' . $slug . '?from=' . urlencode($from) . '&to=' . urlencode($to)) ?>">
             <button type="submit" class="btn btn-outline-primary btn-sm" data-once
-                    data-confirm="Rebuild report summaries from live Call History for <?= e($from) ?> → <?= e($to) ?>? This replaces stored totals for those days.">
+                    data-confirm="Sync report summaries from live Call History for <?= e($from) ?> → <?= e($to) ?>? Days with CDRs are rewritten; days with no CDRs (or locked after CDR delete) keep their frozen totals. Only Wipe Reports clears summaries.">
                 <i class="bi bi-arrow-repeat me-1"></i>Sync from CDRs
             </button>
         </form>
