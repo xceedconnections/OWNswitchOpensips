@@ -207,7 +207,18 @@ final class PaymentController extends BaseController
     {
         $o = [];
         foreach ((new CustomerRepository($this->db()))->all($this->scope($r), [], 500, 'name') as $c) {
-            $o[$c['id']] = "{$c['name']} ({$c['code']})";
+            // Portal Users only — never SIP usernames / codes in the payments picker.
+            $label = trim((string) ($c['company_name'] ?? ''));
+            if ($label === '') {
+                $label = trim((string) ($c['full_name'] ?? ''));
+            }
+            if ($label === '') {
+                $label = trim((string) ($c['name'] ?? ''));
+            }
+            if ($label === '') {
+                $label = 'User #' . (string) ($c['id'] ?? '');
+            }
+            $o[$c['id']] = $label;
         }
         return $o;
     }

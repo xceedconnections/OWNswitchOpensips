@@ -34,6 +34,7 @@ final class DashboardMetricsService
             'moneyToday' => ['buy' => '0', 'sell' => '0', 'profit' => '0'],
             'moneyWeek' => ['buy' => '0', 'sell' => '0', 'profit' => '0'],
             'moneyMonth' => ['buy' => '0', 'sell' => '0', 'profit' => '0'],
+            'attention' => [],
         ];
     }
 
@@ -69,9 +70,11 @@ final class DashboardMetricsService
             'window60' => self::empty()['window60'],
             'today' => self::empty()['today'],
             'trunk_groups' => $this->trunkGroupCount($scope),
+            'attention' => [],
         ];
         try {
             if (!$this->tableExists('cdrs')) {
+                $out['attention'] = $this->buildAttention($scope, []);
                 return $out;
             }
             [$tw, $tp] = $scope->where('owned', 'c');
@@ -82,10 +85,207 @@ final class DashboardMetricsService
             $window60['last_min'] = $this->countAttempts($tw, $tp, gmdate('Y-m-d H:i:s', time() - 60));
             $out['window60'] = $window60;
             $out['today'] = $this->aggregate($tw, $tp, $todayStart);
+            $out['attention'] = $this->buildAttention($scope, $window60);
         } catch (\Throwable $e) {
             error_log('[ownswitch] dashboard kpis: ' . $e->getMessage());
         }
         return $out;
+    }
+
+    /**
+     * Red attention items for the admin “Calls flowing” banner.
+     * - Low ASR (last 1h) for any user with meaningful traffic
+     * - Live caller whose available balance is under 10
+     *
+     * @param array<string,mixed> $window60
+     * @return list<array{kind:string,level:string,title:string,body:string,href:string}>
+     */
+    public function buildAttention(TenantScope $scope, array $window60 = []): array
+    {
+        $items = [];
+        try {
+            foreach ($this->lowAsrUsers($scope) as $row) {
+                $items[] = [
+                    'kind' => 'asr',
+                    'level' => 'critical',
+                    'title' => 'Low ASR · ' . $row['name'],
+                    'body' => $row['asr'] . '% answered (' . $row['answered'] . '/' . $row['attempts'] . ') in the last hour',
+                    'href' => '/reports/summary-day-user',
+                ];
+            }
+            foreach ($this->lowBalanceLiveCallers($scope) as $row) {
+                $items[] = [
+                    'kind' => 'balance',
+                    'level' => 'critical',
+                    'title' => 'Low balance · ' . $row['name'],
+                    'body' => 'On a live call with available balance '
+                        . \Ownswitch\Services\Billing\RatingService::round($row['available'], 2)
+                        . ' (under 10)',
+                    'href' => '/billing/refill',
+                ];
+            }
+        } catch (\Throwable $e) {
+            error_log('[ownswitch] dashboard attention: ' . $e->getMessage());
+        }
+        return array_slice($items, 0, 8);
+    }
+
+    /**
+     * Users with ≥5 attempts in 60 min and ASR under 30%.
+     *
+     * @return list<array{id:int,name:string,attempts:int,answered:int,asr:string}>
+     */
+    private function lowAsrUsers(TenantScope $scope): array
+    {
+        if (!$this->tableExists('cdrs') || !$this->tableExists('customers')) {
+            return [];
+        }
+        [$cw, $cp] = $scope->where('customer', 'cu');
+        $since = gmdate('Y-m-d H:i:s', time() - 3600);
+        $sql = "SELECT cu.id, cu.name,
+                       COUNT(*) AS attempts,
+                       SUM(CASE WHEN c.disposition = 'ANSWERED' AND c.duration_actual > 0 THEN 1 ELSE 0 END) AS answered
+                FROM cdrs c
+                INNER JOIN customers cu ON cu.id = c.customer_id
+                WHERE c.setup_at >= ? AND c.customer_id IS NOT NULL AND ({$cw})
+                GROUP BY cu.id, cu.name
+                HAVING attempts >= 5
+                ORDER BY answered / attempts ASC, attempts DESC
+                LIMIT 12";
+        $st = $this->pdo->prepare($sql);
+        $st->execute(array_merge([$since], $cp));
+        $out = [];
+        foreach ($st->fetchAll(PDO::FETCH_ASSOC) ?: [] as $r) {
+            $attempts = (int) ($r['attempts'] ?? 0);
+            $answered = (int) ($r['answered'] ?? 0);
+            $stats = AsrAcdService::compute($attempts, $answered, 0);
+            if ((float) $stats['asr'] >= 30.0) {
+                continue;
+            }
+            $out[] = [
+                'id' => (int) $r['id'],
+                'name' => (string) $r['name'],
+                'attempts' => $attempts,
+                'answered' => $answered,
+                'asr' => $stats['asr'],
+            ];
+        }
+        return $out;
+    }
+
+    /**
+     * Live dialog SIP users whose customer available credit is under 10 (prepaid).
+     *
+     * @return list<array{id:int,name:string,available:string}>
+     */
+    private function lowBalanceLiveCallers(TenantScope $scope): array
+    {
+        if (!$this->tableExists('sip_accounts') || !$this->tableExists('customers') || !$this->tableExists('balances')) {
+            return [];
+        }
+        $usernames = $this->liveSipUsernames();
+        if ($usernames === []) {
+            return [];
+        }
+        $ph = implode(',', array_fill(0, count($usernames), '?'));
+        [$cw, $cp] = $scope->where('customer', 'cu');
+        $sql = "SELECT cu.id, cu.name, cu.billing_mode, cu.credit_limit,
+                       COALESCE(b.balance, 0) AS balance, COALESCE(b.reserved, 0) AS reserved
+                FROM sip_accounts s
+                INNER JOIN customers cu ON cu.id = s.customer_id
+                LEFT JOIN balances b ON b.customer_id = cu.id
+                WHERE s.username IN ({$ph}) AND ({$cw})
+                GROUP BY cu.id, cu.name, cu.billing_mode, cu.credit_limit, b.balance, b.reserved
+                LIMIT 40";
+        $st = $this->pdo->prepare($sql);
+        $st->execute(array_merge($usernames, $cp));
+        $out = [];
+        $seen = [];
+        foreach ($st->fetchAll(PDO::FETCH_ASSOC) ?: [] as $r) {
+            $id = (int) $r['id'];
+            if (isset($seen[$id])) {
+                continue;
+            }
+            $mode = strtolower(trim((string) ($r['billing_mode'] ?? 'prepaid')));
+            if ($mode === 'postpaid') {
+                continue;
+            }
+            $avail = bcadd(
+                bcsub((string) ($r['balance'] ?? '0'), (string) ($r['reserved'] ?? '0'), 6),
+                (string) ($r['credit_limit'] ?? '0'),
+                6
+            );
+            if (bccomp($avail, '10', 6) >= 0) {
+                continue;
+            }
+            $seen[$id] = true;
+            $out[] = [
+                'id' => $id,
+                'name' => (string) $r['name'],
+                'available' => $avail,
+            ];
+        }
+        return $out;
+    }
+
+    /** @return list<string> */
+    private function liveSipUsernames(): array
+    {
+        try {
+            $prov = \Ownswitch\Integrations\OpenSIPS\OpensipsProvisioner::fromConfig();
+            if (!$prov->enabled()) {
+                return [];
+            }
+            $names = [];
+            foreach ($prov->listDialogs() as $d) {
+                if (!is_array($d)) {
+                    continue;
+                }
+                $u = $this->dialogSipUsername($d);
+                if ($u !== '') {
+                    $names[strtolower($u)] = $u;
+                }
+            }
+            return array_values($names);
+        } catch (\Throwable $e) {
+            error_log('[ownswitch] live sip usernames: ' . $e->getMessage());
+            return [];
+        }
+    }
+
+    /** @param array<string,mixed> $d */
+    private function dialogSipUsername(array $d): string
+    {
+        $vals = $d['values'] ?? $d['context']['values'] ?? null;
+        if (is_array($vals)) {
+            foreach ($vals as $item) {
+                if (!is_array($item)) {
+                    continue;
+                }
+                if (isset($item['os_src']) && is_scalar($item['os_src'])) {
+                    $u = trim((string) $item['os_src']);
+                    if ($u !== '' && !preg_match('/^[+]?[0-9]{8,30}$/', $u)) {
+                        return $u;
+                    }
+                }
+            }
+        }
+        foreach (['os_src', 'from_user', 'caller'] as $k) {
+            if (!empty($d[$k]) && is_scalar($d[$k])) {
+                $u = trim((string) $d[$k]);
+                if ($u !== '' && !preg_match('/^[+]?[0-9]{8,30}$/', $u)) {
+                    return $u;
+                }
+            }
+        }
+        $from = (string) ($d['from_uri'] ?? $d['From'] ?? $d['from'] ?? '');
+        if ($from !== '' && preg_match('#sip:([^@;>/]+)#i', $from, $m)) {
+            $u = trim($m[1]);
+            if ($u !== '' && !preg_match('/^[+]?[0-9]{8,30}$/', $u)) {
+                return $u;
+            }
+        }
+        return '';
     }
 
     /**

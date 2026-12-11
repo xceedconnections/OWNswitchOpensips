@@ -2,11 +2,13 @@
 /** @var array $metrics @var array $counts */
 $w = $metrics['window60'] ?? [];
 $t = $metrics['today'] ?? [];
+$attention = is_array($metrics['attention'] ?? null) ? $metrics['attention'] : [];
 $acdFmt = static function (string $acd): string {
     $s = (int) round((float) $acd);
     return sprintf('%d:%02d', intdiv($s, 60), $s % 60);
 };
 $flowing = ((int) ($w['attempts'] ?? 0)) > 0;
+$needsAttention = $attention !== [];
 $routeAsr = (float) ($w['asr'] ?? 0);
 $routeAttempts = (int) ($w['attempts'] ?? 0);
 if ($routeAttempts === 0) {
@@ -19,11 +21,16 @@ if ($routeAttempts === 0) {
     $routePill = 'Healthy';
 }
 ?>
-<div class="os-banner">
+<div class="os-banner<?= $needsAttention ? ' os-banner--attention' : ($flowing ? ' os-banner--flowing' : '') ?>">
     <div>
         <div class="os-banner-title">
-            <span class="os-dot <?= $flowing ? 'os-dot-ok' : '' ?>" style="<?= $flowing ? '' : 'background:#c9a227' ?>"></span>
-            <?= $flowing ? 'Calls flowing' : 'Quiet right now' ?>
+            <?php if ($needsAttention): ?>
+                <span class="os-dot os-dot-danger"></span>
+                Attention needed
+            <?php else: ?>
+                <span class="os-dot <?= $flowing ? 'os-dot-ok' : '' ?>" style="<?= $flowing ? '' : 'background:#c9a227' ?>"></span>
+                <?= $flowing ? 'Calls flowing' : 'Quiet right now' ?>
+            <?php endif; ?>
         </div>
         <div class="small text-muted mt-1">
             <?= e(number_format((int) ($w['attempts'] ?? 0))) ?> attempts in 60 min ·
@@ -41,6 +48,28 @@ if ($routeAttempts === 0) {
         <a class="btn btn-outline-secondary btn-sm" href="<?= e(url('/system/status')) ?>">System status</a>
     <?php endif; ?>
 </div>
+
+<?php if ($needsAttention): ?>
+<div class="os-attention-window mb-3" role="region" aria-label="Attention needed">
+    <div class="os-attention-window-h">
+        <span class="os-attention-window-title"><i class="bi bi-exclamation-triangle-fill me-1"></i>Attention needed</span>
+        <span class="os-attention-window-count"><?= e((string) count($attention)) ?></span>
+    </div>
+    <div class="os-attention-window-list">
+        <?php foreach ($attention as $item): ?>
+            <div class="os-attention-item">
+                <div class="os-attention-item-main">
+                    <div class="os-attention-item-title"><?= e((string) ($item['title'] ?? '')) ?></div>
+                    <div class="os-attention-item-body"><?= e((string) ($item['body'] ?? '')) ?></div>
+                </div>
+                <?php if (!empty($item['href'])): ?>
+                    <a class="btn btn-sm btn-outline-danger" href="<?= e(url((string) $item['href'])) ?>">Open</a>
+                <?php endif; ?>
+            </div>
+        <?php endforeach; ?>
+    </div>
+</div>
+<?php endif; ?>
 
 <?php if (feature_on('dash.admin.kpis')): ?>
 <div class="os-dash-grid os-dash-kpis mb-3">

@@ -240,10 +240,11 @@ $listIcons = [
     '/sip-users' => 'telephone-outbound',
 ];
 $listIcon = $listIcons[$base] ?? 'table';
+// Portal blue accent for all list hubs (trunks / users / rates).
 $listTone = match ($base) {
-    '/trunks', '/providers', '/trunk-groups' => 'route',
-    '/rate-plans', '/plan-prefixes', '/tariffs', '/provider-rates', '/prefixes', '/area-codes' => 'billing',
-    '/users', '/sip-users' => 'people',
+    '/trunks', '/providers', '/trunk-groups',
+    '/rate-plans', '/plan-prefixes', '/tariffs', '/provider-rates', '/prefixes', '/area-codes',
+    '/users', '/sip-users' => 'billing',
     default => 'default',
 };
 ?>

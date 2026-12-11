@@ -235,7 +235,21 @@ final class BillingController extends BaseController
     {
         $o = [];
         foreach ((new CustomerRepository($this->db()))->all($this->scope($r), [], 500, 'name') as $c) {
-            $o[$c['id']] = "{$c['name']} ({$c['code']}, {$c['billing_mode']}, {$c['currency']})";
+            // Portal Users only — omit SIP-looking codes from the picker label.
+            $label = trim((string) ($c['company_name'] ?? ''));
+            if ($label === '') {
+                $label = trim((string) ($c['full_name'] ?? ''));
+            }
+            if ($label === '') {
+                $label = trim((string) ($c['name'] ?? ''));
+            }
+            if ($label === '') {
+                $label = 'User #' . (string) ($c['id'] ?? '');
+            }
+            $mode = (string) ($c['billing_mode'] ?? '');
+            $cur = (string) ($c['currency'] ?? '');
+            $bits = array_values(array_filter([$mode, $cur], static fn ($v) => $v !== ''));
+            $o[$c['id']] = $bits === [] ? $label : ($label . ' (' . implode(', ', $bits) . ')');
         }
         return $o;
     }

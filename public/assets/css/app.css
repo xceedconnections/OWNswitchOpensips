@@ -470,6 +470,67 @@ html:not(.os-sidebar-hidden) .os-nav-burger { display: none; }
   background: #94a3b8;
 }
 .os-dot-ok { background: var(--os-ok); box-shadow: 0 0 0 3px rgba(31,157,106,.18); }
+.os-dot-danger { background: var(--os-danger); box-shadow: 0 0 0 3px rgba(220, 38, 38, .22); }
+.os-banner--attention {
+  background: linear-gradient(135deg, #fdeceb 0%, #fff5f5 55%, var(--os-card) 100%);
+  border-color: #f3b4b0;
+}
+.os-banner--attention .os-banner-title { color: #b42318; }
+html[data-theme="dark"] .os-banner--attention {
+  background: linear-gradient(135deg, rgba(220, 38, 38, .22) 0%, #152033 60%, var(--os-card) 100%);
+  border-color: rgba(220, 38, 38, .45);
+}
+html[data-theme="dark"] .os-banner--attention .os-banner-title { color: #fca5a5; }
+.os-attention-window {
+  border: 1px solid #f3b4b0;
+  border-radius: 14px;
+  background: linear-gradient(180deg, #fff7f7 0%, var(--os-card) 100%);
+  box-shadow: 0 10px 28px rgba(220, 38, 38, .08);
+  overflow: hidden;
+}
+html[data-theme="dark"] .os-attention-window {
+  border-color: rgba(220, 38, 38, .4);
+  background: linear-gradient(180deg, rgba(220, 38, 38, .14) 0%, var(--os-card) 100%);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, .28);
+}
+.os-attention-window-h {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+  padding: .7rem 1rem;
+  border-bottom: 1px solid #f3b4b0;
+  background: rgba(220, 38, 38, .06);
+}
+html[data-theme="dark"] .os-attention-window-h { border-bottom-color: rgba(220, 38, 38, .35); }
+.os-attention-window-title {
+  font-weight: 700;
+  color: #b42318;
+  letter-spacing: -.01em;
+}
+html[data-theme="dark"] .os-attention-window-title { color: #fca5a5; }
+.os-attention-window-count {
+  min-width: 1.5rem;
+  padding: .1rem .45rem;
+  border-radius: 999px;
+  font-size: .75rem;
+  font-weight: 700;
+  color: #fff;
+  background: var(--os-danger);
+  text-align: center;
+}
+.os-attention-window-list { display: grid; gap: 0; }
+.os-attention-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .85rem;
+  padding: .75rem 1rem;
+  border-bottom: 1px solid color-mix(in srgb, #f3b4b0 55%, transparent);
+}
+.os-attention-item:last-child { border-bottom: 0; }
+.os-attention-item-title { font-weight: 700; color: var(--os-ink); }
+.os-attention-item-body { font-size: .82rem; color: var(--os-muted); margin-top: .15rem; }
 .os-avatar-btn {
   border: 0; background: transparent; padding: 0;
   display: inline-flex; align-items: center;

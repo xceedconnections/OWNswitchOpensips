@@ -11,7 +11,7 @@ $isProvider = $target === 'provider';
 $method = (string) ($values['method'] ?? 'bank');
 $bankAccountId = (string) ($values['bank_account_id'] ?? '');
 ?>
-<div class="os-list-suite" data-list-base="/billing/refill" data-list-tone="finance">
+<div class="os-list-suite" data-list-base="/billing/refill" data-list-tone="billing">
 <div class="os-page-head os-list-head">
     <div class="os-list-head-main">
         <span class="os-list-glyph" aria-hidden="true"><i class="bi bi-wallet2"></i></span>

@@ -6,7 +6,7 @@ $sort = is_string($query['sort'] ?? null) ? (string) $query['sort'] : 'created_a
 $dir = strtolower((string) ($query['dir'] ?? 'desc')) === 'asc' ? 'asc' : 'desc';
 $basePath = '/payments';
 ?>
-<div class="os-list-suite" data-list-base="/payments" data-list-tone="finance">
+<div class="os-list-suite" data-list-base="/payments" data-list-tone="billing">
 <div class="os-page-head os-list-head">
     <div class="os-list-head-main">
         <span class="os-list-glyph" aria-hidden="true"><i class="bi bi-cash-stack"></i></span>
@@ -66,7 +66,7 @@ $basePath = '/payments';
             <tr>
                 <td class="os-mono"><?= e(substr((string) $row['created_at'], 0, 19)) ?></td>
                 <?php if (!$isCustomer): ?>
-                    <td><?= e((string) $row['customer_name']) ?> <span class="text-muted os-mono"><?= e((string) $row['customer_code']) ?></span></td>
+                    <td><?= e((string) $row['customer_name']) ?></td>
                 <?php endif; ?>
                 <td><?php
                     $pm = (string) ($row['payment_method'] ?? '—');
