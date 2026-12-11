@@ -60,6 +60,8 @@ modparam("rr", "append_fromtag", 1)
 
 loadmodule "maxfwd.so"
 loadmodule "sipmsgops.so"
+# search_body / subst_body for WebRTC SDP cleanup (rtcp-mux inject, strip mid leftovers)
+loadmodule "textops.so"
 # uri.so removed in OpenSIPS 3.x (helpers live in sipmsgops)
 # async(sleep(...)) for Delayed Bye hold — bundled with opensips base package
 loadmodule "cfgutils.so"
@@ -233,7 +235,7 @@ route {
 			# WebRTC dialer is bridged via rtpengine (WebRTC↔RTP). Skip only pure direct UDP.
 			if (is_method("INVITE|ACK|BYE|UPDATE|PRACK") && $avp(os_media) != "direct") {
 				if ($dlg_val(os_webrtc) == "1") {
-					rtpengine_manage("replace-session-connection replace-origin ICE=force DTLS=passive RTP/SAVPF");
+					rtpengine_manage("replace-session-connection replace-origin ICE=force DTLS=passive SDES-off UDP/TLS/RTP/SAVPF");
 				} else if ($avp(os_media) == "record") {
 					rtpengine_manage("replace-session-connection replace-origin ICE=remove record-call=yes recording-label=$ci");
 				} else {
@@ -535,7 +537,7 @@ route[delayed_bye_resume] {
 	xlog("L_INFO", "delayed_bye resume relaying BYE ci=$ci\n");
 	if (is_method("BYE") && $avp(os_media) != "direct") {
 		if ($dlg_val(os_webrtc) == "1") {
-			rtpengine_manage("replace-session-connection replace-origin ICE=force DTLS=passive RTP/SAVPF");
+			rtpengine_manage("replace-session-connection replace-origin ICE=force DTLS=passive SDES-off UDP/TLS/RTP/SAVPF");
 		} else {
 			rtpengine_manage();
 		}
@@ -607,13 +609,17 @@ route[inbound_from_carrier_deliver] {
 # Direct = skip RTPengine; Relay = rtpengine_manage(); Record = rtpengine + recording
 # dtmf_pass=0/no → strip telephone-event so RFC2833 DTMF is not negotiated
 route[apply_media] {
-	# Webphone (ws/wss): always bridge via rtpengine — browsers send ICE/DTLS/SAVPF which
-	# PSTN trunks reject. Policy still honored: record → record-call; direct/relay → bridge only.
-	# (True peer-to-peer "direct" is impossible browser↔carrier; bridge keeps calls connecting.)
+	# Webphone (ws/wss) OR WebRTC SDP: always bridge via rtpengine — browsers send
+	# ICE/DTLS/SAVPF which PSTN trunks reject. Policy still honored: record → record-call;
+	# direct/relay → bridge only. (True P2P browser↔carrier is impossible.)
 	$var(is_webphone) = 0;
 	if ($socket_in(proto) == "ws" || $socket_in(proto) == "wss") {
 		$var(is_webphone) = 1;
 	} else if ($(ru{uri.transport}) == "ws" || $(ru{uri.transport}) == "wss") {
+		$var(is_webphone) = 1;
+	} else if (has_body("application/sdp") && search_body("a=fingerprint:")) {
+		$var(is_webphone) = 1;
+	} else if (has_body("application/sdp") && search_body("a=ice-ufrag:")) {
 		$var(is_webphone) = 1;
 	}
 	if ($var(is_webphone) == 1) {
@@ -625,14 +631,18 @@ route[apply_media] {
 		$dlg_val(os_media_req) = $var(req_media);
 		# Mid-dialog / reply must keep engaging rtpengine (not "direct")
 		$avp(os_media) = "relay";
+		# Offer→PSTN: plain RTP/AVP, no DTLS/ICE; demux RTCP so carriers do not see a=rtcp-mux.
+		# DTLS=off (not DTLS=remove). Cleanup strips mid/end-of-candidates leftovers.
 		if ($var(req_media) == "record") {
 			$avp(os_media) = "record";
-			xlog("L_INFO", "media WebRTC bridge+record proto_in=$socket_in(proto) user=$fU\n");
-			rtpengine_manage("replace-session-connection replace-origin ICE=remove DTLS=remove RTP/AVP record-call=yes recording-label=$ci");
+			xlog("L_NOTICE", "media WebRTC bridge+record proto_in=$socket_in(proto) user=$fU\n");
+			rtpengine_manage("replace-session-connection replace-origin ICE=remove DTLS=off RTP/AVP RTCP-mux-demux record-call=yes recording-label=$ci");
+			route(webrtc_offer_cleanup);
 			return;
 		}
-		xlog("L_INFO", "media WebRTC bridge req=$var(req_media) proto_in=$socket_in(proto) user=$fU\n");
-		rtpengine_manage("replace-session-connection replace-origin ICE=remove DTLS=remove RTP/AVP");
+		xlog("L_NOTICE", "media WebRTC bridge req=$var(req_media) proto_in=$socket_in(proto) user=$fU\n");
+		rtpengine_manage("replace-session-connection replace-origin ICE=remove DTLS=off RTP/AVP RTCP-mux-demux");
+		route(webrtc_offer_cleanup);
 		return;
 	}
 	$var(dtmf_flags) = "";
@@ -653,6 +663,30 @@ route[apply_media] {
 		return;
 	}
 	rtpengine_manage("replace-session-connection replace-origin ICE=remove");
+}
+
+# Strip WebRTC leftovers from the PSTN-facing offer after rtpengine rewrite.
+route[webrtc_offer_cleanup] {
+	if (!has_body("application/sdp")) {
+		return;
+	}
+	subst_body("/a=end-of-candidates[^\r\n]*[\r\n]//g");
+	subst_body("/a=mid:[^\r\n]*[\r\n]//g");
+	subst_body("/a=group:[^\r\n]*[\r\n]//g");
+	subst_body("/a=msid-semantic:[^\r\n]*[\r\n]//g");
+	subst_body("/a=msid:[^\r\n]*[\r\n]//g");
+}
+
+# Ensure browser answer SDP is Chrome/JsSIP-safe (rtcp-mux required when offer had BUNDLE).
+route[webrtc_answer_fixup] {
+	if (!has_body("application/sdp")) {
+		return;
+	}
+	if (!search_body("a=rtcp-mux")) {
+		subst_body("/(m=audio [^\r\n]+[\r\n])/\1a=rtcp-mux\r\n/");
+	}
+	# Prefer DTLS profile browsers expect
+	subst_body("/m=audio ([0-9]+) RTP\/SAVPF/m=audio \1 UDP\/TLS\/RTP\/SAVPF/");
 }
 
 # SIP-user CallerID policy (before trunk From override):
@@ -1182,12 +1216,17 @@ route[relay] {
 }
 
 onreply_route[handle_reply] {
-	if (!has_body("application/sdp") || $avp(os_media) == "direct") {
+	# WebRTC always needs answer rewrite even if portal media_policy was "direct"
+	if ($dlg_val(os_webrtc) == "1") {
+		if (!has_body("application/sdp")) {
+			return;
+		}
+		# Carrier RTP → browser WebRTC (UDP/TLS/RTP/SAVPF + ICE + DTLS)
+		rtpengine_manage("replace-session-connection replace-origin ICE=force DTLS=passive SDES-off UDP/TLS/RTP/SAVPF");
+		route(webrtc_answer_fixup);
 		return;
 	}
-	# WebRTC dialer: convert carrier RTP answer back to ICE/DTLS for the browser
-	if ($dlg_val(os_webrtc) == "1") {
-		rtpengine_manage("replace-session-connection replace-origin ICE=force DTLS=passive RTP/SAVPF");
+	if (!has_body("application/sdp") || $avp(os_media) == "direct") {
 		return;
 	}
 	rtpengine_manage("replace-session-connection replace-origin ICE=remove");
