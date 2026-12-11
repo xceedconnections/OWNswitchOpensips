@@ -187,7 +187,16 @@ $filterQs = http_build_query(array_filter([
         <tbody>
         <?php foreach ($calls as $c):
             $sip = (string) ($c['sip_user'] ?? '');
-            $fromDisp = (string) (($c['from_user'] !== '' ? $c['from_user'] : $c['from']) ?? '');
+            // Prefer presented CallerID (os_cli / display_name / webphone), not SIP username in From
+            $cli = trim((string) ($c['caller_id'] ?? ''));
+            $fu = (string) (($c['from_user'] !== '' ? $c['from_user'] : $c['from']) ?? '');
+            if ($cli !== '' && preg_match('/^[+0-9]{3,30}$/', $cli)) {
+                $fromDisp = $cli;
+            } elseif ($fu !== '' && preg_match('/^[+0-9]{3,30}$/', $fu)) {
+                $fromDisp = $fu;
+            } else {
+                $fromDisp = $cli !== '' ? $cli : $fu;
+            }
             $toDisp = (string) (($c['to_user'] !== '' ? $c['to_user'] : $c['to']) ?? '');
             $isLab = !empty($c['is_lab']);
             $callId = (string) ($c['callid'] ?? '');

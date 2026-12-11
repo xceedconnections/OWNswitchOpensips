@@ -886,6 +886,10 @@ final class CallsOnlineController extends BaseController
                 $callerId = '';
             }
         }
+        // Live Calls "From" column should show CLI digits, not the SIP auth username
+        if ($callerId !== '' && preg_match('/^[+0-9]{3,30}$/', $callerId)) {
+            $fromUser = $callerId;
+        }
         $dlg = OpensipsProvisioner::extractDialogId($d);
         $fromTag = (string) ($d['from_tag'] ?? $d['caller_tag'] ?? $d['ftag'] ?? $d['fromtag'] ?? '');
         $callid = (string) ($d['callid'] ?? $d['Call-ID'] ?? $d['call_id'] ?? $d['CallId'] ?? $d['ci'] ?? '');

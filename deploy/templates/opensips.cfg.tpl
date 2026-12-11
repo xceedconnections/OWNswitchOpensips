@@ -230,9 +230,11 @@ route {
 			if (is_method("BYE")) {
 				route(delayed_bye_hold);
 			}
-			# Webphone is always direct — never run rtpengine mid-dialog (keeps agent media IP).
-			if (is_method("INVITE|ACK|BYE|UPDATE|PRACK") && $dlg_val(os_webrtc) != "1" && $avp(os_media) != "direct") {
-				if ($avp(os_media) == "record") {
+			# WebRTC dialer is bridged via rtpengine (WebRTC↔RTP). Skip only pure direct UDP.
+			if (is_method("INVITE|ACK|BYE|UPDATE|PRACK") && $avp(os_media) != "direct") {
+				if ($dlg_val(os_webrtc) == "1") {
+					rtpengine_manage("replace-session-connection replace-origin ICE=force DTLS=passive RTP/SAVPF");
+				} else if ($avp(os_media) == "record") {
 					rtpengine_manage("replace-session-connection replace-origin ICE=remove record-call=yes recording-label=$ci");
 				} else {
 					rtpengine_manage();
@@ -529,8 +531,12 @@ route[delayed_bye_hold] {
 
 route[delayed_bye_resume] {
 	xlog("L_INFO", "delayed_bye resume relaying BYE ci=$ci\n");
-	if (is_method("BYE") && $dlg_val(os_webrtc) != "1" && $avp(os_media) != "direct") {
-		rtpengine_manage();
+	if (is_method("BYE") && $avp(os_media) != "direct") {
+		if ($dlg_val(os_webrtc) == "1") {
+			rtpengine_manage("replace-session-connection replace-origin ICE=force DTLS=passive RTP/SAVPF");
+		} else {
+			rtpengine_manage();
+		}
 	}
 	route(relay);
 }
@@ -599,8 +605,9 @@ route[inbound_from_carrier_deliver] {
 # Direct = skip RTPengine; Relay = rtpengine_manage(); Record = rtpengine + recording
 # dtmf_pass=0/no → strip telephone-event so RFC2833 DTMF is not negotiated
 route[apply_media] {
-	# Webphone (ws/wss in or out): ALWAYS direct.
-	# Keep browser/agent ICE + media IPs -- never rewrite SDP through switch/rtpengine.
+	# Webphone (ws/wss): bridge via rtpengine — browsers send ICE/DTLS/SAVPF which
+	# PSTN trunks (Infobip etc.) reject. Offer toward carrier is plain RTP/AVP;
+	# answer back to the browser is WebRTC again (handle_reply / mid-dialog).
 	$var(is_webphone) = 0;
 	if ($socket_in(proto) == "ws" || $socket_in(proto) == "wss") {
 		$var(is_webphone) = 1;
@@ -608,9 +615,10 @@ route[apply_media] {
 		$var(is_webphone) = 1;
 	}
 	if ($var(is_webphone) == 1) {
-		$avp(os_media) = "direct";
 		$dlg_val(os_webrtc) = "1";
-		xlog("L_INFO", "media WebRTC direct proto_in=$socket_in(proto) ru=$ru user=$fU (agent media IP, no rtpengine)\n");
+		$avp(os_media) = "relay";
+		xlog("L_INFO", "media WebRTC bridge proto_in=$socket_in(proto) ru=$ru user=$fU (rtpengine WebRTC↔RTP)\n");
+		rtpengine_manage("replace-session-connection replace-origin ICE=remove DTLS=remove RTP/AVP");
 		return;
 	}
 	$var(dtmf_flags) = "";
@@ -1131,10 +1139,15 @@ route[relay] {
 }
 
 onreply_route[handle_reply] {
-	# Webphone direct: leave SDP untouched (agent media IP stays; no switch/rtpengine IP).
-	if (has_body("application/sdp") && $dlg_val(os_webrtc) != "1" && $avp(os_media) != "direct") {
-		rtpengine_manage("replace-session-connection replace-origin ICE=remove");
+	if (!has_body("application/sdp") || $avp(os_media) == "direct") {
+		return;
 	}
+	# WebRTC dialer: convert carrier RTP answer back to ICE/DTLS for the browser
+	if ($dlg_val(os_webrtc) == "1") {
+		rtpengine_manage("replace-session-connection replace-origin ICE=force DTLS=passive RTP/SAVPF");
+		return;
+	}
+	rtpengine_manage("replace-session-connection replace-origin ICE=remove");
 }
 
 failure_route[carrier_failover] {
