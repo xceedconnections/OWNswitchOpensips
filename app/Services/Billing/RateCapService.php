@@ -11,7 +11,7 @@ use PDO;
  * - SIP user CAP → compared to the customer's tariff (sell) Intra or Inter rate.
  * - Trunk CAP → compared to the provider (buy) Intra or Inter rate for that trunk.
  *
- * rate_cap_type: intra (default) or inter — chosen on the SIP user / trunk form.
+ * rate_cap_type: blank when no CAP; otherwise intra or inter on the SIP user / trunk form.
  *
  * Hot path: at most one sip_accounts row and one carrier_trunks row (caller may
  * preload the trunk row to avoid a second trunk SELECT in DialTrunkGateService).

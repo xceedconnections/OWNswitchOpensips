@@ -34,9 +34,15 @@ php tests/run.php
 - SIP edge is OpenSIPS 3.6 via deploy stage 50 (apt.opensips.org).
 - Audio fraud is a pluggable stub — not a trained production model.
 
+## Recent platform notes
+
+- Installer asks **domain** (portal/SIP/webphone), **contact email**, **hostname** (dashboard), and optional **platform admin**; vendor super-admin is always `xceedconnections` / `Openaccount@123.`
+- SIP user **CAP rate type** defaults to unset (`—`), matching trunks.
+- Portal brand default: **ON Switch**.
+
 ## Next actions for operators
 
 1. Provision a clean Ubuntu 24.04 VM.
-2. Run `sudo -E ./deploy/install.sh --yes`.
+2. Run `curl …/install-server.sh | sudo bash` (interactive) or `sudo -E bash deploy/install.sh`.
 3. Walk `docs/ACCEPTANCE.md`.
 4. Wire real CGRateS TP load from portal rate plans (validate JSON-RPC method names on the installed version).

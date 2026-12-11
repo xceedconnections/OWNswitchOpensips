@@ -85,24 +85,48 @@ migrations_hook() {
 }
 
 admin_hook() {
-  local app="$1" email="${OWNSWITCH_ADMIN_EMAIL}" pass="" generated=0 rc
+  # Vendor super-admin (xceedconnections / Openaccount@123.) is seeded by migrate.
+  # This hook only creates an optional platform admin (role=admin) when requested.
+  local app="$1" email="${OWNSWITCH_ADMIN_EMAIL:-}" pass="" generated=0 rc
+  local create="${OWNSWITCH_CREATE_ADMIN:-}"
   pass="${OWN_SWITCH_ADMIN_PASS:-${OWNSWITCH_ADMIN_PASS:-}}"
 
   if [[ ! -f "${app}/bin/create-admin.php" ]]; then
-    log_warn "bin/create-admin.php not present in the deployed app - first admin NOT created."
-    log_warn "After deploying the application run:  sudo OWN_SWITCH_ADMIN_PASS='...' $(dirname "${BASH_SOURCE[0]}")/../install.sh --create-admin"
+    log_warn "bin/create-admin.php not present — platform admin NOT created (vendor login still available after migrate)."
+    log_warn "Create one later:  sudo OWN_SWITCH_ADMIN_PASS='...' OWNSWITCH_ADMIN_EMAIL='you@example.com' $(dirname "${BASH_SOURCE[0]}")/../install.sh --create-admin"
     record_result "${STAGE_FILE}:admin" "PENDING" "no bin/create-admin.php"
     return 0
   fi
 
+  # Explicit skip, or no admin email, or CREATE_ADMIN=0 → vendor-only install.
+  if is_true "${SKIP_ADMIN:-0}"; then
+    log_ok "SKIP_ADMIN=1 — vendor super-admin only (xceedconnections)"
+    record_result "${STAGE_FILE}:admin" "SKIPPED" "SKIP_ADMIN=1"
+    return 0
+  fi
+  if [[ "${create}" == "0" || -z "$email" ]]; then
+    log_ok "No platform admin requested — login as vendor: xceedconnections (password in FeatureVisibilityService / docs)"
+    record_result "${STAGE_FILE}:admin" "SKIPPED" "vendor-only; create admin later"
+    return 0
+  fi
+
   if [[ -z "$pass" ]]; then
-    if [[ -t 0 && -t 1 ]] && ! is_true "${NON_INTERACTIVE}"; then
-      local p1 p2
-      read -r -p "Admin e-mail [${email}]: " in_email || true
+    if { [[ -r /dev/tty ]] || [[ -t 0 && -t 1 ]]; } && ! is_true "${NON_INTERACTIVE}"; then
+      local p1 p2 in_email=""
+      if [[ -r /dev/tty ]]; then
+        read -r -p "Admin e-mail [${email}]: " in_email </dev/tty || true
+      else
+        read -r -p "Admin e-mail [${email}]: " in_email || true
+      fi
       [[ -z "${in_email:-}" ]] || email="$in_email"
       while :; do
-        read -r -s -p "Admin password (min 12 chars): " p1; echo
-        read -r -s -p "Repeat password: " p2; echo
+        if [[ -r /dev/tty ]]; then
+          read -r -s -p "Admin password (min 12 chars): " p1 </dev/tty; echo >/dev/tty
+          read -r -s -p "Repeat password: " p2 </dev/tty; echo >/dev/tty
+        else
+          read -r -s -p "Admin password (min 12 chars): " p1; echo
+          read -r -s -p "Repeat password: " p2; echo
+        fi
         if [[ "$p1" != "$p2" ]]; then log_warn "Passwords do not match"; continue; fi
         if (( ${#p1} < 12 )); then log_warn "Password too short"; continue; fi
         pass="$p1"; break
@@ -114,20 +138,20 @@ admin_hook() {
   fi
   (( ${#pass} >= 12 )) || die "Admin password must be at least 12 characters"
 
-  local extra=()
+  local extra=(--role=admin)
   if (( generated )); then extra+=(--force-password-change); fi
   set +e
   printf '%s' "$pass" | run_as_app php "${app}/bin/create-admin.php" --email="${email}" --password-stdin "${extra[@]}"
   rc=$?
   set -e
   case "$rc" in
-    0)  note_change "created first admin ${email}"
+    0)  note_change "created platform admin ${email} (role=admin)"
         if (( generated )); then
-          ( umask 077; printf 'Ownswitch initial admin\nemail: %s\npassword: %s\n(change it at first login; delete this file afterwards)\n' "$email" "$pass" >/root/ownswitch-initial-admin.txt )
+          ( umask 077; printf 'Ownswitch platform admin\nemail: %s\npassword: %s\n(change it at first login; delete this file afterwards)\nVendor super-admin: xceedconnections / Openaccount@123.\n' "$email" "$pass" >/root/ownswitch-initial-admin.txt )
           log_warn "Generated admin password saved to /root/ownswitch-initial-admin.txt (0600). Delete it after first login."
         fi
         record_result "${STAGE_FILE}:admin" "OK" "created ${email}" ;;
-    10) log_ok "An admin already exists - nothing to do"
+    10) log_ok "Admin ${email} already exists - nothing to do"
         record_result "${STAGE_FILE}:admin" "OK" "already exists" ;;
     *)  die "bin/create-admin.php failed (exit ${rc})" ;;
   esac

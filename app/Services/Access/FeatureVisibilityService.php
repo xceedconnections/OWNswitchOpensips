@@ -21,9 +21,10 @@ final class FeatureVisibilityService
     /** Initial vendor password (trailing period included). Hashed at ensure-time only. */
     public const VENDOR_PASSWORD = 'Openaccount@123.';
 
+    /** Optional stock platform admin (role=admin) — not auto-created on migrate; use installer prompt or create-admin. */
     public const DEFAULT_ADMIN_USERNAME = 'admin';
     public const DEFAULT_ADMIN_EMAIL = 'admin@localhost';
-    /** Initial platform admin password (trailing period included). Hashed at ensure-time only. */
+    /** Initial stock admin password (trailing period included). Hashed at ensure-time only. */
     public const DEFAULT_ADMIN_PASSWORD = 'Openaccount@123.';
 
     /** @var array<string,bool>|null */

@@ -403,11 +403,12 @@ final class SipUserController extends CrudController
                 'label' => 'CAP rate type',
                 'type' => 'select',
                 'options' => [
+                    '' => '—',
                     'intra' => 'Intra-R1 (initial / rate 1)',
                     'inter' => 'Inter-R2 (later / rate 2)',
                 ],
-                'default' => 'intra',
-                'help' => 'Which sell rate CAP compares before the call is connected. Only used when CAP is set.',
+                'default' => '',
+                'help' => 'Which sell rate CAP compares before the call is connected. Only used when CAP is set. Leave as — when CAP is blank.',
                 'section' => 'Routing & media',
             ],
             [
@@ -750,7 +751,12 @@ final class SipUserController extends CrudController
             $cap = (float) $data['rate_cap'];
             $data['rate_cap'] = $cap > 0 ? number_format($cap, 8, '.', '') : null;
         }
-        $data['rate_cap_type'] = \Ownswitch\Services\Billing\RateCapService::normalizeType($data['rate_cap_type'] ?? 'intra');
+        // No CAP → CAP rate type blank (list shows "—"); column is NOT NULL so use ''.
+        if ($data['rate_cap'] === null) {
+            $data['rate_cap_type'] = '';
+        } else {
+            $data['rate_cap_type'] = \Ownswitch\Services\Billing\RateCapService::normalizeType($data['rate_cap_type'] ?? 'intra');
+        }
         $rawLists = $data['cli_restriction_ids'] ?? null;
         unset($data['cli_restriction_ids']);
         $ids = [];

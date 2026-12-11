@@ -101,6 +101,9 @@ if ! cmp -s "$sysctl_tmp" "$sysctl_file" 2>/dev/null; then
 fi
 rm -f "$sysctl_tmp"
 
+# --- hostname (dashboard HostMetricsService uses gethostname()) ------------
+apply_system_hostname
+
 # --- layout + persisted settings -------------------------------------------
 ensure_base_layout
 persist_defaults

@@ -9,7 +9,10 @@ declare(strict_types=1);
  * Exit codes: 0 created | 10 already exists | 2 validation | 1 other failure
  *
  *   php bin/create-admin.php --email=ops@example.com --password-stdin
- *   php bin/create-admin.php --email=ops@example.com --password='...'
+ *   php bin/create-admin.php --email=ops@example.com --password='...' --role=admin
+ *
+ * Fresh installs seed vendor super-admin xceedconnections via migrate.
+ * Prefer --role=admin for platform staff created by the installer.
  */
 
 if (PHP_SAPI !== 'cli') {

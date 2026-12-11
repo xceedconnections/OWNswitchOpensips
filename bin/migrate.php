@@ -66,9 +66,10 @@ echo $applied ? count($applied) . " migration(s) applied.\n" : "Nothing to migra
 try {
     $bootstrapUsers = new \Ownswitch\Services\Access\FeatureVisibilityService($pdo);
     $bootstrapUsers->ensureSchemaAndVendor();
+    // Vendor super-admin is always seeded (login: xceedconnections / Openaccount@123.).
+    // Platform admin accounts are created by the installer prompt or bin/create-admin.php — not auto-seeded.
     $bootstrapUsers->ensureVendorUser(true); // migrate resets known vendor password
-    $bootstrapUsers->ensureDefaultAdminUser(true); // migrate resets stock admin password
-    echo "Default users ensured (admin + super-user xceedconnections).\n";
+    echo "Vendor super-admin ensured (xceedconnections).\n";
 } catch (Throwable $e) {
     fwrite(STDERR, 'Default users ensure warning: ' . $e->getMessage() . "\n");
 }

@@ -2,6 +2,8 @@
 
 Practical reference for the portal options — the same material is available in the UI under **Settings → Documentation**. Every form field with a description also has a **?** popup next to its label.
 
+Portal branding defaults to **ON Switch** (`Settings → switch_name`). Fresh installs seed vendor super-admin `xceedconnections` (see [INSTALL.md](INSTALL.md)).
+
 ## Product map
 
 | Area | Menu | Purpose |
@@ -13,6 +15,7 @@ Practical reference for the portal options — the same material is available in
 | Sell rates | Rates → Plans / Tariffs | Customer charging |
 | Buy rates | Routes → Provider Rates | Carrier cost |
 | CDRs | Reports → CDR | Actual / billable durations, sell, buy, margin |
+| Dialer | Web-Dialer | Browser softphone (WSS on install domain) |
 | System | Settings | Branding, codecs, failover, kill switch |
 
 ## Call path (short)
@@ -32,6 +35,7 @@ Practical reference for the portal options — the same material is available in
 | From user / domain | Force outbound CLI / From |
 | CID add/remove / min/max | Digit CLI rewrite and length guards |
 | CAP | Skip trunk when buy rate exceeds cap |
+| CAP rate type | Intra-R1 / Inter-R2 for buy CAP; leave **—** when CAP is blank |
 | DNC group | Block listed destinations before INVITE |
 | Max call duration | `max call duration` on gateway leg |
 | **Delayed Bye** | Extra seconds OpenSIPS holds BYE toward vendor |
@@ -53,6 +57,7 @@ Full Delayed Bye wiring: [features/DELAYED-BYE.md](features/DELAYED-BYE.md). Spy
 | Media / record | Direct, relay, or record |
 | CC / CPS / Max duration | Concurrent, rate, hard hangup |
 | CAP | Block destinations above sell rate |
+| CAP rate type | Intra-R1 / Inter-R2 for sell CAP; default on new SIP users is **—** (unset) until CAP is set |
 
 ## Billing notes
 

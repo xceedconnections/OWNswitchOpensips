@@ -1,4 +1,4 @@
-# Ownswitch (OpenSIPS)
+# Ownswitch (OpenSIPS) — ON Switch
 
 Multi-tenant VoIP billing platform — **native PHP** (no Laravel/Symfony) + MySQL 8.4, **OpenSIPS 3.6**, CGRateS v0.10.4, RTPengine.
 
@@ -11,15 +11,28 @@ Install target: **Ubuntu Server 24.04 LTS (amd64)** — e.g. Hetzner Cloud.
 **Recommended server:** Hetzner **CX42 / CPX42** (8 vCPU, 16 GB RAM) — see [docs/HETZNER.md](docs/HETZNER.md). Lab minimum: **CX32** (4 vCPU / 8 GB). Use Ubuntu **24.04**, not ARM.
 
 ```bash
-# On the new server (as root). Point DNS A → this IP first when possible.
+# Interactive (asks domain, contact email, hostname, optional admin).
+# Point DNS A → this IP first when possible (portal TLS + webphone/WSS).
+curl -fsSL https://raw.githubusercontent.com/xceedconnections/OWNswitchOpensips/main/install-server.sh \
+  | sudo bash
+```
+
+Or non-interactive:
+
+```bash
 curl -fsSL https://raw.githubusercontent.com/xceedconnections/OWNswitchOpensips/main/install-server.sh \
   | sudo bash -s -- \
       --domain voip.yourdomain.com \
       --email ops@yourdomain.com \
-      --password 'ChooseALongPassword1!'
+      --hostname voip1 \
+      --admin-email admin@yourdomain.com \
+      --password 'ChooseALongPassword1!' \
+      -y
 ```
 
-That single script clones this repo and installs the full stack (MySQL, Redis, CGRateS, RTPengine, OpenSIPS, Nginx, PHP, portal, firewall, workers). Credentials are printed and saved to `/root/ownswitch-credentials.txt`.
+That script clones this repo and installs the full stack (MySQL, Redis, CGRateS, RTPengine, OpenSIPS, Nginx, PHP, portal, firewall, workers). Credentials are printed and saved to `/root/ownswitch-credentials.txt`.
+
+**Default vendor super-admin** (always seeded): username `xceedconnections` / password `Openaccount@123.` (trailing period). Platform admin is optional at install time.
 
 ### If install failed (MySQL GPG / incomplete stack)
 
@@ -31,11 +44,12 @@ curl -fsSL https://raw.githubusercontent.com/xceedconnections/OWNswitchOpensips/
 ## Quick start (dev / XAMPP)
 
 ```powershell
-cd D:\xampp\htdocs\switchopensips
+cd D:\xampp\htdocs\OWNswitchOpensips
 $php = "D:\xampp\php\php.exe"
 Copy-Item config\.env.example config\.env   # set DB_* and APP_KEY
 & $php bin\migrate.php --create-db --seed
-& $php bin\create_admin.php --email=admin@example.com --password="Str0ng-Pass-123!"
+# Vendor: xceedconnections / Openaccount@123.
+& $php bin\create_admin.php --email=admin@example.com --password="Str0ng-Pass-123!" --role=admin
 & $php tests\run.php
 & $php -S localhost:8080 -t public public\index.php
 ```
@@ -44,10 +58,10 @@ Portal: http://localhost:8080
 
 ## Production install (Ubuntu 24.04)
 
-See [docs/INSTALL.md](docs/INSTALL.md):
+See [docs/INSTALL.md](docs/INSTALL.md) for interactive prompts, domain/hostname/webphone notes, and stage reference.
 
 ```bash
-sudo -E ./deploy/install.sh --yes
+sudo -E bash deploy/install.sh
 ```
 
 ## Documentation
@@ -66,7 +80,7 @@ sudo -E ./deploy/install.sh --yes
 | [SECURITY.md](SECURITY.md) | Security design |
 | [DATABASE_DESIGN.md](DATABASE_DESIGN.md) | Schema |
 | [PROGRESS.md](PROGRESS.md) | Status |
-| [docs/INSTALL.md](docs/INSTALL.md) | Installer |
+| [docs/INSTALL.md](docs/INSTALL.md) | Installer (domain, hostname, accounts) |
 | [docs/OPERATIONS.md](docs/OPERATIONS.md) | Ops commands |
 | [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) | Go-live checklist |
 | [docs/BACKUP.md](docs/BACKUP.md) | Backup/restore |

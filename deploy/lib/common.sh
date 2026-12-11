@@ -161,11 +161,167 @@ is_private_ip() {
 
 valid_ipv4() { [[ "$1" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; }
 
+# Read a line from the operator TTY even when stdin is a pipe (curl|bash).
+read_tty() { # varname prompt [default]
+  local __var="$1" __prompt="$2" __def="${3:-}" __ans=""
+  if [[ -r /dev/tty ]]; then
+    if [[ -n "$__def" ]]; then
+      read -r -p "${__prompt} [${__def}]: " __ans </dev/tty || true
+    else
+      read -r -p "${__prompt}: " __ans </dev/tty || true
+    fi
+  elif [[ -t 0 ]]; then
+    if [[ -n "$__def" ]]; then
+      read -r -p "${__prompt} [${__def}]: " __ans || true
+    else
+      read -r -p "${__prompt}: " __ans || true
+    fi
+  fi
+  printf -v "$__var" '%s' "${__ans:-$__def}"
+}
+
+read_tty_secret() { # varname prompt
+  local __var="$1" __prompt="$2" __ans=""
+  if [[ -r /dev/tty ]]; then
+    read -r -s -p "${__prompt}: " __ans </dev/tty || true
+    echo >/dev/tty
+  elif [[ -t 0 ]]; then
+    read -r -s -p "${__prompt}: " __ans || true
+    echo
+  fi
+  printf -v "$__var" '%s' "$__ans"
+}
+
+# Interactive identity prompts for a fresh install (domain → webphone/TLS, hostname → dashboard).
+# Skipped when NON_INTERACTIVE=1. Uses /dev/tty so curl|bash can still ask questions.
+prompt_install_identity() {
+  if is_true "${NON_INTERACTIVE:-0}"; then
+    return 0
+  fi
+  if [[ ! -r /dev/tty && ! -t 0 ]]; then
+    return 0
+  fi
+
+  echo
+  echo "=== Ownswitch fresh install ==="
+  echo "Domain drives portal HTTPS, SIP realm, and webphone (WSS)."
+  echo "Hostname is the OS name shown on the dashboard."
+  echo "Vendor super-admin is always: xceedconnections / Openaccount@123."
+  echo "You may create an optional platform admin now, or later via create-admin."
+  echo
+
+  local ans def_host
+  if [[ -z "${OWNSWITCH_DOMAIN:-}" || "${OWNSWITCH_DOMAIN}" != *.* ]]; then
+    while :; do
+      read_tty ans "Domain (FQDN, e.g. voip.example.com)" "${OWNSWITCH_DOMAIN:-}"
+      if [[ "$ans" == *.* && "$ans" != *" "* ]]; then
+        OWNSWITCH_DOMAIN="$ans"
+        break
+      fi
+      echo "Enter a valid FQDN (must contain a dot)." >/dev/tty 2>/dev/null || echo "Enter a valid FQDN (must contain a dot)."
+    done
+  fi
+
+  if [[ -z "${LETSENCRYPT_EMAIL:-}" && -z "${OWNSWITCH_CONTACT_EMAIL:-}" ]]; then
+    while :; do
+      read_tty ans "Contact / Let's Encrypt email" "${OWNSWITCH_ADMIN_EMAIL:-}"
+      if [[ "$ans" == *@*.* ]]; then
+        OWNSWITCH_CONTACT_EMAIL="$ans"
+        LETSENCRYPT_EMAIL="$ans"
+        break
+      fi
+      echo "Enter a valid email address." >/dev/tty 2>/dev/null || echo "Enter a valid email address."
+    done
+  else
+    : "${OWNSWITCH_CONTACT_EMAIL:=${LETSENCRYPT_EMAIL:-${OWNSWITCH_ADMIN_EMAIL:-}}}"
+    : "${LETSENCRYPT_EMAIL:=${OWNSWITCH_CONTACT_EMAIL}}"
+  fi
+
+  def_host="${OWNSWITCH_HOSTNAME:-}"
+  if [[ -z "$def_host" ]]; then
+    def_host="${OWNSWITCH_DOMAIN%%.*}"
+    [[ -n "$def_host" ]] || def_host="$(hostname -s 2>/dev/null || hostname || echo ownswitch)"
+  fi
+  read_tty ans "Host name (dashboard)" "$def_host"
+  OWNSWITCH_HOSTNAME="$ans"
+
+  # Optional platform admin (role=admin). Empty = skip; vendor super-admin still works.
+  if [[ -z "${OWNSWITCH_CREATE_ADMIN:-}" ]]; then
+    read_tty ans "Create a platform admin account now? (y/N)" "N"
+    if [[ "${ans,,}" =~ ^y ]]; then
+      OWNSWITCH_CREATE_ADMIN=1
+      while :; do
+        read_tty ans "Admin email" "${OWNSWITCH_ADMIN_EMAIL:-}"
+        if [[ "$ans" == *@*.* ]]; then
+          OWNSWITCH_ADMIN_EMAIL="$ans"
+          break
+        fi
+        echo "Enter a valid admin email." >/dev/tty 2>/dev/null || echo "Enter a valid admin email."
+      done
+      if [[ -z "${OWN_SWITCH_ADMIN_PASS:-${OWNSWITCH_ADMIN_PASS:-}}" ]]; then
+        local p1 p2
+        while :; do
+          read_tty_secret p1 "Admin password (min 12 chars)"
+          read_tty_secret p2 "Repeat admin password"
+          if [[ "$p1" != "$p2" ]]; then
+            echo "Passwords do not match." >/dev/tty 2>/dev/null || echo "Passwords do not match."
+            continue
+          fi
+          if (( ${#p1} < 12 )); then
+            echo "Password too short (min 12)." >/dev/tty 2>/dev/null || echo "Password too short (min 12)."
+            continue
+          fi
+          OWN_SWITCH_ADMIN_PASS="$p1"
+          OWNSWITCH_ADMIN_PASS="$p1"
+          break
+        done
+      fi
+    else
+      OWNSWITCH_CREATE_ADMIN=0
+      # Keep contact email separate from admin login when skipping admin creation.
+      OWNSWITCH_ADMIN_EMAIL=""
+    fi
+  fi
+
+  export OWNSWITCH_DOMAIN OWNSWITCH_HOSTNAME OWNSWITCH_CONTACT_EMAIL LETSENCRYPT_EMAIL \
+         OWNSWITCH_ADMIN_EMAIL OWN_SWITCH_ADMIN_PASS OWNSWITCH_ADMIN_PASS OWNSWITCH_CREATE_ADMIN
+}
+
+apply_system_hostname() {
+  local hn="${OWNSWITCH_HOSTNAME:-}"
+  [[ -n "$hn" ]] || return 0
+  if ! [[ "$hn" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]{0,61}[A-Za-z0-9])?$ ]]; then
+    log_warn "OWNSWITCH_HOSTNAME='${hn}' looks invalid; leaving system hostname unchanged"
+    return 0
+  fi
+  local cur
+  cur="$(hostname -s 2>/dev/null || hostname || true)"
+  if [[ "$cur" == "$hn" ]]; then
+    log_ok "Hostname already ${hn}"
+    return 0
+  fi
+  if command -v hostnamectl >/dev/null 2>&1; then
+    hostnamectl set-hostname "$hn" && note_change "hostname set to ${hn}" \
+      || log_warn "hostnamectl set-hostname ${hn} failed"
+  else
+    hostname "$hn" 2>/dev/null || true
+    echo "$hn" >/etc/hostname 2>/dev/null || true
+    note_change "hostname set to ${hn}"
+  fi
+  # Ensure short name resolves locally (dashboard / mail / SIP helpers).
+  if [[ -f /etc/hosts ]] && ! grep -qE "[[:space:]]${hn}([[:space:]]|$)" /etc/hosts; then
+    printf '127.0.1.1\t%s\n' "$hn" >>/etc/hosts || true
+  fi
+}
+
 init_config() {
   load_config
 
   : "${OWNSWITCH_DOMAIN:=$(hostname -f 2>/dev/null || hostname)}"
-  : "${OWNSWITCH_ADMIN_EMAIL:=admin@${OWNSWITCH_DOMAIN}}"
+  : "${OWNSWITCH_HOSTNAME:=}"
+  : "${OWNSWITCH_CONTACT_EMAIL:=}"
+  : "${OWNSWITCH_ADMIN_EMAIL:=}"
+  : "${OWNSWITCH_CREATE_ADMIN:=}"
   : "${LETSENCRYPT_EMAIL:=}"
   : "${SIP_PORT:=5060}"
   # 30000 UDP ports: a relayed call can use 4 (RTP+RTCP on each leg). 3000 calls need ~12000.
@@ -229,6 +385,17 @@ init_config() {
     [[ -n "${SSH_PORT}" ]] || SSH_PORT=22
   fi
 
+  # Contact email feeds Let's Encrypt; admin email is optional platform login.
+  if [[ -z "${OWNSWITCH_CONTACT_EMAIL}" && -n "${LETSENCRYPT_EMAIL}" ]]; then
+    OWNSWITCH_CONTACT_EMAIL="${LETSENCRYPT_EMAIL}"
+  fi
+  if [[ -z "${LETSENCRYPT_EMAIL}" && -n "${OWNSWITCH_CONTACT_EMAIL}" ]]; then
+    LETSENCRYPT_EMAIL="${OWNSWITCH_CONTACT_EMAIL}"
+  fi
+  if [[ -z "${OWNSWITCH_HOSTNAME}" && -n "${OWNSWITCH_DOMAIN}" && "${OWNSWITCH_DOMAIN}" == *.* ]]; then
+    OWNSWITCH_HOSTNAME="${OWNSWITCH_DOMAIN%%.*}"
+  fi
+
   # Fixed internal endpoints (all loopback only)
   CGR_JSONRPC_ADDR="127.0.0.1:2012"
   CGR_GOB_ADDR="127.0.0.1:2013"
@@ -239,7 +406,8 @@ init_config() {
   INTERNAL_HTTP_ADDR="127.0.0.1:8081"
   OPENSIPS_FIFO="/run/opensips/opensips_fifo"
 
-  export OWNSWITCH_DOMAIN OWNSWITCH_ADMIN_EMAIL LETSENCRYPT_EMAIL SIP_PORT RTP_PORT_MIN RTP_PORT_MAX \
+  export OWNSWITCH_DOMAIN OWNSWITCH_HOSTNAME OWNSWITCH_CONTACT_EMAIL OWNSWITCH_ADMIN_EMAIL OWNSWITCH_CREATE_ADMIN \
+         LETSENCRYPT_EMAIL SIP_PORT RTP_PORT_MIN RTP_PORT_MAX \
          SIP_ALLOW_CIDRS SSH_ALLOW_CIDRS ADMIN_ALLOW_CIDRS FAIL2BAN_ENABLED FREESWITCH_ENABLED FREESWITCH_VERSION \
          CGRATES_VERSION CGRATES_TENANT CGRATES_BIN_TARBALL_URL CGRATES_BIN_TARBALL_SHA256 \
          OPENSIPS_VERSION_SERIES MYSQL_INSTALL_METHOD MYSQL_APT_CONFIG_VERSION MYSQL_APT_CONFIG_SHA256 \
@@ -252,6 +420,8 @@ init_config() {
 
 persist_defaults() {
   persist_if_absent OWNSWITCH_DOMAIN "${OWNSWITCH_DOMAIN}"
+  persist_if_absent OWNSWITCH_HOSTNAME "${OWNSWITCH_HOSTNAME}"
+  persist_if_absent OWNSWITCH_CONTACT_EMAIL "${OWNSWITCH_CONTACT_EMAIL}"
   persist_if_absent PUBLIC_IP "${PUBLIC_IP}"
   persist_if_absent PRIVATE_IP "${PRIVATE_IP}"
   persist_if_absent SSH_PORT "${SSH_PORT}"

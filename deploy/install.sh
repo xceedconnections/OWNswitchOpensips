@@ -23,9 +23,9 @@
 #   -h | --help
 #
 # Key environment variables (all optional; see docs/INSTALL.md):
-#   OWNSWITCH_DOMAIN, OWNSWITCH_ADMIN_EMAIL, OWN_SWITCH_ADMIN_PASS,
-#   PUBLIC_IP, PRIVATE_IP, LETSENCRYPT_EMAIL,
-#   SIP_ALLOW_CIDRS, SSH_ALLOW_CIDRS, APP_SRC, CGRATES_VERSION ...
+#   OWNSWITCH_DOMAIN, OWNSWITCH_HOSTNAME, OWNSWITCH_CONTACT_EMAIL / LETSENCRYPT_EMAIL,
+#   OWNSWITCH_ADMIN_EMAIL, OWN_SWITCH_ADMIN_PASS, OWNSWITCH_CREATE_ADMIN,
+#   PUBLIC_IP, PRIVATE_IP, SIP_ALLOW_CIDRS, SSH_ALLOW_CIDRS, APP_SRC, CGRATES_VERSION ...
 # =============================================================================
 set -Eeuo pipefail
 
@@ -75,11 +75,16 @@ trap 'trap_err $LINENO' ERR
 ensure_base_layout_early() { install -d -m 0750 -o root -g root "${OWN_STATE}" "${OWN_STATE}/runs"; }
 ensure_base_layout_early
 init_config
+# Fresh install: ask domain / contact email / hostname / optional admin (unless --non-interactive).
+if ! ((CREATE_ADMIN_ONLY)); then
+  prompt_install_identity
+  init_config
+fi
 detect_os
 
 log_step "Ownswitch installer  run=${RUN_ID}  host=$(hostname)"
 log_info "OS: ${OS_PRETTY} (${OS_ARCH})"
-log_info "Domain=${OWNSWITCH_DOMAIN}  public_ip=${PUBLIC_IP}  private_ip=${PRIVATE_IP}  sip=OpenSIPS"
+log_info "Domain=${OWNSWITCH_DOMAIN}  hostname=${OWNSWITCH_HOSTNAME:-}  public_ip=${PUBLIC_IP}  private_ip=${PRIVATE_IP}  sip=OpenSIPS"
 log_info "App source: ${APP_SRC}"
 log_info "Log file: ${INSTALL_LOG}"
 
@@ -88,9 +93,14 @@ if ((CREATE_ADMIN_ONLY)); then
   ONLY="90"
 fi
 
-if ! ((ASSUME_YES)) && [[ -t 0 && -t 1 ]]; then
-  read -r -p "Proceed with installation on this host? [y/N] " ans
-  [[ "${ans:-}" =~ ^[Yy]$ ]] || die "Aborted by user"
+if ! ((ASSUME_YES)) && { [[ -r /dev/tty ]] || [[ -t 0 && -t 1 ]]; }; then
+  local_ans=""
+  if [[ -r /dev/tty ]]; then
+    read -r -p "Proceed with installation on this host? [y/N] " local_ans </dev/tty || true
+  else
+    read -r -p "Proceed with installation on this host? [y/N] " local_ans || true
+  fi
+  [[ "${local_ans:-}" =~ ^[Yy]$ ]] || die "Aborted by user"
 fi
 
 export RUN_ID
