@@ -403,24 +403,26 @@ route {
 	# STRICT MySQL rejects empty string for int talk — arm 0 before any early reject CDR.
 	$acc_extra(talk) = 0;
 
-	# Media: $avp(os_media) from subscriber.media_policy; empty → Settings default
-	if ($avp(os_media) == NULL || $(avp(os_media){s.len}) == 0) {
-		# OWN_DEFAULT_MEDIA
-		$avp(os_media) = "@@DEFAULT_MEDIA_POLICY@@";
-	}
-
-	route(apply_media);
-	t_on_reply("handle_reply");
-	t_on_failure("carrier_failover");
-
 	# One PHP fork: dst rewrite (if mapped) + rate/PP + SIP limits (if set) + SIP CallerID pick (if group)
 	# + feature flags so later DNC/CLI/CAP/trunk paths skip when unused.
+	# Runs BEFORE apply_media so IP-auth peers get portal media/cid from dial-invite
+	# (load_credentials only runs on digest).
 	route(prepare_customer_dial);
 	$dlg_val(os_dst) = $rU;
 	# Defer CallerID-group From write until after routing (same duplicate-From risk).
 	$var(cid_write) = "0";
 	route(apply_callerid_group);
 	$dlg_val(os_cli_user) = $dlg_val(os_cli);
+
+	# Media: subscriber / profile / dial-invite; empty → Settings default
+	if ($avp(os_media) == NULL || $(avp(os_media){s.len}) == 0) {
+		# OWN_DEFAULT_MEDIA
+		$avp(os_media) = "@@DEFAULT_MEDIA_POLICY@@";
+	}
+	$dlg_val(os_media_req) = $avp(os_media);
+	route(apply_media);
+	t_on_reply("handle_reply");
+	t_on_failure("carrier_failover");
 
 	# SIP-user DNC: block before any trunk/vendor (post-rewrite digits in $rU / os_dst)
 	route(check_sip_dnc);
@@ -605,9 +607,9 @@ route[inbound_from_carrier_deliver] {
 # Direct = skip RTPengine; Relay = rtpengine_manage(); Record = rtpengine + recording
 # dtmf_pass=0/no → strip telephone-event so RFC2833 DTMF is not negotiated
 route[apply_media] {
-	# Webphone (ws/wss): bridge via rtpengine — browsers send ICE/DTLS/SAVPF which
-	# PSTN trunks (Infobip etc.) reject. Offer toward carrier is plain RTP/AVP;
-	# answer back to the browser is WebRTC again (handle_reply / mid-dialog).
+	# Webphone (ws/wss): always bridge via rtpengine — browsers send ICE/DTLS/SAVPF which
+	# PSTN trunks reject. Policy still honored: record → record-call; direct/relay → bridge only.
+	# (True peer-to-peer "direct" is impossible browser↔carrier; bridge keeps calls connecting.)
 	$var(is_webphone) = 0;
 	if ($socket_in(proto) == "ws" || $socket_in(proto) == "wss") {
 		$var(is_webphone) = 1;
@@ -616,8 +618,20 @@ route[apply_media] {
 	}
 	if ($var(is_webphone) == 1) {
 		$dlg_val(os_webrtc) = "1";
+		$var(req_media) = $avp(os_media);
+		if ($var(req_media) == NULL || $(var(req_media){s.len}) == 0) {
+			$var(req_media) = "relay";
+		}
+		$dlg_val(os_media_req) = $var(req_media);
+		# Mid-dialog / reply must keep engaging rtpengine (not "direct")
 		$avp(os_media) = "relay";
-		xlog("L_INFO", "media WebRTC bridge proto_in=$socket_in(proto) ru=$ru user=$fU (rtpengine WebRTC↔RTP)\n");
+		if ($var(req_media) == "record") {
+			$avp(os_media) = "record";
+			xlog("L_INFO", "media WebRTC bridge+record proto_in=$socket_in(proto) user=$fU\n");
+			rtpengine_manage("replace-session-connection replace-origin ICE=remove DTLS=remove RTP/AVP record-call=yes recording-label=$ci");
+			return;
+		}
+		xlog("L_INFO", "media WebRTC bridge req=$var(req_media) proto_in=$socket_in(proto) user=$fU\n");
 		rtpengine_manage("replace-session-connection replace-origin ICE=remove DTLS=remove RTP/AVP");
 		return;
 	}
@@ -664,7 +678,33 @@ route[apply_sip_cid] {
 		$var(dom) = $td;
 	}
 
-	# Web dialer sends CallerID as X-Ownswitch-Cli (not From) — honor it first
+	# Portal Forced CallerID wins over webphone field / Display Name
+	if ($var(mode) == "fixed" && $avp(os_cid) != NULL && $(avp(os_cid){s.len}) > 0) {
+		$var(user) = $(avp(os_cid){re.subst,#[^0-9+]##g});
+		if ($(var(user){s.len}) >= 3 && ($var(user) =~ "^[+0-9]{3,30}$")) {
+			$dlg_val(os_cli) = $var(user);
+			$acc_extra(cli) = $var(user);
+			if ($var(cid_write) != "1") {
+				xlog("L_INFO", "SIP CID fixed portal os_cli=$var(user) (defer From write)\n");
+				return;
+			}
+			if ($dlg_val(os_cid_applied) == "1") {
+				xlog("L_INFO", "SIP CID fixed already applied os_cli=$dlg_val(os_cli)\n");
+				return;
+			}
+			remove_hf("From");
+			append_hf("From: <sip:$var(user)@$var(dom)>;tag=$ft\r\n");
+			remove_hf("P-Asserted-Identity");
+			append_hf("P-Asserted-Identity: <sip:$var(user)@$var(dom)>\r\n");
+			remove_hf("Remote-Party-ID");
+			append_hf("Remote-Party-ID: <sip:$var(user)@$var(dom)>;party=calling;privacy=off;screen=yes\r\n");
+			$dlg_val(os_cid_applied) = "1";
+			xlog("L_INFO", "SIP CID fixed to sip:$var(user)@$var(dom) os_cli=$dlg_val(os_cli)\n");
+			return;
+		}
+	}
+
+	# Web dialer optional CallerID (display / passthrough) — X-Ownswitch-Cli
 	if (is_present_hf("X-Ownswitch-Cli")) {
 		$var(web_cli) = $(hdr(X-Ownswitch-Cli){re.subst,#[^0-9+]##g});
 		if ($(var(web_cli){s.len}) >= 3 && $(var(web_cli){s.len}) <= 30
@@ -674,6 +714,9 @@ route[apply_sip_cid] {
 			$var(user) = $var(web_cli);
 			if ($var(cid_write) != "1") {
 				xlog("L_INFO", "SIP CID from webphone X-Ownswitch-Cli=$var(web_cli) (defer From write)\n");
+				return;
+			}
+			if ($dlg_val(os_cid_applied) == "1") {
 				return;
 			}
 			remove_hf("From");

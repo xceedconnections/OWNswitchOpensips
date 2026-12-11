@@ -590,9 +590,9 @@ if [[ -z "${OPENSIPS_SIP_PROFILE_ROUTE:-}" ]]; then
 	if ($var(prof_user) == NULL || $(var(prof_user){s.len}) == 0) {
 		return;
 	}
-	# Only fill missing AVPs (digest path already has load_credentials)
-	if ($avp(os_dncid) != NULL && $(avp(os_dncid){s.len}) > 0
-		&& $avp(os_cid_mode) != NULL && $(avp(os_cid_mode){s.len}) > 0) {
+	# Only skip when digest/load_credentials already filled cid + media
+	if ($avp(os_cid_mode) != NULL && $(avp(os_cid_mode){s.len}) > 0
+		&& $avp(os_media) != NULL && $(avp(os_media){s.len}) > 0) {
 		return;
 	}
 	$var(prof_out) = NULL;
