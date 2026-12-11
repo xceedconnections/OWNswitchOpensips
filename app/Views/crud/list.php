@@ -23,7 +23,50 @@ $cell = static function (array $f, mixed $v): string {
         return e($v);
     }
     if (($f['name'] ?? '') === 'trunks') {
-        return '<span class="os-trunk-chain">' . e((string) $v) . '</span>';
+        // Trunk Groups list: compact waterfall (1st → 2nd → … failover order).
+        if (!is_array($v) || $v === []) {
+            return '<span class="text-muted">—</span>';
+        }
+        $ordinal = static function (int $n): string {
+            $suf = ['th', 'st', 'nd', 'rd', 'th', 'th', 'th', 'th', 'th', 'th'];
+            $mod = $n % 100;
+            if ($mod >= 11 && $mod <= 13) {
+                return $n . 'th';
+            }
+            return $n . ($suf[$n % 10] ?? 'th');
+        };
+        $parts = [];
+        $rank = 0;
+        foreach ($v as $step) {
+            if (!is_array($step)) {
+                continue;
+            }
+            $name = trim((string) ($step['name'] ?? ''));
+            if ($name === '') {
+                continue;
+            }
+            $carrier = trim((string) ($step['carrier'] ?? ''));
+            $label = $carrier !== '' ? (e($carrier) . ' / ' . e($name)) : e($name);
+            $on = !empty($step['on']);
+            if ($on) {
+                $rank++;
+                $parts[] = '<span class="os-wf-step" title="Route #' . e((string) $rank) . '">'
+                    . '<em>' . e($ordinal($rank)) . '</em> '
+                    . '<span class="os-wf-step-name">' . $label . '</span>'
+                    . '</span>';
+            } else {
+                $parts[] = '<span class="os-wf-step is-off" title="In group but not used">'
+                    . '<em>Off</em> '
+                    . '<span class="os-wf-step-name">' . $label . '</span>'
+                    . '</span>';
+            }
+        }
+        if ($parts === []) {
+            return '<span class="text-muted">—</span>';
+        }
+        return '<div class="os-trunk-waterfall" title="Call order: 1st trunk, then next on failover">'
+            . implode('<span class="os-wf-arrow" aria-hidden="true">→</span>', $parts)
+            . '</div>';
     }
     if (($f['name'] ?? '') === 'media_policy') {
         $key = ($v === null || $v === '') ? '' : (string) $v;

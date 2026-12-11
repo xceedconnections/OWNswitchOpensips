@@ -77,10 +77,11 @@ final class RoutingController extends CrudController
                 ['name' => 'strategy', 'label' => 'Type', 'type' => 'select', 'required' => true, 'options' => $this->strategyOptions(), 'list' => true, 'default' => 'priority', 'help' => 'Priority = drag order · LCR = cheapest first · Quality-Based Routing (ASR) = highest answer rate in the stats window · Random = shuffle each call'],
                 [
                     'name' => 'trunks',
-                    'label' => 'Trunks',
+                    'label' => 'Waterfall',
                     'type' => 'text',
                     'list' => true,
                     'list_only' => true,
+                    'help' => 'Call order: 1st route, then 2nd on failover, and so on.',
                 ],
                 $status,
                 [
@@ -371,13 +372,15 @@ final class RoutingController extends CrudController
         $byPlan = [];
         foreach ($st->fetchAll(\PDO::FETCH_ASSOC) as $row) {
             $pid = (int) $row['routing_plan_id'];
-            $name = (string) $row['trunk_name'];
-            $on = ($row['status'] ?? '') === 'active';
-            $byPlan[$pid][] = $on ? $name : ($name . ' (off)');
+            $byPlan[$pid][] = [
+                'name' => (string) $row['trunk_name'],
+                'carrier' => (string) $row['carrier'],
+                'on' => ($row['status'] ?? '') === 'active',
+            ];
         }
         foreach ($rows as &$row) {
-            $list = $byPlan[(int) $row['id']] ?? [];
-            $row['trunks'] = $list === [] ? '—' : implode(' → ', $list);
+            // Structured steps for list waterfall (1st → 2nd → …).
+            $row['trunks'] = $byPlan[(int) $row['id']] ?? [];
         }
         unset($row);
         return $rows;
