@@ -283,12 +283,19 @@ if [[ -z "${OPENSIPS_CALLERID_ROUTE:-}" ]]; then
 	$dlg_val(os_cli) = $var(cid_cli);
 	$dlg_val(os_sip_cid) = $var(cid_cli);
 	$acc_extra(cli) = $var(cid_cli);
+	# Only rewrite From when cid_write=1 (post-routing). Early pass is compute-only —
+	# a second append_hf(From) cannot be removed and carriers return 400 Duplicate From.
+	if ($var(cid_write) != "1") {
+		xlog("L_INFO", "CallerID group os_cli=$var(cid_cli) (defer From write)\n");
+		return;
+	}
 	remove_hf("From");
 	append_hf("From: <sip:$var(cid_cli)@$var(cid_dom)>;tag=$ft\r\n");
 	remove_hf("P-Asserted-Identity");
 	append_hf("P-Asserted-Identity: <sip:$var(cid_cli)@$var(cid_dom)>\r\n");
 	remove_hf("Remote-Party-ID");
 	append_hf("Remote-Party-ID: <sip:$var(cid_cli)@$var(cid_dom)>;party=calling;privacy=off;screen=yes\r\n");
+	$dlg_val(os_cid_applied) = "1";
 }'
   [[ -f "${_cid_script}" ]] && chmod 644 "${_cid_script}" 2>/dev/null || true
 fi

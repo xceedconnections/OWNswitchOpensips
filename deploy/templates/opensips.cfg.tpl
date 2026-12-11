@@ -382,7 +382,10 @@ route {
 		$dlg_val(os_dtmf) = "1";
 	}
 
-	# Softphone Display Name / fixed / passthrough (CallerID group applied after prepare)
+	# Softphone Display Name / fixed / passthrough — compute os_cli only (no From write yet).
+	# Writing From here AND again after routing duplicates From/PAI/RPID because remove_hf()
+	# cannot drop headers previously added via append_hf (Infobip 400: Duplicate header 'From').
+	$var(cid_write) = "0";
 	route(apply_sip_cid);
 
 	# ACC before prepare/DNC rejects → failed CDRs for unrated / blocked / congestion
@@ -412,6 +415,8 @@ route {
 	# + feature flags so later DNC/CLI/CAP/trunk paths skip when unused.
 	route(prepare_customer_dial);
 	$dlg_val(os_dst) = $rU;
+	# Defer CallerID-group From write until after routing (same duplicate-From risk).
+	$var(cid_write) = "0";
 	route(apply_callerid_group);
 	$dlg_val(os_cli_user) = $dlg_val(os_cli);
 
@@ -438,8 +443,10 @@ route {
 	route(check_dnc);
 	route(apply_ruri_strip);
 	route(restore_user_cli);
-	route(apply_sip_cid);
+	# Single From/PAI/RPID write for this trunk attempt (group first, then display_name/fixed)
+	$var(cid_write) = "1";
 	route(apply_callerid_group);
+	route(apply_sip_cid);
 	route(check_cid_len);
 	route(apply_trunk_attrs);
 	# One PHP fork per trunk attempt: CAP (if set) + trunk limits (if set) + trunk CallerID (if cidg)
@@ -657,12 +664,17 @@ route[apply_sip_cid] {
 			$dlg_val(os_cli) = $var(web_cli);
 			$acc_extra(cli) = $var(web_cli);
 			$var(user) = $var(web_cli);
+			if ($var(cid_write) != "1") {
+				xlog("L_INFO", "SIP CID from webphone X-Ownswitch-Cli=$var(web_cli) (defer From write)\n");
+				return;
+			}
 			remove_hf("From");
 			append_hf("From: <sip:$var(user)@$var(dom)>;tag=$ft\r\n");
 			remove_hf("P-Asserted-Identity");
 			append_hf("P-Asserted-Identity: <sip:$var(user)@$var(dom)>\r\n");
 			remove_hf("Remote-Party-ID");
 			append_hf("Remote-Party-ID: <sip:$var(user)@$var(dom)>;party=calling;privacy=off;screen=yes\r\n");
+			$dlg_val(os_cid_applied) = "1";
 			xlog("L_INFO", "SIP CID from webphone X-Ownswitch-Cli=$var(web_cli)\n");
 			return;
 		}
@@ -742,12 +754,16 @@ route[apply_sip_cid] {
 			&& ($var(dn_digits) =~ "^[+0-9]{3,30}$")) {
 			$var(user) = $var(dn_digits);
 		} else if ($(var(prior_cli){s.len}) >= 3 && ($var(prior_cli) =~ "^[+0-9]{3,30}$")) {
-			# Re-entry after From rewrite: keep digits from the earlier apply_sip_cid call
+			# Re-entry: Display Name gone after prior compute; keep digits for write pass
 			$var(user) = $var(prior_cli);
 			$dlg_val(os_cli) = $var(prior_cli);
 			$acc_extra(cli) = $var(prior_cli);
-			xlog("L_INFO", "SIP CID display_name keep prior os_cli=$var(prior_cli)\n");
-			return;
+			if ($var(cid_write) != "1" || $dlg_val(os_cid_applied) == "1") {
+				xlog("L_INFO", "SIP CID display_name keep prior os_cli=$var(prior_cli)\n");
+				return;
+			}
+			# Fall through to From write below with $var(user) already set
+			xlog("L_INFO", "SIP CID display_name write prior os_cli=$var(prior_cli)\n");
 		} else if ($avp(os_cid) != NULL && $(avp(os_cid){s.len}) > 0) {
 			# Fallback: portal CallerID number when Eyebeam did not send Display Name on INVITE
 			$var(user) = $(avp(os_cid){re.subst,#[^0-9+]##g});
@@ -761,12 +777,23 @@ route[apply_sip_cid] {
 	}
 	$dlg_val(os_cli) = $var(user);
 	$acc_extra(cli) = $var(user);
+	# Defer header write until post-routing (cid_write=1). Early compute-only pass
+	# + a second append produced Duplicate From → carrier 400 Bad Request.
+	if ($var(cid_write) != "1") {
+		xlog("L_INFO", "SIP CID mode=$var(mode) os_cli=$var(user) (defer From write)\n");
+		return;
+	}
+	if ($dlg_val(os_cid_applied) == "1") {
+		xlog("L_INFO", "SIP CID already applied os_cli=$dlg_val(os_cli) — skip re-append\n");
+		return;
+	}
 	remove_hf("From");
 	append_hf("From: <sip:$var(user)@$var(dom)>;tag=$ft\r\n");
 	remove_hf("P-Asserted-Identity");
 	append_hf("P-Asserted-Identity: <sip:$var(user)@$var(dom)>\r\n");
 	remove_hf("Remote-Party-ID");
 	append_hf("Remote-Party-ID: <sip:$var(user)@$var(dom)>;party=calling;privacy=off;screen=yes\r\n");
+	$dlg_val(os_cid_applied) = "1";
 	xlog("L_INFO", "SIP CID mode=$var(mode) to sip:$var(user)@$var(dom) os_cli=$dlg_val(os_cli)\n");
 }
 
@@ -1151,8 +1178,10 @@ failure_route[carrier_failover] {
 			route(check_dnc);
 			route(apply_ruri_strip);
 			route(restore_user_cli);
-			route(apply_sip_cid);
+			$dlg_val(os_cid_applied) = "0";
+			$var(cid_write) = "1";
 			route(apply_callerid_group);
+			route(apply_sip_cid);
 			route(check_cid_len);
 			route(apply_trunk_attrs);
 			route(check_trunk_gate);
@@ -1189,8 +1218,10 @@ failure_route[carrier_failover] {
 		route(check_dnc);
 		route(apply_ruri_strip);
 		route(restore_user_cli);
-		route(apply_sip_cid);
+		$dlg_val(os_cid_applied) = "0";
+		$var(cid_write) = "1";
 		route(apply_callerid_group);
+		route(apply_sip_cid);
 		route(check_cid_len);
 		route(apply_trunk_attrs);
 		route(check_trunk_gate);
