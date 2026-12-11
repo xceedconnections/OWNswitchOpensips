@@ -6,12 +6,16 @@ $sort = is_string($query['sort'] ?? null) ? (string) $query['sort'] : 'created_a
 $dir = strtolower((string) ($query['dir'] ?? 'desc')) === 'asc' ? 'asc' : 'desc';
 $basePath = '/payments';
 ?>
-<div class="os-page-head">
-    <div>
-        <h1 class="os-page-title">Payments <span class="os-count"><?= e((string) $result['total']) ?></span></h1>
-        <p class="os-page-sub"><?= $isCustomer ? 'Credits added to your account' : 'Credits added to user accounts' ?></p>
+<div class="os-list-suite" data-list-base="/payments" data-list-tone="finance">
+<div class="os-page-head os-list-head">
+    <div class="os-list-head-main">
+        <span class="os-list-glyph" aria-hidden="true"><i class="bi bi-cash-stack"></i></span>
+        <div>
+            <h1 class="os-page-title">Payments <span class="os-count"><?= e((string) $result['total']) ?></span></h1>
+            <p class="os-page-sub"><?= $isCustomer ? 'Credits added to your account' : 'Credits added to user accounts' ?></p>
+        </div>
     </div>
-    <div class="d-flex flex-wrap gap-2">
+    <div class="d-flex flex-wrap gap-2 os-list-actions">
         <?php if ($isCustomer): ?>
             <a class="btn btn-primary btn-sm" href="<?= e(url('/payments/add-funds')) ?>"><i class="bi bi-wallet2 me-1"></i>Add funds</a>
         <?php endif; ?>
@@ -22,7 +26,7 @@ $basePath = '/payments';
 </div>
 
 <?php if (!$isCustomer): ?>
-<form method="get" class="os-toolbar row g-2 align-items-end mb-3" action="<?= e(url('/payments')) ?>">
+<form method="get" class="os-toolbar os-list-toolbar row g-2 align-items-end mb-3" action="<?= e(url('/payments')) ?>">
     <input type="hidden" name="sort" value="<?= e($sort) ?>">
     <input type="hidden" name="dir" value="<?= e($dir) ?>">
     <div class="col-12 col-md-4">
@@ -38,16 +42,17 @@ $basePath = '/payments';
 </form>
 <?php endif; ?>
 
-<div class="os-table-wrap os-report-card">
+<div class="os-table-wrap os-list-card os-report-card">
 <?php if ($result['total'] === 0): ?>
-    <div class="os-empty">
+    <div class="os-empty os-list-empty">
+        <div class="os-list-empty-icon" aria-hidden="true"><i class="bi bi-cash-stack"></i></div>
         <div class="os-empty-title">No payments</div>
         <div><?= $isCustomer ? 'No credits have been added to your account yet.' : 'Add a payment to credit a user’s prepaid balance.' ?></div>
         <?php if ($isCustomer): ?><a class="btn btn-primary btn-sm mt-3" href="<?= e(url('/payments/add-funds')) ?>">Add funds</a>
         <?php elseif ($canWrite): ?><a class="btn btn-primary btn-sm mt-3" href="<?= e(url('/payments/create')) ?>">Add the first payment</a><?php endif; ?>
     </div>
 <?php else: ?>
-    <div class="table-responsive"><table class="table table-sm table-hover mb-0 os-table">
+    <div class="os-table-scroll table-responsive"><table class="table table-sm table-hover mb-0 os-table">
         <thead><tr>
             <th><?= sort_link($basePath, $query, 'created_at', 'Time (UTC)', $sort, $dir) ?></th>
             <?php if (!$isCustomer): ?><th><?= sort_link($basePath, $query, 'customer_name', 'User', $sort, $dir) ?></th><?php endif; ?>
@@ -81,4 +86,5 @@ $basePath = '/payments';
     </table></div>
     <?php include __DIR__ . '/../partials/pagination.php'; ?>
 <?php endif; ?>
+</div>
 </div>

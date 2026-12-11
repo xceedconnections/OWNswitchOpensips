@@ -226,13 +226,37 @@ foreach ($fields as $f) {
 }
 $hideIdColumn = !empty($hideIdColumn);
 $colCount = ($hideIdColumn ? 0 : 1) + count($cols) + 1;
+$listIcons = [
+    '/trunks' => 'hdd-network',
+    '/providers' => 'building',
+    '/trunk-groups' => 'diagram-3',
+    '/rate-plans' => 'journal-text',
+    '/plan-prefixes' => 'signpost-split',
+    '/tariffs' => 'currency-exchange',
+    '/provider-rates' => 'tags',
+    '/prefixes' => 'hash',
+    '/area-codes' => 'geo-alt',
+    '/users' => 'people',
+    '/sip-users' => 'telephone-outbound',
+];
+$listIcon = $listIcons[$base] ?? 'table';
+$listTone = match ($base) {
+    '/trunks', '/providers', '/trunk-groups' => 'route',
+    '/rate-plans', '/plan-prefixes', '/tariffs', '/provider-rates', '/prefixes', '/area-codes' => 'billing',
+    '/users', '/sip-users' => 'people',
+    default => 'default',
+};
 ?>
-<div class="os-page-head">
-    <div>
-        <h1 class="os-page-title"><?= e($plural) ?> <span class="os-count"><?= e($result['total']) ?></span></h1>
-        <p class="os-page-sub"><?= e((int) $result['total'] === 0 && $emptyHint !== '' ? $emptyHint : ('Manage ' . strtolower($plural))) ?></p>
+<div class="os-list-suite" data-list-base="<?= e((string) $base) ?>" data-list-tone="<?= e($listTone) ?>">
+<div class="os-page-head os-list-head">
+    <div class="os-list-head-main">
+        <span class="os-list-glyph" aria-hidden="true"><i class="bi bi-<?= e($listIcon) ?>"></i></span>
+        <div>
+            <h1 class="os-page-title"><?= e($plural) ?> <span class="os-count"><?= e($result['total']) ?></span></h1>
+            <p class="os-page-sub"><?= e((int) $result['total'] === 0 && $emptyHint !== '' ? $emptyHint : ('Manage ' . strtolower($plural))) ?></p>
+        </div>
     </div>
-    <div class="d-flex flex-wrap gap-2">
+    <div class="d-flex flex-wrap gap-2 os-list-actions">
         <?php foreach (($headerLinks ?? []) as $link): ?>
             <a class="btn <?= e((string) ($link['class'] ?? 'btn-outline-secondary')) ?> btn-sm" href="<?= e(url((string) $link['href'])) ?>">
                 <?php if (!empty($link['icon'])): ?><i class="bi bi-<?= e((string) $link['icon']) ?> me-1"></i><?php endif; ?>
@@ -256,13 +280,13 @@ $bulkPrefixUpdate = !empty($bulkPrefixUpdate);
 $showBulk = ($bulkDelete || $bulkRateUpdate || $bulkPrefixUpdate) && $canWrite;
 $ownerFilter = $ownerFilter ?? null;
 ?>
-<form method="get" class="os-toolbar row g-2 align-items-end" action="<?= e(url($base)) ?>">
+<form method="get" class="os-toolbar os-list-toolbar row g-2 align-items-end" action="<?= e(url($base)) ?>">
     <input type="hidden" name="sort" value="<?= e($sort) ?>">
     <input type="hidden" name="dir" value="<?= e($dir) ?>">
     <div class="col-12 col-md-4">
         <label class="form-label small mb-1" for="q">Search</label>
-        <div class="input-group input-group-sm">
-            <span class="input-group-text bg-white"><i class="bi bi-search"></i></span>
+        <div class="input-group input-group-sm os-search-group">
+            <span class="input-group-text"><i class="bi bi-search"></i></span>
             <input type="search" class="form-control" id="q" name="q" value="<?= e($q) ?>" placeholder="Search…" maxlength="100" aria-label="Search">
         </div>
     </div>
@@ -290,9 +314,10 @@ $ownerFilter = $ownerFilter ?? null;
     <div class="col-auto"><button class="btn btn-outline-secondary btn-sm" type="submit">Filter</button></div>
 </form>
 
-<div class="os-table-wrap">
+<div class="os-table-wrap os-list-card">
     <?php if ($result['total'] === 0): ?>
-        <div class="os-empty">
+        <div class="os-empty os-list-empty">
+            <div class="os-list-empty-icon" aria-hidden="true"><i class="bi bi-<?= e($listIcon) ?>"></i></div>
             <div class="os-empty-title">No <?= e(strtolower($plural)) ?> found</div>
             <div><?= e($q !== '' || $filters ? 'Nothing matches the current filters.' : $emptyHint) ?></div>
             <?php if ($canWrite && $q === '' && !$filters): ?>
@@ -308,7 +333,7 @@ $ownerFilter = $ownerFilter ?? null;
                 <?php foreach ($filters as $fk => $fv): ?>
                     <input type="hidden" name="<?= e((string) $fk) ?>" value="<?= e((string) $fv) ?>">
                 <?php endforeach; ?>
-                <div class="d-flex flex-wrap gap-2 align-items-center px-2 py-2 border-bottom bg-light">
+                <div class="os-bulk-bar d-flex flex-wrap gap-2 align-items-center">
                     <?php if ($bulkDelete): ?>
                     <button type="submit" class="btn btn-outline-danger btn-sm" data-bulk-mode="selected" data-confirm="Delete selected <?= e(strtolower($plural)) ?>? This cannot be undone.">
                         <i class="bi bi-trash me-1"></i>Delete selected
@@ -578,5 +603,6 @@ $ownerFilter = $ownerFilter ?? null;
         <?php endif; ?>
         <?php include __DIR__ . '/../partials/pagination.php'; ?>
     <?php endif; ?>
+</div>
 </div>
 <?php unset($colCount); ?>
