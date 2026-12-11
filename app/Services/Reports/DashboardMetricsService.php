@@ -617,13 +617,13 @@ final class DashboardMetricsService
         }
         $ph = implode(',', array_fill(0, count($usernames), '?'));
         [$cw, $cp] = $scope->where('customer', 'cu');
-        $sql = "SELECT cu.id, cu.name, cu.billing_mode, cu.credit_limit,
+        $sql = "SELECT cu.id, cu.name, cu.billing_mode, cu.credit_limit, cu.reserve_balance,
                        COALESCE(b.balance, 0) AS balance, COALESCE(b.reserved, 0) AS reserved
                 FROM sip_accounts s
                 INNER JOIN customers cu ON cu.id = s.customer_id
                 LEFT JOIN balances b ON b.customer_id = cu.id
                 WHERE s.username IN ({$ph}) AND ({$cw})
-                GROUP BY cu.id, cu.name, cu.billing_mode, cu.credit_limit, b.balance, b.reserved
+                GROUP BY cu.id, cu.name, cu.billing_mode, cu.credit_limit, cu.reserve_balance, b.balance, b.reserved
                 LIMIT 40";
         $st = $this->pdo->prepare($sql);
         $st->execute(array_merge($usernames, $cp));
@@ -638,10 +638,11 @@ final class DashboardMetricsService
             if ($mode === 'postpaid') {
                 continue;
             }
-            $avail = bcadd(
-                bcsub((string) ($r['balance'] ?? '0'), (string) ($r['reserved'] ?? '0'), 6),
+            $avail = \Ownswitch\Services\Billing\LedgerService::computeAvailable(
+                (string) ($r['balance'] ?? '0'),
+                (string) ($r['reserved'] ?? '0'),
                 (string) ($r['credit_limit'] ?? '0'),
-                6
+                (string) ($r['reserve_balance'] ?? '0')
             );
             if (bccomp($avail, '10', 6) >= 0) {
                 continue;

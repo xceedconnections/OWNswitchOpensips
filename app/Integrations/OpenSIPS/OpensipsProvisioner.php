@@ -290,7 +290,7 @@ final class OpensipsProvisioner
         }
         try {
             $portal = \Ownswitch\App::db();
-            $st = $portal->prepare('SELECT billing_mode, credit_limit, status FROM customers WHERE id = ? LIMIT 1');
+            $st = $portal->prepare('SELECT billing_mode, credit_limit, reserve_balance, status FROM customers WHERE id = ? LIMIT 1');
             $st->execute([$cid]);
             $c = $st->fetch(\PDO::FETCH_ASSOC);
             if (!$c) {
@@ -304,7 +304,12 @@ final class OpensipsProvisioner
                 $mode = 'prepaid';
             }
             $avail = (new \Ownswitch\Services\Billing\LedgerService($portal))
-                ->availableCredit($cid, $mode, (string) ($c['credit_limit'] ?? '0'));
+                ->availableCredit(
+                    $cid,
+                    $mode,
+                    (string) ($c['credit_limit'] ?? '0'),
+                    (string) ($c['reserve_balance'] ?? '0')
+                );
             return bccomp($avail, '0', 6) > 0;
         } catch (\Throwable) {
             return true;

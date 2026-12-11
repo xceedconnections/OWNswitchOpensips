@@ -79,7 +79,7 @@ final class DashboardController extends BaseController
 
         if ($scope->customerId !== null) {
             try {
-                $c = $pdo->prepare('SELECT name, billing_mode, credit_limit, currency, status FROM customers WHERE id = ?');
+                $c = $pdo->prepare('SELECT name, billing_mode, credit_limit, reserve_balance, currency, status FROM customers WHERE id = ?');
                 $c->execute([$scope->customerId]);
                 $cust = $c->fetch() ?: null;
             } catch (\Throwable) {
@@ -91,7 +91,12 @@ final class DashboardController extends BaseController
                 $ledger = new LedgerService($pdo);
                 $balance = $ledger->balance($scope->customerId);
                 $available = $cust
-                    ? $ledger->availableCredit($scope->customerId, (string) $cust['billing_mode'], (string) $cust['credit_limit'])
+                    ? $ledger->availableCredit(
+                        $scope->customerId,
+                        (string) $cust['billing_mode'],
+                        (string) $cust['credit_limit'],
+                        (string) ($cust['reserve_balance'] ?? '0')
+                    )
                     : '0';
             } catch (\Throwable) {
             }
@@ -145,8 +150,9 @@ final class DashboardController extends BaseController
             // Normalize money strings for reliable bccomp (null/empty → 0)
             $balance = bcadd((string) ($balance !== '' ? $balance : '0'), '0', 6);
             $available = bcadd((string) ($available !== '' ? $available : '0'), '0', 6);
-            // Prepaid: pause when available OR ledger balance is 0 or negative (matches OpenSIPS allow_calls)
-            $fundsEmpty = bccomp($available, '0', 6) <= 0 || bccomp($balance, '0', 6) <= 0;
+            // Prepaid: pause when spendable (balance − reserve + credit limit) is empty — matches dial / allow_calls.
+            // Ledger balance may still be > 0 while under the reserve floor (new calls blocked; live calls keep running).
+            $fundsEmpty = bccomp($available, '0', 6) <= 0;
             $callsPaused = $status !== 'active' || ($billingMode !== 'postpaid' && $fundsEmpty);
             // Orange warning: still callable but under $10 (or 10 units of account currency)
             $lowBalanceWarn = !$callsPaused && $billingMode !== 'postpaid'

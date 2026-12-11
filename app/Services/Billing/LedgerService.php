@@ -122,17 +122,51 @@ final class LedgerService
     }
 
     /**
-     * Spendable amount for prepaid and postpaid:
-     * available = balance - reserved + credit_limit
-     * (credit_limit lets the wallet go negative up to that amount; balance is negative when the customer owes).
+     * Spendable amount for **new** calls (prepaid and postpaid):
+     * available = balance - reserved + credit_limit - reserve_balance
+     * (credit_limit lets the wallet go negative up to that amount; reserve_balance is always held back
+     * so new INVITEs stop while running calls may still settle into / past the reserve).
+     *
+     * Pass $reserveBalance explicitly on hot paths; omit/null to load customers.reserve_balance.
      */
-    public function availableCredit(int $customerId, string $billingMode, string $creditLimit): string
+    public function availableCredit(int $customerId, string $billingMode, string $creditLimit, ?string $reserveBalance = null): string
     {
         $st = $this->pdo->prepare('SELECT balance, reserved FROM balances WHERE customer_id = ?');
         $st->execute([$customerId]);
         $row = $st->fetch(PDO::FETCH_ASSOC) ?: ['balance' => '0', 'reserved' => '0'];
-        $avail = bcsub((string) $row['balance'], (string) $row['reserved'], 6);
-        return bcadd($avail, $creditLimit !== '' ? $creditLimit : '0', 6);
+        if ($reserveBalance === null) {
+            $reserveBalance = $this->customerReserveBalance($customerId);
+        }
+        return self::computeAvailable(
+            (string) $row['balance'],
+            (string) $row['reserved'],
+            $creditLimit,
+            $reserveBalance
+        );
+    }
+
+    public function customerReserveBalance(int $customerId): string
+    {
+        try {
+            $st = $this->pdo->prepare('SELECT reserve_balance FROM customers WHERE id = ? LIMIT 1');
+            $st->execute([$customerId]);
+            $v = $st->fetchColumn();
+            return $v === false || $v === null || $v === '' ? '0' : (string) $v;
+        } catch (\Throwable) {
+            return '0';
+        }
+    }
+
+    /** Pure available-credit math (shared with dial hot path). */
+    public static function computeAvailable(string $balance, string $reserved, string $creditLimit, string $reserveBalance = '0'): string
+    {
+        $avail = bcsub($balance !== '' ? $balance : '0', $reserved !== '' ? $reserved : '0', 6);
+        $avail = bcadd($avail, $creditLimit !== '' ? $creditLimit : '0', 6);
+        $floor = $reserveBalance !== '' ? $reserveBalance : '0';
+        if (bccomp($floor, '0', 6) > 0) {
+            $avail = bcsub($avail, $floor, 6);
+        }
+        return $avail;
     }
 
     public function ensureBalanceRow(int $customerId): void

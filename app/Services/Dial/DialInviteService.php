@@ -87,7 +87,8 @@ final class DialInviteService
             $billingMode = 'prepaid';
         }
         $creditLimit = (string) ($acct['credit_limit'] ?? '0');
-        $avail = $this->availableCreditHot($customerId, $billingMode, $creditLimit);
+        $reserveBalance = (string) ($acct['reserve_balance'] ?? '0');
+        $avail = $this->availableCreditHot($customerId, $billingMode, $creditLimit, $reserveBalance);
         if (bccomp($avail, '0', 6) <= 0) {
             $fields['allow'] = '0';
             return ['ok' => false, 'deny' => 'no_balance', 'fields' => $fields];
@@ -175,7 +176,7 @@ final class DialInviteService
                 "SELECT s.id, s.customer_id, s.routing_plan_id, s.dnc_group_id, s.caller_id_mode, s.caller_id,
                         s.media_policy, s.dtmf_pass, s.cid_min_len, s.cid_max_len, s.dst_format, s.dst_prefix_map,
                         s.callerid_group_id, s.max_channels, s.max_cps, s.rate_cap, s.status,
-                        c.status AS customer_status, c.billing_mode, c.credit_limit,
+                        c.status AS customer_status, c.billing_mode, c.credit_limit, c.reserve_balance,
                         b.balance AS wallet_balance, b.reserved AS wallet_reserved
                  FROM sip_accounts s
                  LEFT JOIN customers c ON c.id = s.customer_id
@@ -185,7 +186,27 @@ final class DialInviteService
             $st->execute([$user]);
             $row = $st->fetch(PDO::FETCH_ASSOC);
         } catch (\Throwable) {
-            return null;
+            // Pre-migration fallback (no customers.reserve_balance yet).
+            try {
+                $st = $this->pdo->prepare(
+                    "SELECT s.id, s.customer_id, s.routing_plan_id, s.dnc_group_id, s.caller_id_mode, s.caller_id,
+                            s.media_policy, s.dtmf_pass, s.cid_min_len, s.cid_max_len, s.dst_format, s.dst_prefix_map,
+                            s.callerid_group_id, s.max_channels, s.max_cps, s.rate_cap, s.status,
+                            c.status AS customer_status, c.billing_mode, c.credit_limit,
+                            b.balance AS wallet_balance, b.reserved AS wallet_reserved
+                     FROM sip_accounts s
+                     LEFT JOIN customers c ON c.id = s.customer_id
+                     LEFT JOIN balances b ON b.customer_id = s.customer_id
+                     WHERE s.username = ? LIMIT 1"
+                );
+                $st->execute([$user]);
+                $row = $st->fetch(PDO::FETCH_ASSOC);
+                if (is_array($row)) {
+                    $row['reserve_balance'] = '0';
+                }
+            } catch (\Throwable) {
+                return null;
+            }
         }
         if (!is_array($row) || ($row['status'] ?? '') !== 'active') {
             DialHotCache::set($cacheKey, false, 10);
@@ -198,11 +219,11 @@ final class DialInviteService
             if ($mode === '') {
                 $mode = 'prepaid';
             }
-            $avail = $this->computeAvailable(
+            $avail = \Ownswitch\Services\Billing\LedgerService::computeAvailable(
                 (string) ($row['wallet_balance'] ?? '0'),
                 (string) ($row['wallet_reserved'] ?? '0'),
-                $mode,
-                (string) ($row['credit_limit'] ?? '0')
+                (string) ($row['credit_limit'] ?? '0'),
+                (string) ($row['reserve_balance'] ?? '0')
             );
             DialHotCache::set('avail:' . $cid, $avail, 2);
         }
@@ -212,7 +233,7 @@ final class DialInviteService
     }
 
     /** Spendable credit with 2s hot cache — one PK read per customer under dialer CPS. */
-    private function availableCreditHot(int $customerId, string $billingMode, string $creditLimit): string
+    private function availableCreditHot(int $customerId, string $billingMode, string $creditLimit, string $reserveBalance = '0'): string
     {
         $key = 'avail:' . $customerId;
         $cached = DialHotCache::get($key);
@@ -223,24 +244,17 @@ final class DialInviteService
             $st = $this->pdo->prepare('SELECT balance, reserved FROM balances WHERE customer_id = ? LIMIT 1');
             $st->execute([$customerId]);
             $row = $st->fetch(PDO::FETCH_ASSOC) ?: ['balance' => '0', 'reserved' => '0'];
-            $avail = $this->computeAvailable(
+            $avail = \Ownswitch\Services\Billing\LedgerService::computeAvailable(
                 (string) ($row['balance'] ?? '0'),
                 (string) ($row['reserved'] ?? '0'),
-                $billingMode,
-                $creditLimit
+                $creditLimit,
+                $reserveBalance
             );
         } catch (\Throwable) {
             $avail = '0';
         }
         DialHotCache::set($key, $avail, 2);
         return $avail;
-    }
-
-    /** Prepaid and postpaid: balance - reserved + credit_limit (limit allows going negative). */
-    private function computeAvailable(string $balance, string $reserved, string $billingMode, string $creditLimit): string
-    {
-        $avail = bcsub($balance, $reserved, 6);
-        return bcadd($avail, $creditLimit !== '' ? $creditLimit : '0', 6);
     }
 
     /**
