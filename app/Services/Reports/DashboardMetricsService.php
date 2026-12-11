@@ -124,6 +124,16 @@ final class DashboardMetricsService
                     'href' => '/billing/refill',
                 ];
             }
+            foreach ($this->zeroAsrTrunks($scope) as $row) {
+                $items[] = [
+                    'kind' => 'trunk_asr_zero',
+                    'level' => 'critical',
+                    'title' => '0% ASR · ' . $row['name'],
+                    'body' => 'No answers in the last hour (' . $row['answered'] . '/' . $row['attempts']
+                        . ' answered)' . ($row['carrier'] !== '' ? ' · ' . $row['carrier'] : ''),
+                    'href' => '/trunks/' . $row['id'] . '/edit',
+                ];
+            }
             foreach ($this->trunkPriorityAttention($scope) as $row) {
                 $items[] = [
                     'kind' => 'trunk_priority',
@@ -137,6 +147,63 @@ final class DashboardMetricsService
             error_log('[ownswitch] dashboard attention: ' . $e->getMessage());
         }
         return array_slice($items, 0, 12);
+    }
+
+    /**
+     * Active trunks with traffic but 0% ASR in the last hour.
+     *
+     * @return list<array{id:int,name:string,carrier:string,attempts:int,answered:int}>
+     */
+    private function zeroAsrTrunks(TenantScope $scope): array
+    {
+        if (!$scope->isGlobal() && !$scope->isStaff()) {
+            return [];
+        }
+        if (!$this->tableExists('cdrs') || !$this->tableExists('carrier_trunks')) {
+            return [];
+        }
+        $since = gmdate('Y-m-d H:i:s', time() - 3600);
+        try {
+            $hasCarriers = $this->tableExists('carriers');
+            $sql = $hasCarriers
+                ? "SELECT t.id, t.name, COALESCE(c.name, '') AS carrier,
+                          COUNT(*) AS attempts,
+                          SUM(CASE WHEN cdr.disposition = 'ANSWERED' AND cdr.duration_actual > 0 THEN 1 ELSE 0 END) AS answered
+                   FROM cdrs cdr
+                   INNER JOIN carrier_trunks t ON t.id = cdr.carrier_trunk_id
+                   LEFT JOIN carriers c ON c.id = t.carrier_id
+                   WHERE cdr.setup_at >= ? AND cdr.carrier_trunk_id IS NOT NULL
+                   GROUP BY t.id, t.name, c.name
+                   HAVING attempts >= 5 AND answered = 0
+                   ORDER BY attempts DESC
+                   LIMIT 8"
+                : "SELECT t.id, t.name, '' AS carrier,
+                          COUNT(*) AS attempts,
+                          SUM(CASE WHEN cdr.disposition = 'ANSWERED' AND cdr.duration_actual > 0 THEN 1 ELSE 0 END) AS answered
+                   FROM cdrs cdr
+                   INNER JOIN carrier_trunks t ON t.id = cdr.carrier_trunk_id
+                   WHERE cdr.setup_at >= ? AND cdr.carrier_trunk_id IS NOT NULL
+                   GROUP BY t.id, t.name
+                   HAVING attempts >= 5 AND answered = 0
+                   ORDER BY attempts DESC
+                   LIMIT 8";
+            $st = $this->pdo->prepare($sql);
+            $st->execute([$since]);
+            $out = [];
+            foreach ($st->fetchAll(PDO::FETCH_ASSOC) ?: [] as $r) {
+                $out[] = [
+                    'id' => (int) $r['id'],
+                    'name' => (string) $r['name'],
+                    'carrier' => trim((string) ($r['carrier'] ?? '')),
+                    'attempts' => (int) ($r['attempts'] ?? 0),
+                    'answered' => (int) ($r['answered'] ?? 0),
+                ];
+            }
+            return $out;
+        } catch (\Throwable $e) {
+            error_log('[ownswitch] zero ASR trunks: ' . $e->getMessage());
+            return [];
+        }
     }
 
     /**
