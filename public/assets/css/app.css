@@ -1535,7 +1535,7 @@ body.os-app > .os-shell > .os-main-top { flex: 1 0 auto; }
 .os-dialer-wrap {
   display: flex;
   justify-content: center;
-  align-items: stretch;
+  align-items: flex-start;
   flex-wrap: wrap;
   gap: .75rem;
   padding: .15rem 0 1rem;
@@ -1678,38 +1678,60 @@ body.os-app > .os-shell > .os-main-top { flex: 1 0 auto; }
   min-width: 0;
 }
 .os-phone-suggest {
-  display: block;
+  display: flex;
+  flex-direction: column;
+  gap: .15rem;
   width: 100%;
   margin-top: .35rem;
-  border: 1px solid rgba(251, 146, 60, .45);
-  background: rgba(251, 146, 60, .16);
-  color: #ffedd5;
+  max-height: 9.5rem;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid rgba(125, 211, 252, .35);
+  background: rgba(15, 23, 42, .92);
+  color: #e2e8f0;
   border-radius: .55rem;
-  padding: .35rem .5rem;
-  text-align: center;
+  padding: .25rem;
+  text-align: left;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 1.05rem;
-  letter-spacing: .05em;
-  cursor: pointer;
+  font-size: .88rem;
+  letter-spacing: .03em;
   line-height: 1.25;
 }
 .os-phone-suggest[hidden] {
   display: none !important;
 }
-.os-phone-suggest:hover {
-  background: rgba(251, 146, 60, .26);
-  border-color: rgba(251, 191, 36, .65);
+.os-phone-suggest-item {
+  display: block;
+  width: 100%;
+  border: 0;
+  border-radius: .4rem;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  padding: .35rem .45rem;
+  cursor: pointer;
+  font: inherit;
+}
+.os-phone-suggest-item:hover,
+.os-phone-suggest-item:focus {
+  background: rgba(14, 165, 233, .22);
+  outline: none;
 }
 .os-phone-suggest-match {
-  background: rgba(251, 146, 60, .55);
-  color: #fff7ed;
-  border-radius: .25rem;
-  padding: 0 .05em;
-  box-shadow: inset 0 0 0 1px rgba(251, 146, 60, .35);
+  color: #7dd3fc;
+  font-weight: 700;
 }
 .os-phone-suggest-rest {
-  color: #fdba74;
-  opacity: .95;
+  color: #cbd5e1;
+}
+.os-phone-suggest-meta {
+  display: block;
+  margin-top: .1rem;
+  font-size: .65rem;
+  color: #94a3b8;
+  font-family: inherit;
+  letter-spacing: 0;
 }
 .os-phone-history-btn {
   width: 2.35rem;
@@ -1741,8 +1763,10 @@ body.os-app > .os-shell > .os-main-top { flex: 1 0 auto; }
     0 0 0 1px rgba(148, 163, 184, .18),
     0 18px 36px rgba(15, 23, 42, .42);
   overflow: hidden;
-  align-self: stretch;
-  min-height: 100%;
+  align-self: flex-start;
+  /* Match phone height; scroll only inside the list, not the page */
+  height: min(36rem, calc(100vh - 10rem));
+  max-height: min(36rem, calc(100vh - 10rem));
 }
 .os-phone-history[hidden] {
   display: none !important;
@@ -1770,9 +1794,11 @@ body.os-app > .os-shell > .os-main-top { flex: 1 0 auto; }
 }
 .os-phone-history-list {
   flex: 1 1 auto;
-  max-height: none;
-  overflow: auto;
-  min-height: 12rem;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
 }
 .os-phone-history-empty {
   padding: .7rem .65rem;

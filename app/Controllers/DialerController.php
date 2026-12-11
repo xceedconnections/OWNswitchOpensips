@@ -24,17 +24,30 @@ final class DialerController extends BaseController
             $webrtc = (new WebrtcService())->status();
         } catch (\Throwable) {
         }
+        $switchName = 'ON Switch';
+        try {
+            $sn = trim((string) (new \Ownswitch\Services\Settings\SettingsService($this->db()))->get('switch_name', ''));
+            if ($sn !== '') {
+                $switchName = preg_match('/^own[\s_-]*switch$/i', $sn) ? 'ON Switch' : $sn;
+            }
+        } catch (\Throwable) {
+        }
         return $this->view('dialer/index', [
             'title' => 'Web-Dialer',
             'accounts' => $accounts,
             'error' => $accounts === [] ? self::NO_ACCOUNT : '',
             'webrtc' => $webrtc,
             'sipDomain' => $this->sipDomain($r),
+            'switchName' => $switchName,
             'pageScripts' => $accounts === [] ? [] : ['js/jssip.min.js', 'js/dialer.js'],
         ]);
     }
 
-    /** Last 500 dialed numbers for the selected SIP account (from CDRs). */
+    /**
+     * Dial history / number suggest for the selected SIP account (from CDRs).
+     * - Default: last 20 call rows for the Last dialed panel
+     * - q=digits: unique destinations matching that prefix (live Number-field suggest)
+     */
     public function history(Request $r, array $p = []): Response
     {
         $id = (int) $r->input('sip_account_id', 0);
@@ -43,13 +56,64 @@ final class DialerController extends BaseController
             return $this->json(['ok' => false, 'error' => self::NO_ACCOUNT, 'rows' => []], 403);
         }
         $tz = \Ownswitch\Support\Timezone::fromUser($this->user($r));
+        $q = preg_replace('/\D+/', '', (string) $r->input('q', '')) ?: '';
+        $limit = (int) $r->input('limit', $q !== '' ? 30 : 20);
+        if ($limit < 1) {
+            $limit = 20;
+        }
+        if ($limit > 100) {
+            $limit = 100;
+        }
         try {
+            if ($q !== '') {
+                // Live suggest: distinct destinations that start with the typed prefix
+                $st = $this->db()->prepare(
+                    "SELECT dst_raw, dst_normalized, disposition, setup_at, duration_actual, sip_response
+                     FROM cdrs
+                     WHERE sip_account_id = ?
+                       AND (
+                         REPLACE(REPLACE(REPLACE(COALESCE(dst_raw,''),'+',''),' ',''),'-','') LIKE ?
+                         OR REPLACE(REPLACE(REPLACE(COALESCE(dst_normalized,''),'+',''),' ',''),'-','') LIKE ?
+                       )
+                     ORDER BY setup_at DESC
+                     LIMIT 200"
+                );
+                $like = $q . '%';
+                $st->execute([(int) $row['id'], $like, $like]);
+                $rows = [];
+                $seen = [];
+                foreach ($st->fetchAll(\PDO::FETCH_ASSOC) ?: [] as $c) {
+                    $dst = preg_replace('/\D+/', '', (string) ($c['dst_raw'] ?? '')) ?: '';
+                    if ($dst === '') {
+                        $dst = preg_replace('/\D+/', '', (string) ($c['dst_normalized'] ?? '')) ?: '';
+                    }
+                    if ($dst === '' || !str_starts_with($dst, $q) || isset($seen[$dst])) {
+                        continue;
+                    }
+                    $seen[$dst] = true;
+                    $disp = strtoupper((string) ($c['disposition'] ?? 'FAILED'));
+                    $connected = $disp === 'ANSWERED' && (int) ($c['duration_actual'] ?? 0) > 0;
+                    $rows[] = [
+                        'number' => $dst,
+                        'disposition' => $disp,
+                        'connected' => $connected,
+                        'duration' => (int) ($c['duration_actual'] ?? 0),
+                        'sip' => (int) ($c['sip_response'] ?? 0),
+                        'at' => \Ownswitch\Support\Timezone::format((string) ($c['setup_at'] ?? ''), $tz),
+                    ];
+                    if (count($rows) >= $limit) {
+                        break;
+                    }
+                }
+                return $this->json(['ok' => true, 'rows' => $rows, 'q' => $q]);
+            }
+
             $st = $this->db()->prepare(
                 "SELECT dst_raw, dst_normalized, disposition, setup_at, duration_actual, sip_response
                  FROM cdrs
                  WHERE sip_account_id = ?
                  ORDER BY setup_at DESC
-                 LIMIT 500"
+                 LIMIT " . (int) $limit
             );
             $st->execute([(int) $row['id']]);
             $rows = [];

@@ -31,7 +31,7 @@ final class View
             'menu'    => Menu::for($role, $menuUser),
             'menuSearch' => Menu::searchIndex($role, $menuUser),
             'killSwitch' => $killSwitch,
-        ] + ['title' => 'Ownswitch']);
+        ] + ['title' => 'ON Switch']);
     }
 
     /** @param array<string,mixed> $data */

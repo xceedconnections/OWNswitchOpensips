@@ -47,13 +47,17 @@ $initials = static function (string $name): string {
     return $a . $b;
 };
 $logoUrl = null;
-$footerBrand = 'Ownswitch';
+$footerBrand = 'ON Switch';
 try {
     $settingsSvc = new \Ownswitch\Services\Settings\SettingsService(\Ownswitch\App::db());
     $logoUrl = switch_logo_url();
     $sn = $settingsSvc->get('switch_name', '');
     if (is_string($sn) && trim($sn) !== '') {
         $footerBrand = trim($sn);
+        // Legacy product name → ON Switch
+        if (preg_match('/^own[\s_-]*switch$/i', $footerBrand)) {
+            $footerBrand = 'ON Switch';
+        }
     }
 } catch (\Throwable) {
     $logoUrl = null;
@@ -74,7 +78,7 @@ if ($user && in_array($user['role'] ?? '', ['customer_owner', 'customer_tech'], 
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="robots" content="noindex,nofollow">
-    <title><?= e($title) ?> · Ownswitch</title>
+    <title><?= e($title) ?> · <?= e($footerBrand) ?></title>
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" crossorigin="anonymous">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" crossorigin="anonymous">
     <link rel="stylesheet" href="<?= e(asset('css/app.css')) ?>">

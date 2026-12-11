@@ -45,7 +45,7 @@ final class SettingsService
         ],
         'recording_retention_days'    => ['Recording retention (days)', 'int', 'Days to keep OpenSIPS recording WAVs under recordings/ (cleanup job). Default 7.', 'general'],
         'switch_logo'                 => ['Switch logo', 'logo', 'PNG/JPG/WEBP/SVG, max 2 MB. Shown on the login page and in the top navigation.', 'general'],
-        'switch_name'                 => ['Switch display name', 'text', 'Slogan on the login page and in the portal footer. Leave blank to hide the login title.', 'general'],
+        'switch_name'                 => ['Switch display name', 'text', 'Shown on login and in the portal footer (e.g. ON Switch). Leave blank to use the default ON Switch brand; the “ON-Switch - Powered By Xceed Connections” line stays fixed.', 'general'],
         'system_timezone'             => [
             'System timezone',
             'timezone',

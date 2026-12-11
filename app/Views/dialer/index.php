@@ -1,5 +1,9 @@
 <?php
-/** @var list<array{id:int,username:string}> $accounts @var string $error @var array $webrtc @var string $sipDomain */
+/** @var list<array{id:int,username:string}> $accounts @var string $error @var array $webrtc @var string $sipDomain @var string $switchName */
+$switchName = trim((string) ($switchName ?? 'ON Switch'));
+if ($switchName === '') {
+    $switchName = 'ON Switch';
+}
 ?>
 <div class="os-page-head os-dialer-head">
     <div>
@@ -21,7 +25,7 @@
              data-domain="<?= e((string) ($sipDomain ?? '')) ?>">
             <?= csrf_field() ?>
             <div class="os-phone-top">
-                <div class="os-phone-brand">ON Switch</div>
+                <div class="os-phone-brand"><?= e($switchName) ?></div>
                 <div class="os-phone-link" id="os-dialer-link" data-state="offline">
                     <span class="os-phone-dot" aria-hidden="true"></span>
                     <span id="os-dialer-link-text">Disconnected</span>
@@ -50,7 +54,7 @@
                         <i class="bi bi-chevron-right" aria-hidden="true"></i>
                     </button>
                 </div>
-                <button type="button" class="os-phone-suggest" id="os-dialer-suggest" hidden title="Use matched CDR number"></button>
+                <div class="os-phone-suggest" id="os-dialer-suggest" hidden role="listbox" aria-label="Matching dialed numbers"></div>
             </div>
 
             <div class="os-phone-meters">

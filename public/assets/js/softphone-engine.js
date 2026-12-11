@@ -107,11 +107,11 @@
         });
         ua.on('disconnected', function () {
             post({ type: 'status', state: 'offline', label: 'Disconnected' });
-            post({ type: 'notify', kind: 'registration', title: 'Ownswitch', message: 'SIP disconnected' });
+            post({ type: 'notify', kind: 'registration', title: 'ON Switch', message: 'SIP disconnected' });
         });
         ua.on('registered', function () {
             post({ type: 'status', state: 'online', label: 'Registered' });
-            post({ type: 'notify', kind: 'registration', title: 'Ownswitch', message: 'Registered as ' + cred.username });
+            post({ type: 'notify', kind: 'registration', title: 'ON Switch', message: 'Registered as ' + cred.username });
         });
         ua.on('unregistered', function () {
             post({ type: 'status', state: 'offline', label: 'Unregistered' });

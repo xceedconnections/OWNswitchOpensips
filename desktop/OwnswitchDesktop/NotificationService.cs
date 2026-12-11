@@ -17,7 +17,7 @@ public sealed class NotificationService : IDisposable
         _tray = new NotifyIcon
         {
             Visible = true,
-            Text = "Ownswitch Softphone",
+            Text = "ON Switch Softphone",
             Icon = System.Drawing.SystemIcons.Application,
         };
         _tray.DoubleClick += (_, _) => ShowMain();
@@ -38,7 +38,7 @@ public sealed class NotificationService : IDisposable
             if (_owner.WindowState == WindowState.Minimized)
             {
                 _owner.Hide();
-                Notify("Ownswitch Softphone", "Still running in the system tray.", ToolTipIcon.Info);
+                Notify("ON Switch Softphone", "Still running in the system tray.", ToolTipIcon.Info);
             }
         };
     }
@@ -73,7 +73,7 @@ public sealed class NotificationService : IDisposable
         if (_exitRequested) return;
         e.Cancel = true;
         _owner.Hide();
-        Notify("Ownswitch Softphone", "Minimized to tray. Right-click the tray icon to Exit.", ToolTipIcon.Info);
+        Notify("ON Switch Softphone", "Minimized to tray. Right-click the tray icon to Exit.", ToolTipIcon.Info);
     }
 
     public void ExitApp()

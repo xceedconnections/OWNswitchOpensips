@@ -150,7 +150,7 @@ final class MailService
         }
         $brand = trim((string) $this->settings->get('switch_name', ''));
         if ($brand === '') {
-            $brand = 'Ownswitch';
+            $brand = 'ON Switch';
         }
         $name = trim((string) ($customer['full_name'] ?? ''));
         if ($name === '') {

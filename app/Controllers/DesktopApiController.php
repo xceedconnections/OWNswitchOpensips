@@ -330,7 +330,7 @@ final class DesktopApiController extends BaseController
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1"/>
-<title>Ownswitch Softphone Engine</title>
+<title>ON Switch Softphone Engine</title>
 <style>html,body{margin:0;background:#0b1220;color:#9fb3c8;font:14px Segoe UI,sans-serif}#log{padding:8px;white-space:pre-wrap;font-size:11px;opacity:.7}</style>
 </head>
 <body>

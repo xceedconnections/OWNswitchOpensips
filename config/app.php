@@ -5,7 +5,7 @@ declare(strict_types=1);
 use Ownswitch\Support\Env;
 
 return [
-    'name'     => Env::get('APP_NAME', 'Ownswitch'),
+    'name'     => Env::get('APP_NAME', 'ON Switch'),
     'env'      => Env::get('APP_ENV', 'production'),
     'debug'    => (bool) Env::get('APP_DEBUG', false),
     'key'      => (string) Env::get('APP_KEY', ''),

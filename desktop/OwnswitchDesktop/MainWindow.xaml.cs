@@ -109,7 +109,7 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             CallStatus.Text = "Engine failed: " + ex.Message;
-            _notify?.Notify("Ownswitch", "WebView2 engine failed to start. Install Edge WebView2 Runtime.", ToolTipIcon.Error);
+            _notify?.Notify("ON Switch", "WebView2 engine failed to start. Install Edge WebView2 Runtime.", ToolTipIcon.Error);
         }
     }
 
@@ -179,9 +179,9 @@ public partial class MainWindow : Window
                         NavigateTo("dialer");
                         break;
                     case "notify":
-                        var title = root.TryGetProperty("title", out var ti) ? ti.GetString() : "Ownswitch";
+                        var title = root.TryGetProperty("title", out var ti) ? ti.GetString() : "ON Switch";
                         var msg = root.TryGetProperty("message", out var m) ? m.GetString() : "";
-                        _notify?.Notify(title ?? "Ownswitch", msg ?? "", ToolTipIcon.Info);
+                        _notify?.Notify(title ?? "ON Switch", msg ?? "", ToolTipIcon.Info);
                         break;
                     case "error":
                         var err = root.TryGetProperty("message", out var em) ? em.GetString() : "Error";
