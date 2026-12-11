@@ -359,7 +359,7 @@ final class RoutingController extends CrudController
         $ids = array_map(static fn ($row) => (int) $row['id'], $rows);
         $ph = implode(',', array_fill(0, count($ids), '?'));
         $st = $this->db()->prepare(
-            "SELECT r.routing_plan_id, r.status, t.name AS trunk_name, c.name AS carrier
+            "SELECT r.routing_plan_id, r.status, r.carrier_trunk_id, t.name AS trunk_name, c.name AS carrier
              FROM routing_rules r
              JOIN carrier_trunks t ON t.id = r.carrier_trunk_id
              JOIN carriers c ON c.id = t.carrier_id
@@ -370,16 +370,44 @@ final class RoutingController extends CrudController
         );
         $st->execute($ids);
         $byPlan = [];
+        $trunkIds = [];
         foreach ($st->fetchAll(\PDO::FETCH_ASSOC) as $row) {
             $pid = (int) $row['routing_plan_id'];
+            $tid = (int) $row['carrier_trunk_id'];
+            if ($tid > 0) {
+                $trunkIds[] = $tid;
+            }
             $byPlan[$pid][] = [
+                'id' => $tid,
                 'name' => (string) $row['trunk_name'],
                 'carrier' => (string) $row['carrier'],
                 'on' => ($row['status'] ?? '') === 'active',
+                'asr' => null,
+                'attempts' => 0,
+                'answered' => 0,
             ];
         }
+        $stats = [];
+        try {
+            $stats = (new TrunkHourStatsService($this->db()))->window(60, $trunkIds === [] ? [] : array_values(array_unique($trunkIds)));
+        } catch (\Throwable) {
+            $stats = [];
+        }
+        foreach ($byPlan as &$steps) {
+            foreach ($steps as &$step) {
+                $sid = (string) (int) ($step['id'] ?? 0);
+                $s = $stats[$sid] ?? null;
+                if (is_array($s)) {
+                    $step['asr'] = (float) ($s['asr'] ?? 0);
+                    $step['attempts'] = (int) ($s['attempts'] ?? 0);
+                    $step['answered'] = (int) ($s['answered'] ?? 0);
+                }
+            }
+            unset($step);
+        }
+        unset($steps);
         foreach ($rows as &$row) {
-            // Structured steps for list waterfall (1st → 2nd → …).
+            // Structured steps for list waterfall (1st → 2nd → … + last-hour ASR).
             $row['trunks'] = $byPlan[(int) $row['id']] ?? [];
         }
         unset($row);

@@ -23,7 +23,7 @@ $cell = static function (array $f, mixed $v): string {
         return e($v);
     }
     if (($f['name'] ?? '') === 'trunks') {
-        // Trunk Groups list: compact waterfall (1st → 2nd → … failover order).
+        // Trunk Groups list: compact waterfall (1st → 2nd → …) with last-hour ASR.
         if (!is_array($v) || $v === []) {
             return '<span class="text-muted">—</span>';
         }
@@ -46,26 +46,58 @@ $cell = static function (array $f, mixed $v): string {
                 continue;
             }
             $carrier = trim((string) ($step['carrier'] ?? ''));
-            $label = $carrier !== '' ? (e($carrier) . ' / ' . e($name)) : e($name);
+            // Avoid "Peer / Peer" when carrier and trunk share the same label.
+            if ($carrier === '' || strcasecmp($carrier, $name) === 0) {
+                $label = e($name);
+            } else {
+                $label = e($carrier) . ' / ' . e($name);
+            }
             $on = !empty($step['on']);
+            $attempts = (int) ($step['attempts'] ?? 0);
+            $answered = (int) ($step['answered'] ?? 0);
+            $asrRaw = $step['asr'] ?? null;
+            $asr = is_numeric($asrRaw) ? (float) $asrRaw : null;
+            $hasAsr = $on && $attempts > 0 && $asr !== null;
+            $asrCls = 'is-none';
+            if ($hasAsr) {
+                $asrCls = $asr >= 70.0 ? 'is-good' : ($asr >= 40.0 ? 'is-mid' : 'is-low');
+            }
+            $asrText = $hasAsr ? (number_format($asr, 0) . '%') : ($on ? '—' : '');
+            $tip = $on
+                ? ('Route #' . ($rank + 1) . ($hasAsr
+                    ? (' · last 1h ASR ' . number_format($asr, 1) . '% (' . $answered . '/' . $attempts . ')')
+                    : ' · last 1h: no attempts'))
+                : 'In group but not used';
+            $meter = '';
+            if ($on) {
+                $w = $hasAsr ? max(0, min(100, $asr)) : 0;
+                $meter = '<span class="os-tg-asr ' . e($asrCls) . '" title="' . e($tip) . '">'
+                    . '<span class="os-tg-asr-bar"><span style="width:' . e((string) $w) . '%"></span></span>'
+                    . '<span class="os-tg-asr-val">' . e($asrText !== '' ? $asrText : '—') . '</span>'
+                    . '<span class="os-tg-asr-lbl">1h</span>'
+                    . '</span>';
+            }
             if ($on) {
                 $rank++;
-                $parts[] = '<span class="os-wf-step" title="Route #' . e((string) $rank) . '">'
-                    . '<em>' . e($ordinal($rank)) . '</em> '
-                    . '<span class="os-wf-step-name">' . $label . '</span>'
+                $parts[] = '<span class="os-tg-step" title="' . e($tip) . '">'
+                    . '<span class="os-tg-rank">' . e($ordinal($rank)) . '</span>'
+                    . '<span class="os-tg-body">'
+                    . '<span class="os-tg-name">' . $label . '</span>'
+                    . $meter
+                    . '</span>'
                     . '</span>';
             } else {
-                $parts[] = '<span class="os-wf-step is-off" title="In group but not used">'
-                    . '<em>Off</em> '
-                    . '<span class="os-wf-step-name">' . $label . '</span>'
+                $parts[] = '<span class="os-tg-step is-off" title="' . e($tip) . '">'
+                    . '<span class="os-tg-rank">Off</span>'
+                    . '<span class="os-tg-body"><span class="os-tg-name">' . $label . '</span></span>'
                     . '</span>';
             }
         }
         if ($parts === []) {
             return '<span class="text-muted">—</span>';
         }
-        return '<div class="os-trunk-waterfall" title="Call order: 1st trunk, then next on failover">'
-            . implode('<span class="os-wf-arrow" aria-hidden="true">→</span>', $parts)
+        return '<div class="os-tg-waterfall" aria-label="Failover waterfall, last 1 hour ASR">'
+            . implode('<span class="os-tg-arrow" aria-hidden="true"><i class="bi bi-chevron-right"></i></span>', $parts)
             . '</div>';
     }
     if (($f['name'] ?? '') === 'media_policy') {
