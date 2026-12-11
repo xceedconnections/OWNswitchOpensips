@@ -488,7 +488,7 @@ final class CdrSearchService
         if ($ids === []) {
             return 0;
         }
-        // Apply any not-yet-summarized CDRs + lock those days before purge (Magnus-style freeze).
+        // Freeze before purge: already-summarized CDRs are not counted again; only missing ones apply once.
         $this->freezeSummariesBeforeDelete($ids);
         [$where, $params] = $this->where($scope, []);
         $ph = implode(',', array_fill(0, count($ids), '?'));
@@ -522,7 +522,10 @@ final class CdrSearchService
         return $n > 0 ? $n : count($ids);
     }
 
-    /** Ensure CDRs are in report summaries and lock those days before CDR rows disappear. */
+    /**
+     * Lock summary days before CDR rows disappear.
+     * Does not double-count: cron-applied CDRs already have cdr_summary_applied rows and are skipped.
+     */
     private function freezeSummariesBeforeDelete(array $ids): void
     {
         try {

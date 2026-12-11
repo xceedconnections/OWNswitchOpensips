@@ -240,8 +240,10 @@ final class CallSummaryRollupService
     }
 
     /**
-     * Ensure CDRs about to be deleted are already in reports, then lock those days
-     * so a later full rebuild cannot drop them.
+     * Before CDR purge (Magnus-style, no double-count):
+     * - CDRs already in cdr_summary_applied (cron/ingest did them) → skip counting again.
+     * - Only CDRs missing from the ledger are applied once into cdr_summary_*.
+     * - Then lock those calendar days so totals survive the delete.
      *
      * @param list<int> $cdrIds
      * @return array{wrote:int,locked:int,tz:string,applied:int}
@@ -256,6 +258,7 @@ final class CallSummaryRollupService
         $tzName = \Ownswitch\Support\Timezone::normalize((string) $tzName);
         $tz = new \DateTimeZone($tzName);
 
+        // Idempotent: applyCdrIds only claims rows not yet in cdr_summary_applied.
         $applied = $this->applyCdrIds($cdrIds);
 
         $ph = implode(',', array_fill(0, count($cdrIds), '?'));
