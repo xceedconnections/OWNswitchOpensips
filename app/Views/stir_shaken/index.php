@@ -42,8 +42,15 @@
                     <td><?= e($vf) ?></td>
                     <td><?= e($vt) ?></td>
                     <td><span class="badge text-bg-<?= ($c['status'] ?? '') === 'active' ? 'success' : 'secondary' ?>"><?= ($c['status'] ?? '') === 'active' ? 'Active' : 'Inactive' ?></span></td>
-                    <td class="text-end">
+                    <td class="text-end text-nowrap">
                         <a class="btn btn-outline-secondary btn-sm" href="<?= e($editUrl) ?>">Open</a>
+                        <?php if (!empty($canWrite)): ?>
+                            <form method="post" action="<?= e(url('/settings/stir-shaken/' . (int) $c['id'] . '/delete')) ?>" class="d-inline"
+                                  data-confirm="Delete certificate “<?= e((string) $c['name']) ?>”? SIP users using it will have STIR/SHAKEN cleared.">
+                                <?= csrf_field() ?>
+                                <button type="submit" class="btn btn-outline-danger btn-sm" data-once>Delete</button>
+                            </form>
+                        <?php endif; ?>
                     </td>
                 </tr>
             <?php endforeach; ?>

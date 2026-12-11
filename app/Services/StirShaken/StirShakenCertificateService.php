@@ -204,9 +204,28 @@ final class StirShakenCertificateService
 
     public function delete(int $id): void
     {
-        $this->db->prepare('UPDATE sip_accounts SET stir_certificate_id = NULL WHERE stir_certificate_id = ?')
-            ->execute([$id]);
-        $this->db->prepare('DELETE FROM stir_certificates WHERE id = ?')->execute([$id]);
+        if ($id <= 0) {
+            return;
+        }
+        $this->db->beginTransaction();
+        try {
+            // Clear SIP-user links first (no FK CASCADE on stir_certificate_id).
+            try {
+                $this->db->prepare(
+                    'UPDATE sip_accounts SET stir_certificate_id = NULL, stir_attestation = NULL WHERE stir_certificate_id = ?'
+                )->execute([$id]);
+            } catch (\Throwable) {
+                $this->db->prepare('UPDATE sip_accounts SET stir_certificate_id = NULL WHERE stir_certificate_id = ?')
+                    ->execute([$id]);
+            }
+            $this->db->prepare('DELETE FROM stir_certificates WHERE id = ?')->execute([$id]);
+            $this->db->commit();
+        } catch (\Throwable $e) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            throw $e;
+        }
     }
 
     /** Absolute x5u URL for signing / display. */

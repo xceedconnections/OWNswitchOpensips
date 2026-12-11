@@ -76,16 +76,24 @@ $action = $isEdit
         <div class="form-text">Stored encrypted at rest. Must be the EC P-256 key that matches the certificate.</div>
     </div>
     <?php if (!$viewOnly): ?>
-        <div class="d-flex flex-wrap gap-2">
+        <div class="d-flex flex-wrap gap-2 align-items-center">
             <button class="btn btn-primary" type="submit" data-once>Save</button>
             <?php if ($isEdit): ?>
-                <button class="btn btn-outline-danger" type="submit" form="stir-delete" data-once onclick="return confirm('Delete this certificate? SIP users using it will have STIR/SHAKEN cleared.');">Delete</button>
+                <a class="btn btn-outline-secondary" href="<?= e(url('/settings/stir-shaken')) ?>">Cancel</a>
             <?php endif; ?>
         </div>
     <?php endif; ?>
 </form>
 <?php if ($isEdit && !$viewOnly): ?>
-<form id="stir-delete" method="post" action="<?= e(url('/settings/stir-shaken/' . (int) $cert['id'] . '/delete')) ?>" class="d-none">
+<form method="post" action="<?= e(url('/settings/stir-shaken/' . (int) $cert['id'] . '/delete')) ?>" class="os-panel col-12 col-lg-9 p-3 p-md-4 mt-3 border border-danger-subtle"
+      data-confirm="Delete this certificate? SIP users using it will have STIR/SHAKEN cleared.">
     <?= csrf_field() ?>
+    <div class="d-flex flex-wrap gap-2 align-items-center justify-content-between">
+        <div>
+            <div class="fw-semibold text-danger">Delete certificate</div>
+            <div class="form-text mb-0">Removes “<?= e((string) ($cert['name'] ?? '')) ?>” permanently. Linked SIP users are cleared to no certificate.</div>
+        </div>
+        <button type="submit" class="btn btn-danger" data-once>Delete</button>
+    </div>
 </form>
 <?php endif; ?>

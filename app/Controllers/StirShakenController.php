@@ -56,6 +56,7 @@ final class StirShakenController extends BaseController
                 'private_key_pem' => '',
             ],
             'resolvedX5u' => null,
+            'canWrite' => true,
         ]);
     }
 
@@ -169,7 +170,17 @@ final class StirShakenController extends BaseController
         if ($cert === null) {
             return $this->notFound();
         }
-        $svc->delete($id);
+        try {
+            $svc->delete($id);
+        } catch (\Throwable $e) {
+            error_log('[ownswitch] stir delete: ' . $e->getMessage());
+            return $this->redirect(
+                $r,
+                '/settings/stir-shaken/' . $id . '/edit',
+                'Could not delete this certificate. Try again or clear it from SIP users first.',
+                'danger'
+            );
+        }
         $this->audit($r, 'delete', 'stir_certificates', $id, ['name' => $cert['name']], null);
         return $this->redirect($r, '/settings/stir-shaken', 'Certificate deleted.');
     }
