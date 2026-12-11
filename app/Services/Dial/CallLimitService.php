@@ -103,6 +103,39 @@ final class CallLimitService
     }
 
     /**
+     * Live trunk snapshot for dashboard attention (does not bump CPS).
+     *
+     * @return array{
+     *   trunk_id:int,
+     *   max_channels:int,
+     *   max_cps:int,
+     *   using:int,
+     *   cps:int,
+     *   unlimited_channels:bool,
+     *   unlimited_cps:bool
+     * }
+     */
+    public function snapshotTrunk(int $trunkId): array
+    {
+        $limits = $trunkId > 0 ? $this->trunkLimits($trunkId) : null;
+        $maxCh = (int) ($limits['max_channels'] ?? -1);
+        $maxCps = (int) ($limits['max_cps'] ?? -1);
+        if ($maxCps === 0) {
+            $maxCps = 1;
+        }
+        $using = $trunkId > 0 ? $this->countTrunkDialogs($trunkId) : 0;
+        return [
+            'trunk_id' => $trunkId,
+            'max_channels' => $maxCh,
+            'max_cps' => $maxCps,
+            'using' => $using,
+            'cps' => $trunkId > 0 ? $this->peekCpsLive('trunk:' . $trunkId) : 0,
+            'unlimited_channels' => $maxCh < 0,
+            'unlimited_cps' => $maxCps < 0,
+        ];
+    }
+
+    /**
      * Count one outbound INVITE for live CPS meters (always, even when limits are unlimited).
      * Safe to call once per dial-invite prepare.
      */

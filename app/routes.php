@@ -429,6 +429,7 @@ $router->group('', ['auth', 'tenant', 'features', 'csrf'], function (Router $r) 
     $r->post('/settings/system-tools/admin-sip/type', [$sysTools, 'adminSipSetType'], [$STAFF]);
     $r->post('/settings/system-tools/admin-sip/reset', [$sysTools, 'adminSipReset'], [$STAFF]);
     $r->post('/settings/system-tools/admin-sip/delete', [$sysTools, 'adminSipDelete'], [$STAFF]);
+    $r->post('/settings/system-tools/attention', [$sysTools, 'saveAttention'], [$STAFF]);
 
     $diskClean = new DiskCleanController();
     $r->get('/settings/disk-clean', [$diskClean, 'index'], [$STAFF]);

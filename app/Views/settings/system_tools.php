@@ -1,6 +1,8 @@
 <?php
 /** @var string $tab @var bool $helper @var array $diskStatus @var bool $diskJustCleaned @var string $diskFreed @var array $cron @var array $restartStatus @var bool $apiEnabled */
-$tab = in_array(($tab ?? 'disk'), ['disk', 'restart', 'api', 'cron', 'firewall', 'wipe', 'admin-sip'], true) ? $tab : 'disk';
+$tab = in_array(($tab ?? 'disk'), ['disk', 'restart', 'api', 'cron', 'firewall', 'wipe', 'admin-sip', 'attention'], true) ? $tab : 'disk';
+$attentionCatalog = is_array($attentionCatalog ?? null) ? $attentionCatalog : [];
+$attentionSaved = !empty($attentionSaved);
 $firewall = is_array($firewall ?? null) ? $firewall : [];
 $wipeStatus = is_array($wipeStatus ?? null) ? $wipeStatus : [];
 $wipeJustDone = !empty($wipeJustDone);
@@ -44,7 +46,7 @@ if (!isset($reportIntervals[$reportIntervalMin])) {
 <div class="os-page-head">
     <div>
         <h1 class="os-page-title">System Tools</h1>
-        <p class="os-page-sub">Disk cleanup, restarts, API gate, cron, firewall, Admin SIP, and scheduled jobs</p>
+        <p class="os-page-sub">Disk cleanup, restarts, API gate, cron, firewall, Admin SIP, attention alerts, and scheduled jobs</p>
     </div>
     <a class="btn btn-outline-secondary btn-sm" href="<?= e(url('/settings')) ?>"><i class="bi bi-gear me-1"></i>Settings</a>
 </div>
@@ -68,6 +70,7 @@ sudo bash /opt/ownswitch-src/deploy/install-disk-clean-helper.sh</pre>
         'firewall' => ['Firewall', 'bi-bricks'],
         'wipe' => ['Wipe Reports', 'bi-eraser'],
         'admin-sip' => ['Admin SIP', 'bi-headset'],
+        'attention' => ['Attention', 'bi-exclamation-triangle'],
     ];
     $allowedTabs = is_array($allowedTabs ?? null) ? $allowedTabs : array_keys($tabs);
     foreach ($tabs as $id => [$label, $icon]):
@@ -543,4 +546,54 @@ sudo bash /opt/ownswitch-src/deploy/install-disk-clean-helper.sh</pre>
     $adminSipHost = (string) ($adminSipHost ?? '');
     include __DIR__ . '/admin_sip.php';
     ?>
+<?php elseif ($tab === 'attention'): ?>
+    <?php if ($attentionSaved): ?>
+        <div class="alert alert-success py-2">Attention alerts saved. Dashboard slider uses these toggles.</div>
+    <?php endif; ?>
+    <div class="os-panel p-3 p-md-4">
+        <h2 class="h5 mb-1">Dashboard attention alerts</h2>
+        <p class="text-muted small mb-3">
+            Enable or disable which alerts appear in the red attention slider on the admin dashboard.
+            Disabled alerts stay off until you turn them back on.
+        </p>
+        <form method="post" action="<?= e(url('/settings/system-tools/attention')) ?>">
+            <?= csrf_field() ?>
+            <div class="table-responsive">
+                <table class="table table-sm align-middle mb-3 os-table">
+                    <thead>
+                    <tr>
+                        <th style="width:4rem">On</th>
+                        <th>Alert</th>
+                        <th>When it fires</th>
+                    </tr>
+                    </thead>
+                    <tbody>
+                    <?php foreach ($attentionCatalog as $kind => $meta): ?>
+                        <tr>
+                            <td>
+                                <div class="form-check form-switch m-0">
+                                    <input class="form-check-input" type="checkbox" role="switch"
+                                           id="attn_<?= e((string) $kind) ?>"
+                                           name="attention[<?= e((string) $kind) ?>]" value="1"
+                                        <?= !empty($meta['enabled']) ? ' checked' : '' ?>>
+                                </div>
+                            </td>
+                            <td>
+                                <label class="fw-semibold mb-0" for="attn_<?= e((string) $kind) ?>"><?= e((string) ($meta['label'] ?? $kind)) ?></label>
+                                <div class="small text-muted os-mono"><?= e((string) $kind) ?></div>
+                            </td>
+                            <td class="small text-muted"><?= e((string) ($meta['help'] ?? '')) ?></td>
+                        </tr>
+                    <?php endforeach; ?>
+                    <?php if ($attentionCatalog === []): ?>
+                        <tr><td colspan="3" class="text-muted">No attention types registered.</td></tr>
+                    <?php endif; ?>
+                    </tbody>
+                </table>
+            </div>
+            <button type="submit" class="btn btn-primary btn-sm" data-once>
+                <i class="bi bi-check2 me-1"></i>Save attention alerts
+            </button>
+        </form>
+    </div>
 <?php endif; ?>

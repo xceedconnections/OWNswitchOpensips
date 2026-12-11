@@ -16,7 +16,7 @@ use Ownswitch\Services\System\SystemToolsService;
 
 final class SystemToolsController extends BaseController
 {
-    private const TABS = ['disk', 'restart', 'api', 'cron', 'firewall', 'wipe', 'admin-sip'];
+    private const TABS = ['disk', 'restart', 'api', 'cron', 'firewall', 'wipe', 'admin-sip', 'attention'];
 
     public function index(Request $r, array $p = []): Response
     {
@@ -78,6 +78,10 @@ final class SystemToolsController extends BaseController
                 unset($_SESSION['admin_sip_plain'], $_SESSION['admin_sip_user'], $_SESSION['admin_sip_phone_type']);
             }
         }
+        $attentionCatalog = [];
+        if ($tab === 'attention') {
+            $attentionCatalog = (new \Ownswitch\Services\Dashboard\AttentionAlertService($this->db()))->catalogWithState();
+        }
 
         return $this->view('settings/system_tools', [
             'title' => 'System Tools',
@@ -101,7 +105,25 @@ final class SystemToolsController extends BaseController
             'adminSipUserShown' => $adminSipUserShown,
             'adminSipPhoneType' => $adminSipPhoneType,
             'adminSipHost' => $adminSipHost,
+            'attentionCatalog' => $attentionCatalog,
+            'attentionSaved' => (string) $r->query('attention', '') === '1',
         ]);
+    }
+
+    public function saveAttention(Request $r, array $p = []): Response
+    {
+        $features = new FeatureVisibilityService($this->db());
+        $user = $this->user($r);
+        if (!in_array('attention', $features->allowedSystemToolsTabs($user), true)) {
+            return $this->forbidden('403 Forbidden — Attention settings are disabled for your account.');
+        }
+        $posted = is_array($r->post['attention'] ?? null) ? $r->post['attention'] : [];
+        (new \Ownswitch\Services\Dashboard\AttentionAlertService($this->db()))
+            ->saveEnabledMap($posted, isset($user['id']) ? (int) $user['id'] : null);
+        $this->audit($r, 'attention_settings_update', 'system_settings', 0, null, [
+            'kinds' => array_keys(\Ownswitch\Services\Dashboard\AttentionAlertService::CATALOG),
+        ]);
+        return $this->redirect($r, '/settings/system-tools?tab=attention&attention=1', 'Attention alerts saved.');
     }
 
     public function adminSipCreate(Request $r, array $p = []): Response

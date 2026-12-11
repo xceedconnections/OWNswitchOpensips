@@ -103,50 +103,280 @@ final class DashboardMetricsService
     public function buildAttention(TenantScope $scope, array $window60 = []): array
     {
         $items = [];
+        $flags = new \Ownswitch\Services\Dashboard\AttentionAlertService($this->pdo);
         try {
-            foreach ($this->lowAsrUsers($scope) as $row) {
-                $items[] = [
-                    'kind' => 'asr',
-                    'level' => 'critical',
-                    'title' => 'Low ASR · ' . $row['name'],
-                    'body' => $row['asr'] . '% answered (' . $row['answered'] . '/' . $row['attempts'] . ') in the last hour',
-                    'href' => '/reports/summary-day-user',
-                ];
+            if ($flags->isEnabled('user_low_asr')) {
+                foreach ($this->lowAsrUsers($scope) as $row) {
+                    $items[] = [
+                        'kind' => 'user_low_asr',
+                        'level' => 'critical',
+                        'title' => 'Low ASR for USER ' . $row['name'],
+                        'body' => $row['asr'] . '% answered in the last hour ('
+                            . $row['answered'] . '/' . $row['attempts'] . ' calls). Check tariffs, CLI, and routing.',
+                        'href' => '/reports/summary-day-user',
+                    ];
+                }
             }
-            foreach ($this->lowBalanceLiveCallers($scope) as $row) {
-                $items[] = [
-                    'kind' => 'balance',
-                    'level' => 'critical',
-                    'title' => 'Low balance · ' . $row['name'],
-                    'body' => 'On a live call with available balance '
-                        . \Ownswitch\Services\Billing\RatingService::round($row['available'], 2)
-                        . ' (under 10)',
-                    'href' => '/billing/refill',
-                ];
+            if ($flags->isEnabled('user_low_balance')) {
+                foreach ($this->lowBalanceLiveCallers($scope) as $row) {
+                    $items[] = [
+                        'kind' => 'user_low_balance',
+                        'level' => 'critical',
+                        'title' => 'Low balance for USER ' . $row['name'],
+                        'body' => 'On a live call with available balance '
+                            . \Ownswitch\Services\Billing\RatingService::round($row['available'], 2)
+                            . ' (under 10). Refill before calls are paused.',
+                        'href' => '/billing/refill',
+                    ];
+                }
             }
-            foreach ($this->zeroAsrTrunks($scope) as $row) {
-                $items[] = [
-                    'kind' => 'trunk_asr_zero',
-                    'level' => 'critical',
-                    'title' => '0% ASR · ' . $row['name'],
-                    'body' => 'No answers in the last hour (' . $row['answered'] . '/' . $row['attempts']
-                        . ' answered)' . ($row['carrier'] !== '' ? ' · ' . $row['carrier'] : ''),
-                    'href' => '/trunks/' . $row['id'] . '/edit',
-                ];
+            if ($flags->isEnabled('user_limit_drop')) {
+                foreach ($this->userLimitDrops($scope) as $row) {
+                    $items[] = [
+                        'kind' => 'user_limit_drop',
+                        'level' => 'critical',
+                        'title' => 'Limit exceeded for USER ' . $row['name'],
+                        'body' => $row['body'],
+                        'href' => '/sip-users',
+                    ];
+                }
             }
-            foreach ($this->trunkPriorityAttention($scope) as $row) {
-                $items[] = [
-                    'kind' => 'trunk_priority',
-                    'level' => 'warn',
-                    'title' => 'Reorder trunks · ' . $row['plan'],
-                    'body' => $row['body'],
-                    'href' => '/trunk-groups/' . $row['plan_id'] . '/edit',
-                ];
+            if ($flags->isEnabled('trunk_zero_asr')) {
+                foreach ($this->zeroAsrTrunks($scope) as $row) {
+                    $label = $row['name'];
+                    $items[] = [
+                        'kind' => 'trunk_zero_asr',
+                        'level' => 'critical',
+                        'title' => '0% ASR for Trunk ' . $label,
+                        'body' => 'No answers in the last hour (' . $row['answered'] . '/' . $row['attempts']
+                            . ' answered)' . ($row['carrier'] !== '' ? ' · carrier ' . $row['carrier'] : '')
+                            . '. Check vendor / trunk health.',
+                        'href' => '/trunks/' . $row['id'] . '/edit',
+                    ];
+                }
+            }
+            if ($flags->isEnabled('trunk_low_asr')) {
+                foreach ($this->lowAsrTrunks($scope) as $row) {
+                    $items[] = [
+                        'kind' => 'trunk_low_asr',
+                        'level' => 'critical',
+                        'title' => 'Low ASR for Trunk ' . $row['name'],
+                        'body' => $row['asr'] . '% answered in the last hour ('
+                            . $row['answered'] . '/' . $row['attempts'] . ' calls)'
+                            . ($row['carrier'] !== '' ? ' · carrier ' . $row['carrier'] : '') . '.',
+                        'href' => '/trunks/' . $row['id'] . '/edit',
+                    ];
+                }
+            }
+            if ($flags->isEnabled('trunk_limit_failover')) {
+                foreach ($this->trunkLimitFailovers($scope) as $row) {
+                    $items[] = [
+                        'kind' => 'trunk_limit_failover',
+                        'level' => 'warn',
+                        'title' => 'Limit exceeded for Trunk ' . $row['name'],
+                        'body' => $row['body'],
+                        'href' => '/trunks/' . $row['id'] . '/edit',
+                    ];
+                }
+            }
+            if ($flags->isEnabled('trunk_priority')) {
+                foreach ($this->trunkPriorityAttention($scope) as $row) {
+                    $items[] = [
+                        'kind' => 'trunk_priority',
+                        'level' => 'warn',
+                        'title' => 'Set priority for Trunk Group ' . $row['plan'],
+                        'body' => $row['body'],
+                        'href' => '/trunk-groups/' . $row['plan_id'] . '/edit',
+                    ];
+                }
             }
         } catch (\Throwable $e) {
             error_log('[ownswitch] dashboard attention: ' . $e->getMessage());
         }
-        return array_slice($items, 0, 12);
+        return array_slice($items, 0, 16);
+    }
+
+    /**
+     * Trunks with ASR under 30% (but above 0) in the last hour.
+     *
+     * @return list<array{id:int,name:string,carrier:string,attempts:int,answered:int,asr:string}>
+     */
+    private function lowAsrTrunks(TenantScope $scope): array
+    {
+        if (!$scope->isGlobal() && !$scope->isStaff()) {
+            return [];
+        }
+        if (!$this->tableExists('cdrs') || !$this->tableExists('carrier_trunks')) {
+            return [];
+        }
+        $since = gmdate('Y-m-d H:i:s', time() - 3600);
+        try {
+            $hasCarriers = $this->tableExists('carriers');
+            $sql = $hasCarriers
+                ? "SELECT t.id, t.name, COALESCE(c.name, '') AS carrier,
+                          COUNT(*) AS attempts,
+                          SUM(CASE WHEN cdr.disposition = 'ANSWERED' AND cdr.duration_actual > 0 THEN 1 ELSE 0 END) AS answered
+                   FROM cdrs cdr
+                   INNER JOIN carrier_trunks t ON t.id = cdr.carrier_trunk_id
+                   LEFT JOIN carriers c ON c.id = t.carrier_id
+                   WHERE cdr.setup_at >= ? AND cdr.carrier_trunk_id IS NOT NULL
+                   GROUP BY t.id, t.name, c.name
+                   HAVING attempts >= 5 AND answered > 0
+                   ORDER BY answered / attempts ASC, attempts DESC
+                   LIMIT 8"
+                : "SELECT t.id, t.name, '' AS carrier,
+                          COUNT(*) AS attempts,
+                          SUM(CASE WHEN cdr.disposition = 'ANSWERED' AND cdr.duration_actual > 0 THEN 1 ELSE 0 END) AS answered
+                   FROM cdrs cdr
+                   INNER JOIN carrier_trunks t ON t.id = cdr.carrier_trunk_id
+                   WHERE cdr.setup_at >= ? AND cdr.carrier_trunk_id IS NOT NULL
+                   GROUP BY t.id, t.name
+                   HAVING attempts >= 5 AND answered > 0
+                   ORDER BY answered / attempts ASC, attempts DESC
+                   LIMIT 8";
+            $st = $this->pdo->prepare($sql);
+            $st->execute([$since]);
+            $out = [];
+            foreach ($st->fetchAll(PDO::FETCH_ASSOC) ?: [] as $r) {
+                $attempts = (int) ($r['attempts'] ?? 0);
+                $answered = (int) ($r['answered'] ?? 0);
+                $stats = AsrAcdService::compute($attempts, $answered, 0);
+                $asr = (float) $stats['asr'];
+                if ($asr <= 0.0 || $asr >= 30.0) {
+                    continue;
+                }
+                $out[] = [
+                    'id' => (int) $r['id'],
+                    'name' => (string) $r['name'],
+                    'carrier' => trim((string) ($r['carrier'] ?? '')),
+                    'attempts' => $attempts,
+                    'answered' => $answered,
+                    'asr' => $stats['asr'],
+                ];
+            }
+            return $out;
+        } catch (\Throwable $e) {
+            error_log('[ownswitch] low ASR trunks: ' . $e->getMessage());
+            return [];
+        }
+    }
+
+    /**
+     * Users / SIP accounts at or over CPS or concurrent limits (live).
+     *
+     * @return list<array{name:string,body:string}>
+     */
+    private function userLimitDrops(TenantScope $scope): array
+    {
+        if (!$scope->isGlobal() && !$scope->isStaff()) {
+            return [];
+        }
+        if (!$this->tableExists('sip_accounts') || !$this->tableExists('customers')) {
+            return [];
+        }
+        try {
+            [$cw, $cp] = $scope->where('customer', 'cu');
+            $st = $this->pdo->prepare(
+                "SELECT s.username, cu.name AS user_name, s.max_channels, s.max_cps
+                 FROM sip_accounts s
+                 INNER JOIN customers cu ON cu.id = s.customer_id
+                 WHERE s.status = 'active' AND ({$cw})
+                 ORDER BY s.id DESC
+                 LIMIT 80"
+            );
+            $st->execute($cp);
+            $rows = $st->fetchAll(PDO::FETCH_ASSOC) ?: [];
+        } catch (\Throwable) {
+            return [];
+        }
+        $limits = new \Ownswitch\Services\Dial\CallLimitService($this->pdo);
+        $out = [];
+        $seen = [];
+        foreach ($rows as $r) {
+            $username = strtolower(trim((string) ($r['username'] ?? '')));
+            if ($username === '' || isset($seen[$username])) {
+                continue;
+            }
+            $seen[$username] = true;
+            $snap = $limits->snapshotSipUser($username);
+            $parts = [];
+            if (empty($snap['unlimited_cps']) && (int) $snap['max_cps'] >= 0 && (int) $snap['cps'] > (int) $snap['max_cps']) {
+                $parts[] = 'CPS ' . (int) $snap['cps'] . '/' . (int) $snap['max_cps'];
+            }
+            if (empty($snap['unlimited_channels']) && (int) $snap['max_channels'] >= 0
+                && (int) $snap['using'] >= (int) $snap['max_channels'] && (int) $snap['using'] > 0) {
+                $parts[] = 'concurrent ' . (int) $snap['using'] . '/' . (int) $snap['max_channels'];
+            }
+            if ($parts === []) {
+                continue;
+            }
+            $userName = trim((string) ($r['user_name'] ?? ''));
+            if ($userName === '') {
+                $userName = $username;
+            }
+            $out[] = [
+                'name' => $userName,
+                'body' => 'SIP ' . $username . ' exceeded ' . implode(' and ', $parts)
+                    . ' — new calls may drop with congestion (503). Raise limits or reduce traffic.',
+            ];
+            if (count($out) >= 6) {
+                break;
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * Trunks at or over CPS / channel limits (live) — may trigger failover.
+     *
+     * @return list<array{id:int,name:string,body:string}>
+     */
+    private function trunkLimitFailovers(TenantScope $scope): array
+    {
+        if (!$scope->isGlobal() && !$scope->isStaff()) {
+            return [];
+        }
+        if (!$this->tableExists('carrier_trunks')) {
+            return [];
+        }
+        try {
+            $rows = $this->pdo->query(
+                "SELECT id, name, max_channels, max_cps FROM carrier_trunks
+                 WHERE status = 'active' ORDER BY id DESC LIMIT 60"
+            )->fetchAll(PDO::FETCH_ASSOC) ?: [];
+        } catch (\Throwable) {
+            return [];
+        }
+        $limits = new \Ownswitch\Services\Dial\CallLimitService($this->pdo);
+        $out = [];
+        foreach ($rows as $r) {
+            $tid = (int) ($r['id'] ?? 0);
+            if ($tid <= 0) {
+                continue;
+            }
+            $snap = $limits->snapshotTrunk($tid);
+            $parts = [];
+            if (empty($snap['unlimited_cps']) && (int) $snap['max_cps'] >= 0 && (int) $snap['cps'] > (int) $snap['max_cps']) {
+                $parts[] = 'CPS ' . (int) $snap['cps'] . '/' . (int) $snap['max_cps'];
+            }
+            if (empty($snap['unlimited_channels']) && (int) $snap['max_channels'] >= 0
+                && (int) $snap['using'] >= (int) $snap['max_channels'] && (int) $snap['using'] > 0) {
+                $parts[] = 'channels ' . (int) $snap['using'] . '/' . (int) $snap['max_channels'];
+            }
+            if ($parts === []) {
+                continue;
+            }
+            $out[] = [
+                'id' => $tid,
+                'name' => (string) ($r['name'] ?? ('#' . $tid)),
+                'body' => 'Exceeded ' . implode(' and ', $parts)
+                    . ' — OpenSIPS may failover to the next trunk in the group. Raise trunk limits or reorder priority.',
+            ];
+            if (count($out) >= 6) {
+                break;
+            }
+        }
+        return $out;
     }
 
     /**
