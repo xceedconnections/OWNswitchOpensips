@@ -49,11 +49,75 @@
     var suggestNumber = '';
     var historyCache = null;
     var forcedCli = '';
+    var ringCtx = null;
+    var ringOsc = null;
+    var ringGain = null;
+    var ringTimer = 0;
 
     function setStatus(text) {
         if (statusEl) {
             statusEl.textContent = text;
         }
+    }
+
+    function stopRingback() {
+        if (ringTimer) {
+            window.clearInterval(ringTimer);
+            ringTimer = 0;
+        }
+        try {
+            if (ringOsc) { ringOsc.stop(); }
+        } catch (e) { /* ignore */ }
+        ringOsc = null;
+        ringGain = null;
+        if (ringCtx) {
+            try { ringCtx.close(); } catch (e2) { /* ignore */ }
+            ringCtx = null;
+        }
+    }
+
+    function startRingback() {
+        stopRingback();
+        try {
+            var AC = window.AudioContext || window.webkitAudioContext;
+            if (!AC) { return; }
+            ringCtx = new AC();
+            ringGain = ringCtx.createGain();
+            ringGain.gain.value = 0;
+            ringGain.connect(ringCtx.destination);
+            ringOsc = ringCtx.createOscillator();
+            ringOsc.type = 'sine';
+            ringOsc.frequency.value = 440;
+            ringOsc.connect(ringGain);
+            ringOsc.start();
+            var on = true;
+            ringGain.gain.value = 0.08;
+            ringTimer = window.setInterval(function () {
+                if (!ringGain) { return; }
+                on = !on;
+                ringGain.gain.value = on ? 0.08 : 0;
+            }, 2000);
+        } catch (e) { /* ignore */ }
+    }
+
+    /** Patch remote SDP so Chrome accepts rtpengine answers that omit BUNDLE/rtcp-mux. */
+    function fixRemoteSdp(sdp) {
+        var out = String(sdp || '');
+        if (!out) { return out; }
+        if (out.indexOf('m=audio') === -1) { return out; }
+        if (/m=audio \d+ RTP\/SAVPF/i.test(out) && !/UDP\/TLS\/RTP\/SAVPF/i.test(out)) {
+            out = out.replace(/m=audio (\d+) RTP\/SAVPF/i, 'm=audio $1 UDP/TLS/RTP/SAVPF');
+        }
+        if (out.indexOf('a=group:BUNDLE') === -1) {
+            out = out.replace(/(o=[^\r\n]+)/, '$1\r\na=group:BUNDLE 0');
+        }
+        if (out.indexOf('a=mid:') === -1) {
+            out = out.replace(/(m=audio[^\r\n]*)/, '$1\r\na=mid:0');
+        }
+        if (out.indexOf('a=rtcp-mux') === -1) {
+            out = out.replace(/(m=audio[^\r\n]*)/, '$1\r\na=rtcp-mux');
+        }
+        return out;
     }
 
     function setLink(state, label) {
@@ -526,7 +590,7 @@
         }
         setStatus('Calling ' + dest + '…');
         setLink('calling', 'Calling');
-        // Direct media: STUN only (agent host/srflx IP). No TURN — switch must never be media relay.
+        // STUN for ICE; media is bridged by rtpengine on the switch (WebRTC↔RTP).
         session = ua.call('sip:' + dest + '@' + sipDomain, {
             extraHeaders: headers,
             mediaConstraints: { audio: true, video: false },
@@ -544,11 +608,18 @@
         session.on('peerconnection', function (ev) {
             attachRemote(ev.peerconnection || session.connection);
         });
+        // Fix incomplete rtpengine answers before Chrome setRemoteDescription.
+        session.on('sdp', function (data) {
+            if (!data || data.originator !== 'remote' || !data.sdp) { return; }
+            data.sdp = fixRemoteSdp(data.sdp);
+        });
         session.on('progress', function () {
             setStatus('Ringing ' + dest + '…');
             setLink('calling', 'Ringing');
+            startRingback();
         });
         session.on('accepted', function () {
+            stopRingback();
             setStatus('In call with ' + dest);
             setLink('online', 'Connected');
             startTimer();
@@ -556,6 +627,7 @@
             applyVolume();
         });
         session.on('confirmed', function () {
+            stopRingback();
             setStatus('In call with ' + dest);
             setLink('online', 'Connected');
             if (!callStartedAt) {
@@ -565,6 +637,7 @@
             applyVolume();
         });
         session.on('ended', function () {
+            stopRingback();
             session = null;
             stopTimer();
             if (callBtn) { callBtn.disabled = false; }
@@ -573,6 +646,7 @@
             setLink(registered ? 'online' : 'offline', registered ? 'Connected' : 'Disconnected');
         });
         session.on('failed', function (ev) {
+            stopRingback();
             session = null;
             stopTimer();
             if (callBtn) { callBtn.disabled = false; }

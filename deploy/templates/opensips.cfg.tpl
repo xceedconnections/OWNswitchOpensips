@@ -623,6 +623,8 @@ route[apply_media] {
 		$var(is_webphone) = 1;
 	}
 	if ($var(is_webphone) == 1) {
+		# AVP backup: onreply must see WebRTC even if dlg_val match is late/missing
+		$avp(os_webrtc) = "1";
 		$dlg_val(os_webrtc) = "1";
 		$var(req_media) = $avp(os_media);
 		if ($var(req_media) == NULL || $(var(req_media){s.len}) == 0) {
@@ -632,7 +634,7 @@ route[apply_media] {
 		# Mid-dialog / reply must keep engaging rtpengine (not "direct")
 		$avp(os_media) = "relay";
 		# Offer→PSTN: plain RTP/AVP, no DTLS/ICE; demux RTCP so carriers do not see a=rtcp-mux.
-		# DTLS=off (not DTLS=remove). Cleanup strips mid/end-of-candidates leftovers.
+		# Keep a=mid (do not strip) so rtpengine can restore BUNDLE mid on the browser answer.
 		if ($var(req_media) == "record") {
 			$avp(os_media) = "record";
 			xlog("L_NOTICE", "media WebRTC bridge+record proto_in=$socket_in(proto) user=$fU\n");
@@ -666,27 +668,40 @@ route[apply_media] {
 }
 
 # Strip WebRTC leftovers from the PSTN-facing offer after rtpengine rewrite.
+# Keep a=mid — Chrome BUNDLE answers need the same mid back on the browser leg.
 route[webrtc_offer_cleanup] {
 	if (!has_body("application/sdp")) {
 		return;
 	}
 	subst_body("/a=end-of-candidates[^\r\n]*[\r\n]//g");
-	subst_body("/a=mid:[^\r\n]*[\r\n]//g");
 	subst_body("/a=group:[^\r\n]*[\r\n]//g");
 	subst_body("/a=msid-semantic:[^\r\n]*[\r\n]//g");
 	subst_body("/a=msid:[^\r\n]*[\r\n]//g");
 }
 
-# Ensure browser answer SDP is Chrome/JsSIP-safe (rtcp-mux required when offer had BUNDLE).
+# Ensure browser answer SDP is Chrome/JsSIP-safe.
+# Offer has BUNDLE+mid+rtcp-mux; rtpengine answers often omit them → Bad Media Description.
 route[webrtc_answer_fixup] {
 	if (!has_body("application/sdp")) {
 		return;
 	}
+	# Prefer DTLS profile browsers expect
+	subst_body("/m=audio ([0-9]+) RTP\/SAVPF/m=audio \1 UDP\/TLS\/RTP\/SAVPF/");
+	if (!search_body("a=group:BUNDLE")) {
+		# Session-level attribute must come after v=/o=/s= — inject after o=
+		subst_body("/(o=[^\r\n]+[\r\n])/\1a=group:BUNDLE 0\r\n/");
+	}
+	if (!search_body("a=mid:")) {
+		subst_body("/(m=audio [^\r\n]+[\r\n])/\1a=mid:0\r\n/");
+	}
 	if (!search_body("a=rtcp-mux")) {
 		subst_body("/(m=audio [^\r\n]+[\r\n])/\1a=rtcp-mux\r\n/");
 	}
-	# Prefer DTLS profile browsers expect
-	subst_body("/m=audio ([0-9]+) RTP\/SAVPF/m=audio \1 UDP\/TLS\/RTP\/SAVPF/");
+	if (search_body("a=rtcp-mux") && search_body("a=mid:") && search_body("a=ice-ufrag:")) {
+		xlog("L_NOTICE", "WebRTC answer fixup OK code=$rs ci=$ci len=$(rb{s.len})\n");
+	} else {
+		xlog("L_WARN", "WebRTC answer fixup INCOMPLETE code=$rs ci=$ci len=$(rb{s.len}) (missing mux/mid/ice)\n");
+	}
 }
 
 # SIP-user CallerID policy (before trunk From override):
@@ -1217,12 +1232,16 @@ route[relay] {
 
 onreply_route[handle_reply] {
 	# WebRTC always needs answer rewrite even if portal media_policy was "direct"
-	if ($dlg_val(os_webrtc) == "1") {
+	# Prefer AVP (onreply_avp_mode=1) — dlg_val can miss on some early replies.
+	if ($avp(os_webrtc) == "1" || $dlg_val(os_webrtc) == "1") {
 		if (!has_body("application/sdp")) {
 			return;
 		}
-		# Carrier RTP → browser WebRTC (UDP/TLS/RTP/SAVPF + ICE + DTLS)
-		rtpengine_manage("replace-session-connection replace-origin ICE=force DTLS=passive SDES-off UDP/TLS/RTP/SAVPF");
+		xlog("L_NOTICE", "WebRTC answer rewrite code=$rs avp=$avp(os_webrtc) dlg=$dlg_val(os_webrtc) ci=$ci\n");
+		# Carrier RTP → browser WebRTC. RTCP-mux-offer is one token (spaces break OpenSIPS flags).
+		if (!rtpengine_manage("replace-session-connection replace-origin ICE=force DTLS=passive SDES-off RTCP-mux-offer UDP/TLS/RTP/SAVPF")) {
+			xlog("L_WARN", "WebRTC rtpengine answer FAILED code=$rs ci=$ci — browser will reject SDP\n");
+		}
 		route(webrtc_answer_fixup);
 		return;
 	}
