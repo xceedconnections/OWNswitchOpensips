@@ -116,7 +116,7 @@ $renderField = static function (string $key, array $meta, array $values, array $
         <div class="tab-content">
             <div class="tab-pane fade<?= $activeTab === 'general' ? ' show active' : '' ?>" id="pane-general" role="tabpanel" aria-labelledby="tab-general">
                 <div class="mb-4 pb-3 border-bottom">
-                    <label class="form-label" for="switch_logo">Switch logo <?= field_help('PNG / JPG / WEBP / SVG · max 2 MB · shown in the top navigation for admin and customers') ?></label>
+                    <label class="form-label" for="switch_logo">Switch logo <?= field_help('PNG / JPG / WEBP / SVG · max 2 MB · shown above the login form and in the portal navigation') ?></label>
                     <?php if (!empty($logoUrl)): ?>
                         <div class="mb-2 p-2 border rounded bg-light d-inline-block">
                             <img src="<?= e($logoUrl) ?>" alt="Current logo" style="max-height:48px;max-width:220px;object-fit:contain">
