@@ -471,66 +471,105 @@ html:not(.os-sidebar-hidden) .os-nav-burger { display: none; }
 }
 .os-dot-ok { background: var(--os-ok); box-shadow: 0 0 0 3px rgba(31,157,106,.18); }
 .os-dot-danger { background: var(--os-danger); box-shadow: 0 0 0 3px rgba(220, 38, 38, .22); }
-.os-banner--attention {
-  background: linear-gradient(135deg, #fdeceb 0%, #fff5f5 55%, var(--os-card) 100%);
-  border-color: #f3b4b0;
-}
-.os-banner--attention .os-banner-title { color: #b42318; }
-html[data-theme="dark"] .os-banner--attention {
-  background: linear-gradient(135deg, rgba(220, 38, 38, .22) 0%, #152033 60%, var(--os-card) 100%);
-  border-color: rgba(220, 38, 38, .45);
-}
-html[data-theme="dark"] .os-banner--attention .os-banner-title { color: #fca5a5; }
-.os-attention-window {
+.os-attention-slider {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: stretch;
+  gap: .45rem;
   border: 1px solid #f3b4b0;
   border-radius: 14px;
   background: linear-gradient(180deg, #fff7f7 0%, var(--os-card) 100%);
   box-shadow: 0 10px 28px rgba(220, 38, 38, .08);
+  padding: .55rem .45rem;
   overflow: hidden;
 }
-html[data-theme="dark"] .os-attention-window {
+html[data-theme="dark"] .os-attention-slider {
   border-color: rgba(220, 38, 38, .4);
   background: linear-gradient(180deg, rgba(220, 38, 38, .14) 0%, var(--os-card) 100%);
   box-shadow: 0 12px 28px rgba(0, 0, 0, .28);
 }
-.os-attention-window-h {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: .75rem;
-  padding: .7rem 1rem;
-  border-bottom: 1px solid #f3b4b0;
-  background: rgba(220, 38, 38, .06);
-}
-html[data-theme="dark"] .os-attention-window-h { border-bottom-color: rgba(220, 38, 38, .35); }
-.os-attention-window-title {
-  font-weight: 700;
+.os-attention-nav {
+  width: 2.2rem;
+  border: 1px solid #f3b4b0;
+  border-radius: 10px;
+  background: var(--os-card);
   color: #b42318;
+  display: grid;
+  place-items: center;
+  font-size: 1.1rem;
+  cursor: pointer;
+  transition: background .15s ease, transform .15s ease;
+}
+.os-attention-nav:hover {
+  background: rgba(220, 38, 38, .08);
+  transform: scale(1.03);
+}
+html[data-theme="dark"] .os-attention-nav {
+  border-color: rgba(220, 38, 38, .4);
+  color: #fca5a5;
+  background: var(--os-surface-2);
+}
+.os-attention-stage {
+  min-width: 0;
+  position: relative;
+}
+.os-attention-track {
+  position: relative;
+  min-height: 5.5rem;
+}
+.os-attention-slide {
+  display: none;
+  padding: .35rem .55rem .2rem;
+  animation: os-attn-fade .35s ease;
+}
+.os-attention-slide.is-active { display: block; }
+@keyframes os-attn-fade {
+  from { opacity: 0; transform: translateX(10px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+.os-attention-slide-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+  font-size: .68rem;
+  font-weight: 700;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  color: #b42318;
+  margin-bottom: .35rem;
+}
+html[data-theme="dark"] .os-attention-slide-kicker { color: #fca5a5; }
+.os-attention-slide-title {
+  font-weight: 700;
+  font-size: 1.02rem;
+  color: var(--os-ink);
   letter-spacing: -.01em;
 }
-html[data-theme="dark"] .os-attention-window-title { color: #fca5a5; }
-.os-attention-window-count {
-  min-width: 1.5rem;
-  padding: .1rem .45rem;
-  border-radius: 999px;
-  font-size: .75rem;
-  font-weight: 700;
-  color: #fff;
-  background: var(--os-danger);
-  text-align: center;
+.os-attention-slide-body {
+  margin-top: .2rem;
+  font-size: .86rem;
+  color: var(--os-muted);
+  line-height: 1.4;
 }
-.os-attention-window-list { display: grid; gap: 0; }
-.os-attention-item {
+.os-attention-dots {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: .85rem;
-  padding: .75rem 1rem;
-  border-bottom: 1px solid color-mix(in srgb, #f3b4b0 55%, transparent);
+  justify-content: center;
+  gap: .35rem;
+  padding: .35rem 0 .1rem;
 }
-.os-attention-item:last-child { border-bottom: 0; }
-.os-attention-item-title { font-weight: 700; color: var(--os-ink); }
-.os-attention-item-body { font-size: .82rem; color: var(--os-muted); margin-top: .15rem; }
+.os-attention-dot {
+  width: .45rem;
+  height: .45rem;
+  border-radius: 999px;
+  border: 0;
+  padding: 0;
+  background: #f3b4b0;
+  cursor: pointer;
+}
+.os-attention-dot.is-active {
+  width: 1rem;
+  background: var(--os-danger);
+}
 .os-avatar-btn {
   border: 0; background: transparent; padding: 0;
   display: inline-flex; align-items: center;

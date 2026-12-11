@@ -856,6 +856,62 @@
         window.setInterval(tick, interval);
     });
 
+    /* Dashboard attention carousel (< > + auto-slide). */
+    function osInitAttentionSliders(scope) {
+        var root = scope || document;
+        Array.prototype.forEach.call(root.querySelectorAll('[data-os-attention-slider]'), function (slider) {
+            if (slider.getAttribute('data-os-attn-ready') === '1') { return; }
+            var slides = Array.prototype.slice.call(slider.querySelectorAll('[data-os-attn-slide]'));
+            if (slides.length <= 1) {
+                slider.setAttribute('data-os-attn-ready', '1');
+                return;
+            }
+            var dots = Array.prototype.slice.call(slider.querySelectorAll('[data-os-attn-dot]'));
+            var idx = 0;
+            var timer = null;
+            var interval = parseInt(slider.getAttribute('data-interval') || '6000', 10);
+            if (!interval || interval < 2500) { interval = 6000; }
+            var show = function (n) {
+                idx = (n + slides.length) % slides.length;
+                slides.forEach(function (s, i) {
+                    var on = i === idx;
+                    s.classList.toggle('is-active', on);
+                    s.setAttribute('aria-hidden', on ? 'false' : 'true');
+                });
+                dots.forEach(function (d, i) {
+                    d.classList.toggle('is-active', i === idx);
+                });
+            };
+            var stop = function () {
+                if (timer) { window.clearInterval(timer); timer = null; }
+            };
+            var start = function () {
+                stop();
+                timer = window.setInterval(function () { show(idx + 1); }, interval);
+            };
+            var prev = slider.querySelector('[data-os-attn-prev]');
+            var next = slider.querySelector('[data-os-attn-next]');
+            if (prev) {
+                prev.addEventListener('click', function () { show(idx - 1); start(); });
+            }
+            if (next) {
+                next.addEventListener('click', function () { show(idx + 1); start(); });
+            }
+            dots.forEach(function (d) {
+                d.addEventListener('click', function () {
+                    var n = parseInt(d.getAttribute('data-os-attn-dot') || '0', 10);
+                    show(n);
+                    start();
+                });
+            });
+            slider.addEventListener('mouseenter', stop);
+            slider.addEventListener('mouseleave', start);
+            slider.setAttribute('data-os-attn-ready', '1');
+            start();
+        });
+    }
+    osInitAttentionSliders(document);
+
     /* Admin dashboard — load KPI / money / report sections one-by-one (spread CPU). */
     (function () {
         var root = document.querySelector('[data-os-dash-lazy]');
@@ -878,6 +934,7 @@
                 .then(function (r) { return r.ok ? r.text() : Promise.reject(new Error('bad')); })
                 .then(function (html) {
                     el.innerHTML = html;
+                    osInitAttentionSliders(el);
                 })
                 .catch(function () {
                     el.innerHTML = '<div class="alert alert-warning mb-0">Could not load this section. Refresh to retry.</div>';

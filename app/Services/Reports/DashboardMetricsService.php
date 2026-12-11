@@ -124,10 +124,141 @@ final class DashboardMetricsService
                     'href' => '/billing/refill',
                 ];
             }
+            foreach ($this->trunkPriorityAttention($scope) as $row) {
+                $items[] = [
+                    'kind' => 'trunk_priority',
+                    'level' => 'warn',
+                    'title' => 'Reorder trunks · ' . $row['plan'],
+                    'body' => $row['body'],
+                    'href' => '/trunk-groups/' . $row['plan_id'] . '/edit',
+                ];
+            }
         } catch (\Throwable $e) {
             error_log('[ownswitch] dashboard attention: ' . $e->getMessage());
         }
-        return array_slice($items, 0, 8);
+        return array_slice($items, 0, 12);
+    }
+
+    /**
+     * Trunk groups where a lower-priority trunk has clearly better ASR than an earlier one.
+     *
+     * @return list<array{plan_id:int,plan:string,body:string}>
+     */
+    private function trunkPriorityAttention(TenantScope $scope): array
+    {
+        if (!$scope->isGlobal() && !$scope->isStaff()) {
+            return [];
+        }
+        if (!$this->tableExists('routing_plans') || !$this->tableExists('routing_rules') || !$this->tableExists('carrier_trunks')) {
+            return [];
+        }
+        try {
+            $plans = $this->pdo->query(
+                "SELECT id, name FROM routing_plans ORDER BY name ASC LIMIT 40"
+            )->fetchAll(PDO::FETCH_ASSOC) ?: [];
+        } catch (\Throwable) {
+            return [];
+        }
+        if ($plans === []) {
+            return [];
+        }
+        $planIds = array_map(static fn ($p) => (int) $p['id'], $plans);
+        $ph = implode(',', array_fill(0, count($planIds), '?'));
+        try {
+            $st = $this->pdo->prepare(
+                "SELECT r.routing_plan_id, r.carrier_trunk_id, r.priority, t.name AS trunk_name
+                 FROM routing_rules r
+                 INNER JOIN carrier_trunks t ON t.id = r.carrier_trunk_id
+                 WHERE r.routing_plan_id IN ({$ph}) AND r.prefix = '*' AND r.status = 'active'
+                 ORDER BY r.routing_plan_id ASC, r.priority ASC, r.id ASC"
+            );
+            $st->execute($planIds);
+            $members = $st->fetchAll(PDO::FETCH_ASSOC) ?: [];
+        } catch (\Throwable) {
+            return [];
+        }
+        $byPlan = [];
+        $trunkIds = [];
+        foreach ($members as $m) {
+            $pid = (int) $m['routing_plan_id'];
+            $tid = (int) $m['carrier_trunk_id'];
+            if ($tid <= 0) {
+                continue;
+            }
+            $trunkIds[] = $tid;
+            $byPlan[$pid][] = [
+                'id' => $tid,
+                'name' => (string) $m['trunk_name'],
+            ];
+        }
+        $stats = [];
+        try {
+            $stats = (new \Ownswitch\Services\Routing\TrunkHourStatsService($this->pdo))
+                ->window(60, $trunkIds === [] ? [] : array_values(array_unique($trunkIds)));
+        } catch (\Throwable) {
+            $stats = [];
+        }
+        $planName = [];
+        foreach ($plans as $p) {
+            $planName[(int) $p['id']] = (string) $p['name'];
+        }
+        $out = [];
+        foreach ($byPlan as $pid => $steps) {
+            if (count($steps) < 2) {
+                continue;
+            }
+            $labeled = [];
+            foreach ($steps as $i => $step) {
+                $s = $stats[(string) $step['id']] ?? null;
+                $attempts = is_array($s) ? (int) ($s['attempts'] ?? 0) : 0;
+                $asr = is_array($s) ? (float) ($s['asr'] ?? 0) : 0.0;
+                $labeled[] = [
+                    'rank' => $i + 1,
+                    'name' => $step['name'],
+                    'attempts' => $attempts,
+                    'asr' => $asr,
+                ];
+            }
+            $usable = array_values(array_filter($labeled, static fn ($x) => $x['attempts'] >= 5));
+            if (count($usable) < 2) {
+                continue;
+            }
+            $worstFirst = null;
+            foreach ($usable as $a) {
+                foreach ($usable as $b) {
+                    if ($b['rank'] <= $a['rank']) {
+                        continue;
+                    }
+                    // Later trunk clearly outperforms an earlier one.
+                    if (($b['asr'] - $a['asr']) >= 15.0) {
+                        if ($worstFirst === null || $a['rank'] < $worstFirst['early']['rank']) {
+                            $worstFirst = ['early' => $a, 'later' => $b];
+                        }
+                    }
+                }
+            }
+            if ($worstFirst === null) {
+                continue;
+            }
+            $bits = [];
+            foreach ($labeled as $x) {
+                $ord = match ($x['rank']) {
+                    1 => '1st',
+                    2 => '2nd',
+                    3 => '3rd',
+                    default => $x['rank'] . 'th',
+                };
+                $bits[] = $ord . ' ' . $x['name'] . ' '
+                    . ($x['attempts'] > 0 ? (number_format($x['asr'], 0) . '% ASR') : 'no traffic');
+            }
+            $out[] = [
+                'plan_id' => (int) $pid,
+                'plan' => $planName[(int) $pid] ?? ('Group #' . $pid),
+                'body' => implode(' · ', $bits)
+                    . '. Later trunk outperforms earlier priority — review failover order.',
+            ];
+        }
+        return array_slice($out, 0, 6);
     }
 
     /**

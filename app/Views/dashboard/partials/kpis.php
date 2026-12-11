@@ -21,16 +21,11 @@ if ($routeAttempts === 0) {
     $routePill = 'Healthy';
 }
 ?>
-<div class="os-banner<?= $needsAttention ? ' os-banner--attention' : ($flowing ? ' os-banner--flowing' : '') ?>">
+<div class="os-banner<?= $flowing ? ' os-banner--flowing' : '' ?>">
     <div>
         <div class="os-banner-title">
-            <?php if ($needsAttention): ?>
-                <span class="os-dot os-dot-danger"></span>
-                Attention needed
-            <?php else: ?>
-                <span class="os-dot <?= $flowing ? 'os-dot-ok' : '' ?>" style="<?= $flowing ? '' : 'background:#c9a227' ?>"></span>
-                <?= $flowing ? 'Calls flowing' : 'Quiet right now' ?>
-            <?php endif; ?>
+            <span class="os-dot <?= $flowing ? 'os-dot-ok' : '' ?>" style="<?= $flowing ? '' : 'background:#c9a227' ?>"></span>
+            <?= $flowing ? 'Calls flowing' : 'Quiet right now' ?>
         </div>
         <div class="small text-muted mt-1">
             <?= e(number_format((int) ($w['attempts'] ?? 0))) ?> attempts in 60 min ·
@@ -50,24 +45,37 @@ if ($routeAttempts === 0) {
 </div>
 
 <?php if ($needsAttention): ?>
-<div class="os-attention-window mb-3" role="region" aria-label="Attention needed">
-    <div class="os-attention-window-h">
-        <span class="os-attention-window-title"><i class="bi bi-exclamation-triangle-fill me-1"></i>Attention needed</span>
-        <span class="os-attention-window-count"><?= e((string) count($attention)) ?></span>
-    </div>
-    <div class="os-attention-window-list">
-        <?php foreach ($attention as $item): ?>
-            <div class="os-attention-item">
-                <div class="os-attention-item-main">
-                    <div class="os-attention-item-title"><?= e((string) ($item['title'] ?? '')) ?></div>
-                    <div class="os-attention-item-body"><?= e((string) ($item['body'] ?? '')) ?></div>
+<div class="os-attention-slider mb-3" data-os-attention-slider data-interval="6000" role="region" aria-roledescription="carousel" aria-label="Attention needed">
+    <button type="button" class="os-attention-nav os-attention-prev" data-os-attn-prev aria-label="Previous attention">
+        <i class="bi bi-chevron-left" aria-hidden="true"></i>
+    </button>
+    <div class="os-attention-stage">
+        <div class="os-attention-track">
+            <?php foreach ($attention as $i => $item): ?>
+                <div class="os-attention-slide<?= $i === 0 ? ' is-active' : '' ?>" data-os-attn-slide<?= $i === 0 ? ' aria-hidden="false"' : ' aria-hidden="true"' ?>>
+                    <div class="os-attention-slide-kicker">
+                        <i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i>
+                        Attention <?= e((string) ($i + 1)) ?> / <?= e((string) count($attention)) ?>
+                    </div>
+                    <div class="os-attention-slide-title"><?= e((string) ($item['title'] ?? '')) ?></div>
+                    <div class="os-attention-slide-body"><?= e((string) ($item['body'] ?? '')) ?></div>
+                    <?php if (!empty($item['href'])): ?>
+                        <a class="btn btn-sm btn-outline-danger mt-2" href="<?= e(url((string) $item['href'])) ?>">Open</a>
+                    <?php endif; ?>
                 </div>
-                <?php if (!empty($item['href'])): ?>
-                    <a class="btn btn-sm btn-outline-danger" href="<?= e(url((string) $item['href'])) ?>">Open</a>
-                <?php endif; ?>
+            <?php endforeach; ?>
+        </div>
+        <?php if (count($attention) > 1): ?>
+            <div class="os-attention-dots" data-os-attn-dots>
+                <?php foreach ($attention as $i => $_): ?>
+                    <button type="button" class="os-attention-dot<?= $i === 0 ? ' is-active' : '' ?>" data-os-attn-dot="<?= e((string) $i) ?>" aria-label="Show attention <?= e((string) ($i + 1)) ?>"></button>
+                <?php endforeach; ?>
             </div>
-        <?php endforeach; ?>
+        <?php endif; ?>
     </div>
+    <button type="button" class="os-attention-nav os-attention-next" data-os-attn-next aria-label="Next attention">
+        <i class="bi bi-chevron-right" aria-hidden="true"></i>
+    </button>
 </div>
 <?php endif; ?>
 
