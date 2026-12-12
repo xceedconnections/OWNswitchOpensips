@@ -2060,4 +2060,99 @@
                 });
         }, true);
     })();
+
+    /* Prefer a form tab from ?tab= (e.g. /users/1/edit?tab=stats). */
+    (function () {
+        var host = document.querySelector('[data-os-prefer-tab]');
+        if (!host) { return; }
+        var tid = host.getAttribute('data-os-prefer-tab');
+        if (!tid) { return; }
+        var btn = document.getElementById(tid + '-btn');
+        if (btn && window.bootstrap && bootstrap.Tab) {
+            bootstrap.Tab.getOrCreateInstance(btn).show();
+        }
+    })();
+
+    /* User edit → Stats tab: SIP account tabs + lazy last-hour pack. */
+    (function () {
+        var root = document.querySelector('[data-os-user-stats]');
+        if (!root) { return; }
+        var base = root.getAttribute('data-url');
+        if (!base) { return; }
+        var esc = function (s) {
+            return String(s == null ? '' : s)
+                .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;');
+        };
+        var badgeCls = function (disp) {
+            if (disp === 'ANSWERED') { return 'text-bg-success'; }
+            if (disp === 'BUSY' || disp === 'NO_ANSWER') { return 'text-bg-warning'; }
+            return 'text-bg-secondary';
+        };
+        var render = function (pack) {
+            var setText = function (sel, val) {
+                var el = root.querySelector(sel);
+                if (el) { el.textContent = val; }
+            };
+            setText('[data-us-asr]', (pack.asr || '0.00') + '%');
+            setText('[data-us-answered]', String(pack.answered || 0));
+            setText('[data-us-attempts]', String(pack.attempts || 0));
+            setText('[data-us-acd]', pack.acd_label || ((pack.acd || '0') + 's'));
+            setText('[data-us-charged]', pack.charged_label || String(pack.charged || '0'));
+            setText('[data-us-profit]', pack.profit_label || String(pack.profit || '0'));
+            setText('[data-us-sip-label]', (pack.sip && pack.sip.username) ? pack.sip.username : '');
+            var box = root.querySelector('[data-us-calls]');
+            if (!box) { return; }
+            var calls = Array.isArray(pack.calls) ? pack.calls : [];
+            if (!calls.length) {
+                box.innerHTML = '<div class="os-empty py-3"><div class="os-empty-title">No recent calls</div><div>No CDRs for this SIP yet.</div></div>';
+                return;
+            }
+            var rows = calls.map(function (c) {
+                var disp = c.disposition || '—';
+                var code = (c.sip_code && c.sip_code !== '0') ? (' <span class="small text-muted">' + esc(c.sip_code) + '</span>') : '';
+                return '<tr>'
+                    + '<td class="os-mono small">' + esc(c.setup_at_local || c.setup_at || '') + '</td>'
+                    + '<td class="os-mono">' + esc(c.src || '') + '</td>'
+                    + '<td class="os-mono">' + esc(c.dst || '') + '</td>'
+                    + '<td><span class="badge ' + badgeCls(disp) + '">' + esc(disp) + '</span>' + code + '</td>'
+                    + '<td class="os-num os-mono">' + esc(c.talk_label || String(c.duration || 0)) + '</td>'
+                    + '<td class="os-num os-mono">' + esc(c.charged_label || c.charged || '0') + '</td>'
+                    + '<td class="os-num os-mono">' + esc(c.profit_label || c.profit || '0') + '</td>'
+                    + '</tr>';
+            }).join('');
+            box.innerHTML = '<table class="table table-sm mb-0 os-table"><thead><tr>'
+                + '<th>Time</th><th>CLI</th><th>Destination</th><th>Status</th>'
+                + '<th class="os-num">Talk</th><th class="os-num">Charged</th><th class="os-num">Profit</th>'
+                + '</tr></thead><tbody>' + rows + '</tbody></table>';
+        };
+        var loadSip = function (sipId) {
+            if (!sipId) { return; }
+            root.classList.add('is-loading');
+            var sep = base.indexOf('?') >= 0 ? '&' : '?';
+            fetch(base + sep + 'sip=' + encodeURIComponent(sipId), {
+                credentials: 'same-origin',
+                headers: { 'Accept': 'application/json' }
+            })
+                .then(function (r) { return r.ok ? r.json() : Promise.reject(new Error('bad')); })
+                .then(function (data) {
+                    if (!data || !data.ok) { throw new Error('bad'); }
+                    render(data);
+                })
+                .catch(function () { /* keep prior pack */ })
+                .finally(function () { root.classList.remove('is-loading'); });
+        };
+        Array.prototype.forEach.call(root.querySelectorAll('[data-os-user-stats-sip]'), function (btn) {
+            btn.addEventListener('click', function () {
+                var sipId = btn.getAttribute('data-os-user-stats-sip') || '';
+                Array.prototype.forEach.call(root.querySelectorAll('[data-os-user-stats-sip]'), function (b) {
+                    var on = b === btn;
+                    b.classList.toggle('is-active', on);
+                    b.setAttribute('aria-selected', on ? 'true' : 'false');
+                });
+                root.setAttribute('data-active-sip', sipId);
+                loadSip(sipId);
+            });
+        });
+    })();
 })();

@@ -3372,3 +3372,94 @@ html[data-theme="dark"] .os-refill-side,
 html[data-theme="dark"] .os-refill-form {
   box-shadow: 0 12px 32px rgba(0, 0, 0, .28);
 }
+
+/* User Stats tab (ConnexCS-style per-SIP) */
+.os-user-stats { margin-top: .25rem; }
+.os-user-stats-sips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .45rem;
+  margin-bottom: .9rem;
+}
+.os-user-stats-sip {
+  border: 1px solid var(--os-line);
+  background: var(--os-card);
+  border-radius: 10px;
+  padding: .45rem .75rem;
+  text-align: left;
+  min-width: 7.5rem;
+  cursor: pointer;
+  transition: border-color .15s ease, box-shadow .15s ease, background .15s ease;
+}
+.os-user-stats-sip:hover { border-color: color-mix(in srgb, var(--os-list-accent) 45%, var(--os-line)); }
+.os-user-stats-sip.is-active {
+  border-color: var(--os-list-accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--os-list-accent) 22%, transparent);
+  background: color-mix(in srgb, var(--os-list-accent) 8%, var(--os-card));
+}
+.os-user-stats-sip-name {
+  display: block;
+  font-weight: 700;
+  font-size: .92rem;
+  color: var(--os-ink);
+}
+.os-user-stats-sip-meta {
+  display: block;
+  font-size: .72rem;
+  color: var(--os-muted);
+  margin-top: .1rem;
+}
+.os-user-stats-kpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: .65rem;
+  margin-bottom: .85rem;
+}
+@media (max-width: 900px) {
+  .os-user-stats-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.os-user-stats-kpi {
+  border: 1px solid var(--os-line);
+  border-radius: 12px;
+  padding: .7rem .8rem;
+  background: var(--os-card);
+}
+.os-user-stats-kpi .lbl {
+  font-size: .68rem;
+  font-weight: 700;
+  letter-spacing: .05em;
+  text-transform: uppercase;
+  color: var(--os-muted);
+}
+.os-user-stats-kpi .val {
+  font-size: 1.25rem;
+  font-weight: 700;
+  margin-top: .15rem;
+  color: var(--os-ink);
+}
+.os-user-stats-kpi .sub {
+  font-size: .75rem;
+  color: var(--os-muted);
+  margin-top: .1rem;
+}
+.os-user-stats-calls-h {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: .5rem;
+  margin-bottom: .4rem;
+}
+.os-user-stats-calls {
+  max-height: 22rem;
+  overflow: auto;
+  border: 1px solid var(--os-line);
+  border-radius: 12px;
+  background: var(--os-card);
+}
+.os-user-stats-calls .os-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--os-card);
+}
+.os-user-stats.is-loading .os-user-stats-body { opacity: .55; pointer-events: none; }

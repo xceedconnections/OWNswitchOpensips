@@ -410,6 +410,11 @@ $ownerFilter = $ownerFilter ?? null;
                         <?php endforeach; ?>
                         <td class="os-col-actions">
                             <div class="os-actions-inner">
+                                <?php if (($base ?? '') === '/users'): ?>
+                                    <a class="btn btn-outline-primary btn-sm" href="<?= e(url($base . '/' . (int) $row['id'] . '/edit?tab=stats')) ?>" title="Stats">
+                                        <i class="bi bi-graph-up" aria-hidden="true"></i> Stats
+                                    </a>
+                                <?php endif; ?>
                                 <a class="btn btn-outline-secondary btn-sm" href="<?= e(url($base . '/' . (int) $row['id'] . '/edit')) ?>">
                                     <i class="bi bi-<?= $canWrite ? 'pencil' : 'eye' ?>"></i> <?= $canWrite ? 'Edit' : 'View' ?>
                                 </a>

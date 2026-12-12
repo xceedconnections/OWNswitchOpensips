@@ -6,10 +6,12 @@ namespace Ownswitch\Controllers;
 
 use Ownswitch\App;
 use Ownswitch\Http\Request;
+use Ownswitch\Http\Response;
 use Ownswitch\Integrations\OpenSIPS\OpensipsProvisioner;
 use Ownswitch\Repositories\BaseRepository;
 use Ownswitch\Repositories\CustomerRepository;
 use Ownswitch\Repositories\UserRepository;
+use Ownswitch\Services\Customers\UserSipStatsService;
 use Ownswitch\Support\Crypto;
 use Ownswitch\Support\SipCodecs;
 use Ownswitch\Support\TenantScope;
@@ -561,6 +563,72 @@ final class CustomerController extends CrudController
         } catch (\Throwable $e) {
             error_log('[ownswitch] balance archive insert: ' . $e->getMessage());
         }
+    }
+
+    /**
+     * Edit form: ConnexCS-style Stats tab data (SIP list + first SIP pack).
+     *
+     * @param array<string,mixed>|null $existing
+     * @return array<string,mixed>
+     */
+    protected function formExtra(Request $r, ?array $existing): array
+    {
+        if ($existing === null) {
+            return [];
+        }
+        $cid = (int) ($existing['id'] ?? 0);
+        if ($cid <= 0) {
+            return [];
+        }
+        $svc = new UserSipStatsService($this->db());
+        $sips = $svc->sipAccounts($cid, $this->scope($r));
+        $activeSip = (int) ($r->query('sip') ?? 0);
+        if ($activeSip <= 0 && $sips !== []) {
+            $activeSip = (int) $sips[0]['id'];
+        }
+        $pack = $activeSip > 0
+            ? $svc->forSip($cid, $activeSip, $this->scope($r), 60, 100)
+            : null;
+        return [
+            'showUserStats' => true,
+            'userStatsCustomerId' => $cid,
+            'userStatsSips' => $sips,
+            'userStatsActiveSip' => $activeSip,
+            'userStatsPack' => $pack,
+            'userStatsApiUrl' => '/users/' . $cid . '/sip-stats',
+        ];
+    }
+
+    /** JSON: last-hour ASR/ACD/charged/profit + last 100 calls for one SIP of this user. */
+    public function sipStats(Request $r, array $p = []): Response
+    {
+        $cid = (int) ($p['id'] ?? 0);
+        $row = $this->repo()->find($cid, $this->scope($r));
+        if ($row === null) {
+            return Response::json(['ok' => false, 'error' => 'Not found'], 404);
+        }
+        $sipId = (int) ($r->query('sip') ?? ($p['sip'] ?? 0));
+        if ($sipId <= 0) {
+            return Response::json(['ok' => false, 'error' => 'Missing sip'], 400);
+        }
+        $pack = (new UserSipStatsService($this->db()))->forSip($cid, $sipId, $this->scope($r), 60, 100);
+        if (($pack['sip'] ?? null) === null) {
+            return Response::json(['ok' => false, 'error' => 'SIP not found'], 404);
+        }
+        foreach ($pack['calls'] as &$call) {
+            $call['setup_at_local'] = fmt_local((string) ($call['setup_at'] ?? ''));
+            $call['talk_label'] = fmt_talk($call['duration'] ?? 0, $call['duration_ms'] ?? null);
+            $call['charged_label'] = fmt_money((string) ($call['charged'] ?? '0'), 4);
+            $call['profit_label'] = fmt_money((string) ($call['profit'] ?? '0'), 4);
+        }
+        unset($call);
+        $pack['charged_label'] = fmt_money((string) ($pack['charged'] ?? '0'), 4);
+        $pack['profit_label'] = fmt_money((string) ($pack['profit'] ?? '0'), 4);
+        $acdSec = (int) round((float) ($pack['acd'] ?? 0));
+        $pack['acd_label'] = $acdSec < 60
+            ? ($acdSec . 's')
+            : (intdiv($acdSec, 60) . 'm ' . ($acdSec % 60) . 's');
+        return Response::json(['ok' => true] + $pack);
     }
 }
 

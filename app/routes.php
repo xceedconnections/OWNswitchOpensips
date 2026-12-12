@@ -133,6 +133,7 @@ $router->group('', ['auth', 'tenant', 'features', 'csrf'], function (Router $r) 
     // Clients — Magnus Users (+ legacy /customers redirects)
     $users = new CustomerController();
     $crud($r, '/users', $users, $role(Menu::RESELLER_UP));
+    $r->get('/users/{id}/sip-stats', [$users, 'sipStats'], [$role(Menu::RESELLER_UP)]);
     $r->get('/customers', static fn () => Response::redirect(url('/users')));
     $r->get('/customers/create', static fn () => Response::redirect(url('/users/create')));
     $r->get('/customers/{id}/edit', static function ($req, array $p) {

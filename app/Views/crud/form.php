@@ -28,6 +28,7 @@ $sectionHints = [
     'StirShaken' => 'Outbound STIR/SHAKEN certificate and attestation (A / B / C) for Identity headers toward vendors.',
     'Routing & media' => 'Trunk group, DNC, codecs, concurrent call limits, and media path.',
     'IPs' => 'Live status per allowed IP — REGISTER when present, otherwise SIP OPTIONS RTT (IP AUTH / ViciDial).',
+    'Stats' => 'Per-SIP last-hour ASR, ACD, charged, profit, and the last 100 calls in a scrollable box.',
     'General' => 'Core trunk identity, signalling endpoint, and vendor auth.',
     'Dial & CLI' => 'Number rewriting and outbound Caller ID toward the vendor.',
     'Limits' => 'Capacity, CAP, DNC, and gateway probing.',
@@ -40,6 +41,7 @@ $sectionIcons = [
     'StirShaken' => 'bi-shield-check',
     'Routing & media' => 'bi-broadcast',
     'IPs' => 'bi-globe2',
+    'Stats' => 'bi-graph-up',
     'General' => 'bi-sliders',
     'Dial & CLI' => 'bi-signpost-2',
     'Limits' => 'bi-speedometer2',
@@ -79,8 +81,13 @@ foreach ($fields as $f) {
 if ($peerIpLatency !== []) {
     $sections['IPs'] = [['_peer_ips' => true]];
 }
+if (!empty($showUserStats) && $existing !== null) {
+    $sections['Stats'] = [['_user_stats' => true]];
+}
 $sectionIds = array_keys($sections);
 $useTabs = count($sectionIds) > 1;
+$preferTab = strtolower(trim((string) ($_GET['tab'] ?? '')));
+$preferTid = $preferTab !== '' ? ('tab_' . preg_replace('/[^a-z0-9]+/i', '_', $preferTab)) : '';
 ?>
 <?php
 $formAttrs = '';
@@ -89,6 +96,9 @@ if (($base ?? '') === '/sip-users') {
 }
 if (($base ?? '') === '/trunks') {
     $formAttrs .= ' data-os-trunk-auth';
+}
+if ($preferTid !== '') {
+    $formAttrs .= ' data-os-prefer-tab="' . e($preferTid) . '"';
 }
 $panelClass = 'os-panel col-12' . ($enhancedForm ? ' os-entity-form' : '');
 ?>
@@ -104,10 +114,11 @@ $panelClass = 'os-panel col-12' . ($enhancedForm ? ' os-entity-form' : '');
                 <?php foreach ($sectionIds as $i => $sec):
                     $tid = 'tab_' . preg_replace('/[^a-z0-9]+/i', '_', strtolower($sec));
                     $icon = $sectionIcons[$sec] ?? 'bi-folder2';
+                    $isActive = $preferTid !== '' ? ($tid === $preferTid) : ($i === 0);
                     ?>
                     <li class="nav-item" role="presentation">
-                        <button class="nav-link<?= $i === 0 ? ' active' : '' ?>" id="<?= e($tid) ?>-btn" data-bs-toggle="tab" data-bs-target="#<?= e($tid) ?>" type="button" role="tab">
-                            <?php if ($enhancedForm): ?><i class="bi <?= e($icon) ?> me-1"></i><?php endif; ?><?= e($sec) ?>
+                        <button class="nav-link<?= $isActive ? ' active' : '' ?>" id="<?= e($tid) ?>-btn" data-bs-toggle="tab" data-bs-target="#<?= e($tid) ?>" type="button" role="tab">
+                            <?php if ($enhancedForm || $sec === 'Stats'): ?><i class="bi <?= e($icon) ?> me-1"></i><?php endif; ?><?= e($sec) ?>
                         </button>
                     </li>
                 <?php endforeach; ?>
@@ -119,15 +130,18 @@ $panelClass = 'os-panel col-12' . ($enhancedForm ? ' os-entity-form' : '');
             $tid = 'tab_' . preg_replace('/[^a-z0-9]+/i', '_', strtolower($sec));
             $si = array_search($sec, $sectionIds, true);
             $hint = $sectionHints[$sec] ?? '';
+            $paneActive = $preferTid !== '' ? ($tid === $preferTid) : ($si === 0);
             ?>
-            <?php if ($useTabs): ?><div class="tab-pane fade<?= $si === 0 ? ' show active' : '' ?>" id="<?= e($tid) ?>" role="tabpanel"><?php endif; ?>
-            <?php if ($enhancedForm && $hint !== ''): ?>
+            <?php if ($useTabs): ?><div class="tab-pane fade<?= $paneActive ? ' show active' : '' ?>" id="<?= e($tid) ?>" role="tabpanel"><?php endif; ?>
+            <?php if (($enhancedForm || $sec === 'Stats') && $hint !== ''): ?>
                 <div class="os-form-section-intro">
                     <div class="os-form-section-kicker"><?= e($sec) ?></div>
                     <p class="os-form-section-lead mb-0"><?= e($hint) ?></p>
                 </div>
             <?php endif; ?>
-            <?php if ($sec === 'IPs'): ?>
+            <?php if ($sec === 'Stats'): ?>
+                <?php require __DIR__ . '/../users/_stats.php'; ?>
+            <?php elseif ($sec === 'IPs'): ?>
                 <?php
                 $sipLivePollUrl = is_string($sipLivePollUrl ?? null) ? (string) $sipLivePollUrl : '';
                 $sipLiveId = isset($sipLiveId) ? (int) $sipLiveId : 0;
