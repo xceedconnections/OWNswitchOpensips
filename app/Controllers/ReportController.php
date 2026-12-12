@@ -7,12 +7,41 @@ namespace Ownswitch\Controllers;
 use Ownswitch\Http\Request;
 use Ownswitch\Http\Response;
 use Ownswitch\Services\Reports\CallSummaryService;
+use Ownswitch\Services\Reports\DashboardMetricsService;
 use Ownswitch\Support\SipCode;
 use Ownswitch\Services\Reports\FinancialReportService;
 use Ownswitch\Support\Menu;
 
 final class ReportController extends BaseController
 {
+    /** Live attention alerts across users and trunks (ASR, ACD, limits, etc.). */
+    public function alerts(Request $r, array $p = []): Response
+    {
+        $scope = $this->scope($r);
+        $role = (string) ($this->user($r)['role'] ?? '');
+        if (!in_array($role, Menu::STAFF, true) && !$scope->isGlobal()) {
+            return $this->forbidden();
+        }
+        $svc = new DashboardMetricsService($this->db());
+        $items = [];
+        try {
+            $items = $svc->buildAttention($scope, []);
+        } catch (\Throwable $e) {
+            error_log('[ownswitch] reports alerts: ' . $e->getMessage());
+        }
+        $catalog = [];
+        try {
+            $catalog = (new \Ownswitch\Services\Dashboard\AttentionAlertService($this->db()))->catalogWithState();
+        } catch (\Throwable) {
+            $catalog = [];
+        }
+        return $this->view('reports/alerts', [
+            'title' => 'Alerts',
+            'items' => $items,
+            'catalog' => $catalog,
+        ]);
+    }
+
     /** Magnus-style call summary (day / month / user / trunk / destination). */
     public function callSummary(Request $r, array $p = []): Response
     {

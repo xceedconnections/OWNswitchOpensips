@@ -92,7 +92,9 @@ $showRouting = feature_on('dash.admin.routing');
                         <div class="small text-muted"><?= e($route['status']) ?></div>
                     </div>
                     <div class="text-end small">
-                        <div><?= (int) ($route['attempts'] ?? 0) > 0 ? e((string) $route['asr']) . '% ASR' : '— ASR' ?></div>
+                        <div><?= (int) ($route['attempts'] ?? 0) > 0
+                            ? e((string) $route['asr']) . '% ASR · ' . e((string) ($route['acd'] ?? '0.0')) . 's ACD'
+                            : '— ASR / ACD' ?></div>
                         <div class="text-muted"><?= e((string) ($route['answered'] ?? 0)) ?> / <?= e((string) ($route['attempts'] ?? 0)) ?> answered</div>
                     </div>
                 </div>
@@ -127,6 +129,7 @@ $showRouting = feature_on('dash.admin.routing');
                         <th class="os-num">Attempted</th>
                         <th class="os-num">Failed</th>
                         <th class="os-num">Answer %</th>
+                        <th class="os-num">ACD</th>
                         <th>Duration/Min</th>
                         <th class="os-num">Selling</th>
                     </tr>
@@ -139,6 +142,7 @@ $showRouting = feature_on('dash.admin.routing');
                             <td class="os-num"><?= e(number_format($d['attempts'])) ?></td>
                             <td class="os-num"><?= e(number_format(max(0, $d['attempts'] - $d['answered']))) ?></td>
                             <td class="os-num"><?= e($d['asr']) ?></td>
+                            <td class="os-num os-mono"><?= e((string) ($d['acd'] ?? '0.0')) ?>s</td>
                             <td>
                                 <div class="d-flex align-items-center gap-2">
                                     <span class="os-mono"><?= e((string) $d['minutes']) ?></span>

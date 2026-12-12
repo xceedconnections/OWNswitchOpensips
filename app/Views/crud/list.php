@@ -57,15 +57,20 @@ $cell = static function (array $f, mixed $v): string {
             $answered = (int) ($step['answered'] ?? 0);
             $asrRaw = $step['asr'] ?? null;
             $asr = is_numeric($asrRaw) ? (float) $asrRaw : null;
+            $acdRaw = $step['acd'] ?? null;
+            $acd = is_numeric($acdRaw) ? (float) $acdRaw : null;
             $hasAsr = $on && $attempts > 0 && $asr !== null;
             $asrCls = 'is-none';
             if ($hasAsr) {
                 $asrCls = $asr >= 70.0 ? 'is-good' : ($asr >= 40.0 ? 'is-mid' : 'is-low');
             }
             $asrText = $hasAsr ? (number_format($asr, 0) . '%') : ($on ? '—' : '');
+            $acdText = ($hasAsr && $answered > 0 && $acd !== null) ? (number_format($acd, 0) . 's') : '';
             $tip = $on
                 ? ('Route #' . ($rank + 1) . ($hasAsr
-                    ? (' · last 1h ASR ' . number_format($asr, 1) . '% (' . $answered . '/' . $attempts . ')')
+                    ? (' · last 1h ASR ' . number_format($asr, 1) . '% · ACD '
+                        . ($acd !== null ? number_format($acd, 1) . 's' : '—')
+                        . ' (' . $answered . '/' . $attempts . ')')
                     : ' · last 1h: no attempts'))
                 : 'In group but not used';
             $meter = '';
@@ -74,6 +79,7 @@ $cell = static function (array $f, mixed $v): string {
                 $meter = '<span class="os-tg-asr ' . e($asrCls) . '" title="' . e($tip) . '">'
                     . '<span class="os-tg-asr-bar"><span style="width:' . e((string) $w) . '%"></span></span>'
                     . '<span class="os-tg-asr-val">' . e($asrText !== '' ? $asrText : '—') . '</span>'
+                    . ($acdText !== '' ? '<span class="os-tg-acd-val">' . e($acdText) . '</span>' : '')
                     . '<span class="os-tg-asr-lbl">1h</span>'
                     . '</span>';
             }
@@ -96,7 +102,7 @@ $cell = static function (array $f, mixed $v): string {
         if ($parts === []) {
             return '<span class="text-muted">—</span>';
         }
-        return '<div class="os-tg-waterfall" aria-label="Failover waterfall, last 1 hour ASR">'
+        return '<div class="os-tg-waterfall" aria-label="Failover waterfall, last 1 hour ASR and ACD">'
             . implode('<span class="os-tg-arrow" aria-hidden="true"><i class="bi bi-chevron-right"></i></span>', $parts)
             . '</div>';
     }

@@ -210,6 +210,8 @@ if ($lastCdrAt) {
         <div class="lbl">Answer rate</div>
         <div class="val"><?= e($w['asr']) ?>%</div>
         <div class="sub <?= $asrDelta < -1 ? 'is-down' : ($asrDelta > 1 ? 'is-up' : '') ?>">
+            ACD <?= e($acdFmt($w['acd'])) ?>
+            ·
             <?php if (abs($asrDelta) >= 0.1): ?>
                 <?= $asrDelta < 0 ? '▼' : '▲' ?>
                 <?= e(number_format(abs($asrDelta), 1)) ?> pts vs 7-day <?= e(number_format($asr7, 1)) ?>%

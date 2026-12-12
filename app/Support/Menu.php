@@ -61,6 +61,7 @@ final class Menu
                 ['Import Area Codes', '/area-codes/import', self::STAFF],
             ]],
             ['Reports', [
+                ['Alerts', '/reports/alerts', self::STAFF],
                 ['CDR', '/cdrs', self::ALL],
                 ['Latest CDR', '/reports/latest-cdr', self::ALL],
                 ['CDR Reconciliation', '/reports/cdr-reconciliation', self::FINANCE],
@@ -427,6 +428,7 @@ final class Menu
             '/trunk-groups' => ['trunk', 'tru', 'trunk group', 'tg', 'group', 'failover'],
             '/sip-users' => ['sip', 'ua', 'endpoint', 'account', 'extension'],
             '/ip-endpoints' => ['ip', 'endpoint', 'peer', 'acl'],
+            '/reports/alerts' => ['alerts', 'attention', 'asr', 'acd', 'low asr', 'low acd'],
             '/cdrs', '/reports/latest-cdr' => ['cdr', 'call history', 'calls', 'detail record'],
             '/settings' => ['settings', 'config', 'capacity', 'kill switch', 'smtp'],
             // Tab-specific terms live on tabbedSearchEntries() so search opens the right ?tab=.

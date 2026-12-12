@@ -45,17 +45,27 @@ if ($routeAttempts === 0) {
 </div>
 
 <?php if ($needsAttention): ?>
-<div class="os-attention-slider mb-3" data-os-attention-slider data-interval="6000" role="region" aria-roledescription="carousel" aria-label="Attention needed">
+<div class="os-attention-slider mb-3" data-os-attention-slider data-interval="6000" data-os-attn-snooze-ms="900000" role="region" aria-roledescription="carousel" aria-label="Attention needed">
     <button type="button" class="os-attention-nav os-attention-prev" data-os-attn-prev aria-label="Previous attention">
         <i class="bi bi-chevron-left" aria-hidden="true"></i>
     </button>
     <div class="os-attention-stage">
         <div class="os-attention-track">
-            <?php foreach ($attention as $i => $item): ?>
-                <div class="os-attention-slide<?= $i === 0 ? ' is-active' : '' ?>" data-os-attn-slide<?= $i === 0 ? ' aria-hidden="false"' : ' aria-hidden="true"' ?>>
+            <?php foreach ($attention as $i => $item):
+                $kind = (string) ($item['kind'] ?? 'alert');
+                $entity = (string) ($item['entity_id'] ?? ($item['title'] ?? ''));
+                $snoozeKey = $kind . '|' . $entity;
+                ?>
+                <div class="os-attention-slide<?= $i === 0 ? ' is-active' : '' ?>"
+                     data-os-attn-slide
+                     data-os-attn-key="<?= e($snoozeKey) ?>"
+                     <?= $i === 0 ? ' aria-hidden="false"' : ' aria-hidden="true"' ?>>
+                    <button type="button" class="os-attention-dismiss" data-os-attn-dismiss title="Hide for 15 minutes" aria-label="Hide this alert for 15 minutes">
+                        <i class="bi bi-x-lg" aria-hidden="true"></i>
+                    </button>
                     <div class="os-attention-slide-kicker">
                         <i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i>
-                        Attention <?= e((string) ($i + 1)) ?> / <?= e((string) count($attention)) ?>
+                        Attention <span data-os-attn-pos><?= e((string) ($i + 1)) ?></span> / <span data-os-attn-total><?= e((string) count($attention)) ?></span>
                     </div>
                     <div class="os-attention-slide-title"><?= e((string) ($item['title'] ?? '')) ?></div>
                     <div class="os-attention-slide-body"><?= e((string) ($item['body'] ?? '')) ?></div>
@@ -94,7 +104,7 @@ if ($routeAttempts === 0) {
     <div class="os-kpi os-kpi--blue">
         <div class="lbl">Answer rate</div>
         <div class="val"><?= e((string) ($w['asr'] ?? '0')) ?>%</div>
-        <div class="sub">Today <?= e((string) ($t['asr'] ?? '0')) ?>%</div>
+        <div class="sub">Today <?= e((string) ($t['asr'] ?? '0')) ?>% · ACD <?= e($acdFmt((string) ($w['acd'] ?? '0'))) ?></div>
     </div>
     <div class="os-kpi os-kpi--amber">
         <div class="lbl">Spend (60 min)</div>

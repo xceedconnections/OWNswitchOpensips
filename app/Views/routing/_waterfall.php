@@ -64,11 +64,11 @@ $renderRow = static function (string $tid, bool $on, int $rank) use ($wfMeta, $w
                 </span>
                 <span class="os-wf-stat"><?= e(number_format($asr, 0)) ?>% ASR</span>
                 <span class="os-wf-dot">·</span>
+                <span class="os-wf-stat" title="Average call duration"><?= e($acdLabel) ?> ACD</span>
+                <span class="os-wf-dot">·</span>
                 <span class="os-wf-stat"><?= e(number_format($answered)) ?> connected</span>
                 <span class="os-wf-dot">·</span>
                 <span class="os-wf-stat"><?= e(number_format($failed)) ?> failed</span>
-                <span class="os-wf-dot">·</span>
-                <span class="os-wf-stat"><?= e($acdLabel) ?> avg talk</span>
                 <span class="os-wf-dot">·</span>
                 <span class="os-wf-stat"><?= e(number_format($longAnswered)) ?> &gt;12s (<?= e($longAcdLabel) ?>)</span>
                 <span class="os-wf-dot">·</span>
@@ -156,7 +156,7 @@ $renderRow = static function (string $tid, bool $on, int $rank) use ($wfMeta, $w
                     </option>
                 <?php endforeach; ?>
             </select>
-            <div class="form-text mt-2">Stats are from <?= e($wfWindowLabel) ?>: ASR, connected, failed, and long calls (&gt;12s). Use the sort buttons to reorder by connectivity.</div>
+            <div class="form-text mt-2">Stats are from <?= e($wfWindowLabel) ?>: ASR, ACD, connected, failed, and long calls (&gt;12s). Use the sort buttons to reorder by connectivity.</div>
         </div>
     <?php endif; ?>
 
@@ -174,11 +174,11 @@ $renderRow = static function (string $tid, bool $on, int $rank) use ($wfMeta, $w
                     <span class="os-wf-meter is-low" data-wf-meter><span data-wf-meter-fill style="width:0%"></span></span>
                     <span class="os-wf-stat"><span data-wf-asr>0</span>% ASR</span>
                     <span class="os-wf-dot">·</span>
+                    <span class="os-wf-stat"><span data-wf-acd-label>0s</span> ACD</span>
+                    <span class="os-wf-dot">·</span>
                     <span class="os-wf-stat"><span data-wf-answered>0</span> connected</span>
                     <span class="os-wf-dot">·</span>
                     <span class="os-wf-stat"><span data-wf-failed>0</span> failed</span>
-                    <span class="os-wf-dot">·</span>
-                    <span class="os-wf-stat"><span data-wf-acd-label>0s</span> avg talk</span>
                     <span class="os-wf-dot">·</span>
                     <span class="os-wf-stat"><span data-wf-attempts>0</span> attempts · <span data-wf-share>0</span>%</span>
                 </div>

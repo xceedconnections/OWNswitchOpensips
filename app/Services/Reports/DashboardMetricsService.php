@@ -112,8 +112,34 @@ final class DashboardMetricsService
                         'level' => 'critical',
                         'title' => 'Low ASR for USER ' . $row['name'],
                         'body' => $row['asr'] . '% answered in the last hour ('
-                            . $row['answered'] . '/' . $row['attempts'] . ' calls). Check tariffs, CLI, and routing.',
+                            . $row['answered'] . '/' . $row['attempts'] . ' calls · ACD '
+                            . $row['acd'] . 's). Check tariffs, CLI, and routing.',
                         'href' => '/reports/summary-day-user',
+                        'entity_id' => (string) $row['id'],
+                        'entity_label' => $row['name'],
+                        'attempts' => $row['attempts'],
+                        'answered' => $row['answered'],
+                        'asr' => $row['asr'],
+                        'acd' => $row['acd'],
+                    ];
+                }
+            }
+            if ($flags->isEnabled('user_low_acd')) {
+                foreach ($this->lowAcdUsers($scope) as $row) {
+                    $items[] = [
+                        'kind' => 'user_low_acd',
+                        'level' => 'critical',
+                        'title' => 'Low ACD for USER ' . $row['name'],
+                        'body' => 'Average talk ' . $row['acd'] . 's in the last hour ('
+                            . $row['answered'] . ' answered · ASR ' . $row['asr']
+                            . '%). Short connects often mean bad CLI, media, or destination quality.',
+                        'href' => '/reports/summary-day-user',
+                        'entity_id' => (string) $row['id'],
+                        'entity_label' => $row['name'],
+                        'attempts' => $row['attempts'],
+                        'answered' => $row['answered'],
+                        'asr' => $row['asr'],
+                        'acd' => $row['acd'],
                     ];
                 }
             }
@@ -152,6 +178,12 @@ final class DashboardMetricsService
                             . ' answered)' . ($row['carrier'] !== '' ? ' · carrier ' . $row['carrier'] : '')
                             . '. Check vendor / trunk health.',
                         'href' => '/trunks/' . $row['id'] . '/edit',
+                        'entity_id' => (string) $row['id'],
+                        'entity_label' => $label,
+                        'attempts' => $row['attempts'],
+                        'answered' => $row['answered'],
+                        'asr' => '0.00',
+                        'acd' => '0.0',
                     ];
                 }
             }
@@ -162,9 +194,36 @@ final class DashboardMetricsService
                         'level' => 'critical',
                         'title' => 'Low ASR for Trunk ' . $row['name'],
                         'body' => $row['asr'] . '% answered in the last hour ('
-                            . $row['answered'] . '/' . $row['attempts'] . ' calls)'
+                            . $row['answered'] . '/' . $row['attempts'] . ' calls · ACD '
+                            . $row['acd'] . 's)'
                             . ($row['carrier'] !== '' ? ' · carrier ' . $row['carrier'] : '') . '.',
                         'href' => '/trunks/' . $row['id'] . '/edit',
+                        'entity_id' => (string) $row['id'],
+                        'entity_label' => $row['name'],
+                        'attempts' => $row['attempts'],
+                        'answered' => $row['answered'],
+                        'asr' => $row['asr'],
+                        'acd' => $row['acd'],
+                    ];
+                }
+            }
+            if ($flags->isEnabled('trunk_low_acd')) {
+                foreach ($this->lowAcdTrunks($scope) as $row) {
+                    $items[] = [
+                        'kind' => 'trunk_low_acd',
+                        'level' => 'critical',
+                        'title' => 'Low ACD for Trunk ' . $row['name'],
+                        'body' => 'Average talk ' . $row['acd'] . 's in the last hour ('
+                            . $row['answered'] . ' answered · ASR ' . $row['asr'] . '%)'
+                            . ($row['carrier'] !== '' ? ' · carrier ' . $row['carrier'] : '')
+                            . '. Check vendor quality / media.',
+                        'href' => '/trunks/' . $row['id'] . '/edit',
+                        'entity_id' => (string) $row['id'],
+                        'entity_label' => $row['name'],
+                        'attempts' => $row['attempts'],
+                        'answered' => $row['answered'],
+                        'asr' => $row['asr'],
+                        'acd' => $row['acd'],
                     ];
                 }
             }
@@ -236,7 +295,7 @@ final class DashboardMetricsService
     /**
      * Trunks with ASR under 30% (but above 0) in the last hour.
      *
-     * @return list<array{id:int,name:string,carrier:string,attempts:int,answered:int,asr:string}>
+     * @return list<array{id:int,name:string,carrier:string,attempts:int,answered:int,asr:string,acd:string}>
      */
     private function lowAsrTrunks(TenantScope $scope): array
     {
@@ -252,7 +311,8 @@ final class DashboardMetricsService
             $sql = $hasCarriers
                 ? "SELECT t.id, t.name, COALESCE(c.name, '') AS carrier,
                           COUNT(*) AS attempts,
-                          SUM(CASE WHEN cdr.disposition = 'ANSWERED' AND cdr.duration_actual > 0 THEN 1 ELSE 0 END) AS answered
+                          SUM(CASE WHEN cdr.disposition = 'ANSWERED' AND cdr.duration_actual > 0 THEN 1 ELSE 0 END) AS answered,
+                          COALESCE(SUM(CASE WHEN cdr.disposition = 'ANSWERED' AND cdr.duration_actual > 0 THEN cdr.duration_actual ELSE 0 END),0) AS seconds
                    FROM cdrs cdr
                    INNER JOIN carrier_trunks t ON t.id = cdr.carrier_trunk_id
                    LEFT JOIN carriers c ON c.id = t.carrier_id
@@ -263,7 +323,8 @@ final class DashboardMetricsService
                    LIMIT 8"
                 : "SELECT t.id, t.name, '' AS carrier,
                           COUNT(*) AS attempts,
-                          SUM(CASE WHEN cdr.disposition = 'ANSWERED' AND cdr.duration_actual > 0 THEN 1 ELSE 0 END) AS answered
+                          SUM(CASE WHEN cdr.disposition = 'ANSWERED' AND cdr.duration_actual > 0 THEN 1 ELSE 0 END) AS answered,
+                          COALESCE(SUM(CASE WHEN cdr.disposition = 'ANSWERED' AND cdr.duration_actual > 0 THEN cdr.duration_actual ELSE 0 END),0) AS seconds
                    FROM cdrs cdr
                    INNER JOIN carrier_trunks t ON t.id = cdr.carrier_trunk_id
                    WHERE cdr.setup_at >= ? AND cdr.carrier_trunk_id IS NOT NULL
@@ -277,7 +338,7 @@ final class DashboardMetricsService
             foreach ($st->fetchAll(PDO::FETCH_ASSOC) ?: [] as $r) {
                 $attempts = (int) ($r['attempts'] ?? 0);
                 $answered = (int) ($r['answered'] ?? 0);
-                $stats = AsrAcdService::compute($attempts, $answered, 0);
+                $stats = AsrAcdService::compute($attempts, $answered, (int) ($r['seconds'] ?? 0));
                 $asr = (float) $stats['asr'];
                 if ($asr <= 0.0 || $asr >= 30.0) {
                     continue;
@@ -289,11 +350,79 @@ final class DashboardMetricsService
                     'attempts' => $attempts,
                     'answered' => $answered,
                     'asr' => $stats['asr'],
+                    'acd' => $stats['acd'],
                 ];
             }
             return $out;
         } catch (\Throwable $e) {
             error_log('[ownswitch] low ASR trunks: ' . $e->getMessage());
+            return [];
+        }
+    }
+
+    /**
+     * Trunks with answered ≥5 and ACD under 10s in the last hour.
+     *
+     * @return list<array{id:int,name:string,carrier:string,attempts:int,answered:int,asr:string,acd:string}>
+     */
+    private function lowAcdTrunks(TenantScope $scope): array
+    {
+        if (!$scope->isGlobal() && !$scope->isStaff()) {
+            return [];
+        }
+        if (!$this->tableExists('cdrs') || !$this->tableExists('carrier_trunks')) {
+            return [];
+        }
+        $since = gmdate('Y-m-d H:i:s', time() - 3600);
+        try {
+            $hasCarriers = $this->tableExists('carriers');
+            $sql = $hasCarriers
+                ? "SELECT t.id, t.name, COALESCE(c.name, '') AS carrier,
+                          COUNT(*) AS attempts,
+                          SUM(CASE WHEN cdr.disposition = 'ANSWERED' AND cdr.duration_actual > 0 THEN 1 ELSE 0 END) AS answered,
+                          COALESCE(SUM(CASE WHEN cdr.disposition = 'ANSWERED' AND cdr.duration_actual > 0 THEN cdr.duration_actual ELSE 0 END),0) AS seconds
+                   FROM cdrs cdr
+                   INNER JOIN carrier_trunks t ON t.id = cdr.carrier_trunk_id
+                   LEFT JOIN carriers c ON c.id = t.carrier_id
+                   WHERE cdr.setup_at >= ? AND cdr.carrier_trunk_id IS NOT NULL
+                   GROUP BY t.id, t.name, c.name
+                   HAVING answered >= 5
+                   ORDER BY (seconds / answered) ASC, answered DESC
+                   LIMIT 8"
+                : "SELECT t.id, t.name, '' AS carrier,
+                          COUNT(*) AS attempts,
+                          SUM(CASE WHEN cdr.disposition = 'ANSWERED' AND cdr.duration_actual > 0 THEN 1 ELSE 0 END) AS answered,
+                          COALESCE(SUM(CASE WHEN cdr.disposition = 'ANSWERED' AND cdr.duration_actual > 0 THEN cdr.duration_actual ELSE 0 END),0) AS seconds
+                   FROM cdrs cdr
+                   INNER JOIN carrier_trunks t ON t.id = cdr.carrier_trunk_id
+                   WHERE cdr.setup_at >= ? AND cdr.carrier_trunk_id IS NOT NULL
+                   GROUP BY t.id, t.name
+                   HAVING answered >= 5
+                   ORDER BY (seconds / answered) ASC, answered DESC
+                   LIMIT 8";
+            $st = $this->pdo->prepare($sql);
+            $st->execute([$since]);
+            $out = [];
+            foreach ($st->fetchAll(PDO::FETCH_ASSOC) ?: [] as $r) {
+                $attempts = (int) ($r['attempts'] ?? 0);
+                $answered = (int) ($r['answered'] ?? 0);
+                $stats = AsrAcdService::compute($attempts, $answered, (int) ($r['seconds'] ?? 0));
+                if ((float) $stats['acd'] >= 10.0) {
+                    continue;
+                }
+                $out[] = [
+                    'id' => (int) $r['id'],
+                    'name' => (string) $r['name'],
+                    'carrier' => trim((string) ($r['carrier'] ?? '')),
+                    'attempts' => $attempts,
+                    'answered' => $answered,
+                    'asr' => $stats['asr'],
+                    'acd' => $stats['acd'],
+                ];
+            }
+            return $out;
+        } catch (\Throwable $e) {
+            error_log('[ownswitch] low ACD trunks: ' . $e->getMessage());
             return [];
         }
     }
@@ -598,7 +727,7 @@ final class DashboardMetricsService
     /**
      * Users with ≥5 attempts in 60 min and ASR under 30%.
      *
-     * @return list<array{id:int,name:string,attempts:int,answered:int,asr:string}>
+     * @return list<array{id:int,name:string,attempts:int,answered:int,asr:string,acd:string}>
      */
     private function lowAsrUsers(TenantScope $scope): array
     {
@@ -609,7 +738,8 @@ final class DashboardMetricsService
         $since = gmdate('Y-m-d H:i:s', time() - 3600);
         $sql = "SELECT cu.id, cu.name,
                        COUNT(*) AS attempts,
-                       SUM(CASE WHEN c.disposition = 'ANSWERED' AND c.duration_actual > 0 THEN 1 ELSE 0 END) AS answered
+                       SUM(CASE WHEN c.disposition = 'ANSWERED' AND c.duration_actual > 0 THEN 1 ELSE 0 END) AS answered,
+                       COALESCE(SUM(CASE WHEN c.disposition = 'ANSWERED' AND c.duration_actual > 0 THEN c.duration_actual ELSE 0 END),0) AS seconds
                 FROM cdrs c
                 INNER JOIN customers cu ON cu.id = c.customer_id
                 WHERE c.setup_at >= ? AND c.customer_id IS NOT NULL AND ({$cw})
@@ -623,7 +753,7 @@ final class DashboardMetricsService
         foreach ($st->fetchAll(PDO::FETCH_ASSOC) ?: [] as $r) {
             $attempts = (int) ($r['attempts'] ?? 0);
             $answered = (int) ($r['answered'] ?? 0);
-            $stats = AsrAcdService::compute($attempts, $answered, 0);
+            $stats = AsrAcdService::compute($attempts, $answered, (int) ($r['seconds'] ?? 0));
             if ((float) $stats['asr'] >= 30.0) {
                 continue;
             }
@@ -633,9 +763,60 @@ final class DashboardMetricsService
                 'attempts' => $attempts,
                 'answered' => $answered,
                 'asr' => $stats['asr'],
+                'acd' => $stats['acd'],
             ];
         }
         return $out;
+    }
+
+    /**
+     * Users with answered ≥5 and ACD under 10s in the last hour.
+     *
+     * @return list<array{id:int,name:string,attempts:int,answered:int,asr:string,acd:string}>
+     */
+    private function lowAcdUsers(TenantScope $scope): array
+    {
+        if (!$this->tableExists('cdrs') || !$this->tableExists('customers')) {
+            return [];
+        }
+        [$cw, $cp] = $scope->where('customer', 'cu');
+        $since = gmdate('Y-m-d H:i:s', time() - 3600);
+        $sql = "SELECT cu.id, cu.name,
+                       COUNT(*) AS attempts,
+                       SUM(CASE WHEN c.disposition = 'ANSWERED' AND c.duration_actual > 0 THEN 1 ELSE 0 END) AS answered,
+                       COALESCE(SUM(CASE WHEN c.disposition = 'ANSWERED' AND c.duration_actual > 0 THEN c.duration_actual ELSE 0 END),0) AS seconds
+                FROM cdrs c
+                INNER JOIN customers cu ON cu.id = c.customer_id
+                WHERE c.setup_at >= ? AND c.customer_id IS NOT NULL AND ({$cw})
+                GROUP BY cu.id, cu.name
+                HAVING answered >= 5
+                ORDER BY (seconds / answered) ASC, answered DESC
+                LIMIT 12";
+        try {
+            $st = $this->pdo->prepare($sql);
+            $st->execute(array_merge([$since], $cp));
+            $out = [];
+            foreach ($st->fetchAll(PDO::FETCH_ASSOC) ?: [] as $r) {
+                $attempts = (int) ($r['attempts'] ?? 0);
+                $answered = (int) ($r['answered'] ?? 0);
+                $stats = AsrAcdService::compute($attempts, $answered, (int) ($r['seconds'] ?? 0));
+                if ((float) $stats['acd'] >= 10.0) {
+                    continue;
+                }
+                $out[] = [
+                    'id' => (int) $r['id'],
+                    'name' => (string) $r['name'],
+                    'attempts' => $attempts,
+                    'answered' => $answered,
+                    'asr' => $stats['asr'],
+                    'acd' => $stats['acd'],
+                ];
+            }
+            return $out;
+        } catch (\Throwable $e) {
+            error_log('[ownswitch] low ACD users: ' . $e->getMessage());
+            return [];
+        }
     }
 
     /**
@@ -1080,6 +1261,7 @@ final class DashboardMetricsService
                     'minutes' => 0.0,
                     'cost' => '0',
                     'asr' => '0',
+                    'acd' => '0.0',
                 ];
                 $cursor = $cursor->modify('+1 day');
             }
@@ -1156,13 +1338,15 @@ final class DashboardMetricsService
             foreach ($st->fetchAll(PDO::FETCH_ASSOC) ?: [] as $r) {
                 $a = (int) $r['attempts'];
                 $n = (int) $r['answered'];
+                $stats = AsrAcdService::compute($a, $n, (int) $r['session_s']);
                 $out[] = [
                     'day' => (string) $r['day'],
                     'attempts' => $a,
                     'answered' => $n,
                     'minutes' => round(((int) $r['session_s']) / 60, 1),
                     'cost' => (string) $r['cost'],
-                    'asr' => AsrAcdService::compute($a, $n, (int) $r['session_s'])['asr'],
+                    'asr' => $stats['asr'],
+                    'acd' => $stats['acd'],
                 ];
             }
             return $out;
@@ -1268,13 +1452,16 @@ final class DashboardMetricsService
             foreach ($st->fetchAll(PDO::FETCH_ASSOC) ?: [] as $r) {
                 $a = (int) $r['attempts'];
                 $n = (int) $r['answered'];
+                $billable = (int) $r['billable_s'];
+                $stats = AsrAcdService::compute($a, $n, $billable);
                 $out[] = [
                     'day' => (string) $r['day'],
                     'attempts' => $a,
                     'answered' => $n,
-                    'minutes' => round(((int) $r['billable_s']) / 60, 1),
+                    'minutes' => round($billable / 60, 1),
                     'cost' => (string) $r['cost'],
-                    'asr' => AsrAcdService::compute($a, $n, 0)['asr'],
+                    'asr' => $stats['asr'],
+                    'acd' => $stats['acd'],
                 ];
             }
             return $out;
@@ -1385,6 +1572,7 @@ final class DashboardMetricsService
                 'status' => (($p['status'] ?? '') === 'active' || ($p['status'] ?? '') === '') ? 'Available' : 'Disabled',
                 'share' => $share,
                 'asr' => (string) $s['asr'],
+                'acd' => (string) $s['acd'],
                 'attempts' => $attempts,
                 'answered' => (int) $s['answered'],
             ];

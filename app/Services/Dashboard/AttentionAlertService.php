@@ -18,6 +18,11 @@ final class AttentionAlertService
             'help' => 'User has ≥5 attempts in the last hour with answer rate under 30%.',
             'default' => true,
         ],
+        'user_low_acd' => [
+            'label' => 'Low ACD for User',
+            'help' => 'User has ≥5 answered calls in the last hour with average call duration under 10 seconds.',
+            'default' => true,
+        ],
         'user_low_balance' => [
             'label' => 'Low balance on live call',
             'help' => 'User is on a live call with available balance under 10.',
@@ -36,6 +41,11 @@ final class AttentionAlertService
         'trunk_low_asr' => [
             'label' => 'Low ASR for Trunk',
             'help' => 'Trunk has ≥5 attempts in the last hour with answer rate under 30% (but not zero).',
+            'default' => true,
+        ],
+        'trunk_low_acd' => [
+            'label' => 'Low ACD for Trunk',
+            'help' => 'Trunk has ≥5 answered calls in the last hour with average call duration under 10 seconds.',
             'default' => true,
         ],
         'trunk_limit_failover' => [

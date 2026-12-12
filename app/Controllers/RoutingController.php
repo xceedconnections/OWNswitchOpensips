@@ -383,6 +383,7 @@ final class RoutingController extends CrudController
                 'carrier' => (string) $row['carrier'],
                 'on' => ($row['status'] ?? '') === 'active',
                 'asr' => null,
+                'acd' => null,
                 'attempts' => 0,
                 'answered' => 0,
             ];
@@ -399,6 +400,7 @@ final class RoutingController extends CrudController
                 $s = $stats[$sid] ?? null;
                 if (is_array($s)) {
                     $step['asr'] = (float) ($s['asr'] ?? 0);
+                    $step['acd'] = (float) ($s['acd'] ?? 0);
                     $step['attempts'] = (int) ($s['attempts'] ?? 0);
                     $step['answered'] = (int) ($s['answered'] ?? 0);
                 }
