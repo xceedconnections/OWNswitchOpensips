@@ -30,8 +30,8 @@ if ($routeAttempts === 0) {
         <div class="small text-muted mt-1">
             <?= e(number_format((int) ($w['attempts'] ?? 0))) ?> attempts in 60 min ·
             <?= e((string) ($w['asr'] ?? '0')) ?>% answered ·
-            <?= e(number_format((int) ($counts['customers'] ?? 0))) ?> users ·
-            <?= e(number_format((int) ($counts['sip'] ?? 0))) ?> SIP
+            <?= e(number_format((int) ($metrics['traffic_users'] ?? 0))) ?> users ·
+            <?= e(number_format((int) ($metrics['traffic_sips'] ?? 0))) ?> SIP
             <?php if (((int) ($counts['openFraud'] ?? 0)) > 0): ?>
                 · <a href="<?= e(url('/fraud')) ?>"><?= e((string) $counts['openFraud']) ?> fraud open</a>
             <?php endif; ?>

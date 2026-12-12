@@ -31,6 +31,8 @@ final class DashboardMetricsService
             'failed24' => ['total' => 0, 'attempts' => 0, 'pct' => '0', 'reasons' => []],
             'routes' => [],
             'trunk_groups' => 0,
+            'traffic_users' => 0,
+            'traffic_sips' => 0,
             'moneyToday' => ['buy' => '0', 'sell' => '0', 'profit' => '0'],
             'moneyWeek' => ['buy' => '0', 'sell' => '0', 'profit' => '0'],
             'moneyMonth' => ['buy' => '0', 'sell' => '0', 'profit' => '0'],
@@ -71,6 +73,8 @@ final class DashboardMetricsService
             'today' => self::empty()['today'],
             'trunk_groups' => $this->trunkGroupCount($scope),
             'attention' => [],
+            'traffic_users' => 0,
+            'traffic_sips' => 0,
         ];
         try {
             if (!$this->tableExists('cdrs')) {
@@ -86,10 +90,40 @@ final class DashboardMetricsService
             $out['window60'] = $window60;
             $out['today'] = $this->aggregate($tw, $tp, $todayStart);
             $out['attention'] = $this->buildAttention($scope, $window60);
+            $traffic = $this->trafficParticipants($tw, $tp, $since60);
+            $out['traffic_users'] = $traffic['users'];
+            $out['traffic_sips'] = $traffic['sips'];
         } catch (\Throwable $e) {
             error_log('[ownswitch] dashboard kpis: ' . $e->getMessage());
         }
         return $out;
+    }
+
+    /**
+     * Distinct users / SIP peers that actually placed CDRs in the window (Calls flowing banner).
+     *
+     * @return array{users:int,sips:int}
+     */
+    private function trafficParticipants(string $tw, array $tp, string $sinceUtc): array
+    {
+        try {
+            $st = $this->pdo->prepare(
+                "SELECT COUNT(DISTINCT c.customer_id) AS users,
+                        COUNT(DISTINCT c.sip_account_id) AS sips
+                 FROM cdrs c
+                 WHERE ({$tw}) AND c.setup_at >= ?
+                   AND c.customer_id IS NOT NULL"
+            );
+            $st->execute([...$tp, $sinceUtc]);
+            $r = $st->fetch(\PDO::FETCH_ASSOC) ?: [];
+            return [
+                'users' => (int) ($r['users'] ?? 0),
+                'sips' => (int) ($r['sips'] ?? 0),
+            ];
+        } catch (\Throwable $e) {
+            error_log('[ownswitch] traffic participants: ' . $e->getMessage());
+            return ['users' => 0, 'sips' => 0];
+        }
     }
 
     /**
