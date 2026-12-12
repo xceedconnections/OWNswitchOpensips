@@ -223,6 +223,8 @@ final class DialInviteService
                     $row['reserve_balance'] = '0';
                 }
             } catch (\Throwable) {
+                // Do not cache a miss — likely MySQL gone-away / transient blip.
+                // diald reconnects and retries; caching false would block the SIP user.
                 return null;
             }
         }

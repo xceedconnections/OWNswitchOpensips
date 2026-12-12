@@ -63,22 +63,43 @@ if ($server === false) {
 @chmod($sock, 0666);
 fwrite(STDERR, "diald listening on {$sock} workers={$workers}\n");
 
+function diald_pdo_alive(\PDO $pdo): bool
+{
+    try {
+        $pdo->query('SELECT 1');
+        return true;
+    } catch (\Throwable) {
+        return false;
+    }
+}
+
 /**
  * @return callable(string): array{0:string,1:int}
  */
 function diald_build_handler(): callable
 {
-    // Fresh PDO per worker (never share across fork).
-    App::setDb(null);
-    $pdo = App::db();
-    $settings = new SettingsService($pdo);
-    $rates = new RateResolver($pdo, $settings);
-    $limits = new CallLimitService($pdo);
-    $cids = new CallerIdPickerService($pdo);
-    $invite = new DialInviteService($pdo, $rates, $limits, $cids);
-    $gate = new DialTrunkGateService($pdo, new RateCapService($pdo, $rates), $limits, $cids, $settings);
+    // Mutable worker state so we can rebuild PDO after MySQL gone-away.
+    $state = new \stdClass();
+    $rebuild = static function () use ($state): void {
+        App::setDb(null);
+        DialHotCache::clearLocal();
+        $state->pdo = App::db();
+        $settings = new SettingsService($state->pdo);
+        $rates = new RateResolver($state->pdo, $settings);
+        $state->limits = new CallLimitService($state->pdo);
+        $cids = new CallerIdPickerService($state->pdo);
+        $state->invite = new DialInviteService($state->pdo, $rates, $state->limits, $cids);
+        $state->gate = new DialTrunkGateService(
+            $state->pdo,
+            new RateCapService($state->pdo, $rates),
+            $state->limits,
+            $cids,
+            $settings
+        );
+    };
+    $rebuild();
 
-    return static function (string $line) use ($invite, $gate, $limits, $pdo): array {
+    return static function (string $line) use ($state, $rebuild): array {
         $line = trim($line);
         if ($line === '' || str_starts_with($line, 'PING')) {
             return ['PONG', 1];
@@ -89,7 +110,16 @@ function diald_build_handler(): callable
         if ($cmd === 'INVITE') {
             $user = (string) ($parts[1] ?? '');
             $dst = (string) ($parts[2] ?? '');
-            $res = $invite->prepare($user, $dst);
+            $res = $state->invite->prepare($user, $dst);
+            // Stale PDO / negative cache often surfaces as no_customer (mapped to Unrated).
+            if (!$res['ok'] && in_array((string) ($res['deny'] ?? ''), ['no_customer', 'no_user'], true)) {
+                $acctKey = 'acct:' . strtolower($user);
+                DialHotCache::forget($acctKey);
+                if (!diald_pdo_alive($state->pdo)) {
+                    $rebuild();
+                }
+                $res = $state->invite->prepare($user, $dst);
+            }
             $f = $res['fields'];
             $partsOut = [];
             foreach ($f as $k => $v) {
@@ -115,9 +145,18 @@ function diald_build_handler(): callable
             // Never emit empty name= values — OpenSIPS param.value parse fails on "prefix=" / "user=".
             $empty = 'reason=none;candidates=0';
             try {
-                $hit = (new IpSipUserResolver($pdo))->resolve($ip, $dst);
+                $hit = (new IpSipUserResolver($state->pdo))->resolve($ip, $dst);
             } catch (\Throwable) {
-                return [$empty, 1];
+                if (!diald_pdo_alive($state->pdo)) {
+                    $rebuild();
+                    try {
+                        $hit = (new IpSipUserResolver($state->pdo))->resolve($ip, $dst);
+                    } catch (\Throwable) {
+                        return [$empty, 1];
+                    }
+                } else {
+                    return [$empty, 1];
+                }
             }
             if ($hit === null) {
                 return [$empty, 1];
@@ -143,7 +182,7 @@ function diald_build_handler(): callable
             $dst = (string) ($parts[2] ?? '');
             $tid = (int) preg_replace('/\D+/', '', (string) ($parts[3] ?? '0'));
             $cidg = (int) preg_replace('/\D+/', '', (string) ($parts[4] ?? '0'));
-            $res = $gate->authorize($user !== '' ? $user : null, $dst, $tid, $cidg);
+            $res = $state->gate->authorize($user !== '' ? $user : null, $dst, $tid, $cidg);
             if (!$res['ok']) {
                 $cls = (string) ($res['deny_class'] ?? 'DENY_TRUNK');
                 $reason = (string) ($res['deny'] ?? $res['reason'] ?? 'deny');
@@ -173,7 +212,7 @@ function diald_build_handler(): callable
                 return [$cached, 1];
             }
             try {
-                $st = $pdo->prepare(
+                $st = $state->pdo->prepare(
                     "SELECT s.dnc_group_id, s.caller_id_mode, s.caller_id, s.media_policy, s.dtmf_pass,
                             s.cid_min_len, s.cid_max_len, s.dst_format, s.status, s.customer_id,
                             c.status AS customer_status
@@ -207,7 +246,7 @@ function diald_build_handler(): callable
             try {
                 $media = MediaPolicy::resolve(
                     isset($row['media_policy']) ? (string) $row['media_policy'] : null,
-                    $pdo
+                    $state->pdo
                 );
             } catch (\Throwable) {
                 $media = 'relay';
@@ -240,14 +279,14 @@ function diald_build_handler(): callable
         if ($cmd === 'SIPLIM') {
             $user = (string) ($parts[1] ?? '');
             // INVITE prepare already called noteInvite(); enforce only.
-            $res = $limits->authorizeSipUser($user, false);
+            $res = $state->limits->authorizeSipUser($user, false);
             return [$res['allow'] ? 'ALLOW' : ('DENY ' . $res['reason']), $res['allow'] ? 1 : 0];
         }
 
         if ($cmd === 'CIDPICK') {
             $user = (string) ($parts[1] ?? '');
             $dst = (string) ($parts[2] ?? '');
-            $prep = $invite->prepare($user, $dst !== '' ? $dst : '000');
+            $prep = $state->invite->prepare($user, $dst !== '' ? $dst : '000');
             $sipCid = (string) ($prep['fields']['sip_cid'] ?? '');
             return [$sipCid !== '' ? $sipCid : '', 1];
         }
@@ -267,14 +306,14 @@ function diald_build_handler(): callable
                 return ['DENY CLI restricted', 0];
             }
             try {
-                $st = $pdo->prepare('SELECT id FROM sip_accounts WHERE username = ? LIMIT 1');
+                $st = $state->pdo->prepare('SELECT id FROM sip_accounts WHERE username = ? LIMIT 1');
                 $st->execute([$user]);
                 $sipId = (int) ($st->fetchColumn() ?: 0);
                 if ($sipId <= 0) {
                     DialHotCache::set($cacheKey, 'ALLOW', 30);
                     return ['ALLOW no-sip', 1];
                 }
-                $st = $pdo->prepare(
+                $st = $state->pdo->prepare(
                     'SELECT 1
                      FROM sip_account_cli_restrictions a
                      INNER JOIN cli_restriction_numbers n ON n.cli_restriction_id = a.cli_restriction_id

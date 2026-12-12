@@ -71,6 +71,13 @@ if [[ -z "${OPENSIPS_PREPARE_DIAL_ROUTE:-}" ]]; then
 			send_reply(503, "Congestion");
 			exit;
 		}
+		if ($var(prep_out) =~ "no_customer" || $var(prep_out) =~ "no_user") {
+			xlog("L_WARN", "Account Unavailable user=$var(prep_user) out=$var(prep_out)\n");
+			$acc_extra(talk) = 0;
+			acc_db_request("403 Account Unavailable", "acc");
+			send_reply(403, "Account Unavailable");
+			exit;
+		}
 		xlog("L_WARN", "Unrated Destination user=$var(prep_user) dst=$rU out=$var(prep_out)\n");
 		$acc_extra(talk) = 0;
 		acc_db_request("403 Unrated Destination", "acc");
@@ -98,6 +105,13 @@ if [[ -z "${OPENSIPS_PREPARE_DIAL_ROUTE:-}" ]]; then
 			$acc_extra(talk) = 0;
 			acc_db_request("503 Congestion", "acc");
 			send_reply(503, "Congestion");
+			exit;
+		}
+		if ($var(prep_out) =~ "no_customer" || $var(prep_out) =~ "no_user") {
+			xlog("L_WARN", "Account Unavailable user=$var(prep_user) out=$var(prep_out)\n");
+			$acc_extra(talk) = 0;
+			acc_db_request("403 Account Unavailable", "acc");
+			send_reply(403, "Account Unavailable");
 			exit;
 		}
 		xlog("L_WARN", "Dial DENY user=$var(prep_user) dst=$rU out=$var(prep_out)\n");

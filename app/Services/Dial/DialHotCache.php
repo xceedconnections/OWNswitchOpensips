@@ -76,6 +76,12 @@ final class DialHotCache
         }
     }
 
+    /** Drop process-local entries (e.g. after PDO reconnect). Redis keys keep their TTL. */
+    public static function clearLocal(): void
+    {
+        self::$local = [];
+    }
+
     private static function evictLocal(): void
     {
         $now = time();

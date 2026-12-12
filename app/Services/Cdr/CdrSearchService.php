@@ -37,6 +37,7 @@ final class CdrSearchService
         'CLI' => 'CLI restricted',
         'CONGESTION' => 'Congestion',
         'UNRATED' => 'Unrated Destination',
+        'NO_ACCT' => 'Account Unavailable',
     ];
 
     public function __construct(private PDO $pdo)
@@ -160,6 +161,10 @@ final class CdrSearchService
             'UNRATED' => [
                 "({$fr} LIKE ? OR {$fr} = ?)",
                 ['%Unrated Destination%', 'Unrated Destination'],
+            ],
+            'NO_ACCT' => [
+                "({$fr} LIKE ? OR {$fr} = ? OR {$fr} LIKE ?)",
+                ['%Account Unavailable%', 'Account Unavailable', '%no_customer%'],
             ],
             default => [null, []],
         };

@@ -203,6 +203,8 @@ if ($laterCdr && $periodLabel === '') {
                 $resultText = 'CLI restricted';
             } elseif (stripos($why, 'Congestion') !== false) {
                 $resultText = 'Congestion';
+            } elseif (stripos($why, 'Account Unavailable') !== false || stripos($why, 'no_customer') !== false) {
+                $resultText = 'Account Unavailable';
             } elseif (stripos($why, 'Unrated Destination') !== false) {
                 $resultText = 'Unrated Destination';
             } else {
@@ -213,7 +215,7 @@ if ($laterCdr && $periodLabel === '') {
                 'BUSY' => 'warning',
                 'NO_ANSWER' => 'info',
                 'CANCELLED' => 'secondary',
-                'No Balance', 'N-B', 'Reserve Restricted', 'R-R', 'UCAP', 'TCAP', 'U-C', 'T-C', 'CLI restricted', 'Congestion', 'Unrated Destination' => 'danger',
+                'No Balance', 'N-B', 'Reserve Restricted', 'R-R', 'UCAP', 'TCAP', 'U-C', 'T-C', 'CLI restricted', 'Congestion', 'Unrated Destination', 'Account Unavailable' => 'danger',
                 default => 'danger',
             };
             $rowCls = $disp === 'ANSWERED' ? 'os-cdr-row--answered' : (in_array($disp, ['FAILED', 'BUSY', 'NO_ANSWER', 'CANCELLED'], true) ? 'os-cdr-row--failed' : '');
