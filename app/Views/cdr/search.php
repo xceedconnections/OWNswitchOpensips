@@ -173,7 +173,7 @@ if ($laterCdr && $periodLabel === '') {
             <th><?= sort_link($listBase, $sortQuery, 'disposition', 'Result', $sort, $dir) ?></th>
             <?php if ($staff): ?><th>SIP code</th><?php endif; ?>
             <?php if ($staff): ?>
-                <th class="os-num"><?= sort_link($listBase, $sortQuery, 'duration_actual', 'Actual', $sort, $dir) ?></th>
+                <th class="os-num"><?= sort_link($listBase, $sortQuery, 'duration_actual', 'Duration', $sort, $dir) ?></th>
                 <th class="os-num">Billed</th>
             <?php else: ?>
                 <th class="os-num"><?= sort_link($listBase, $sortQuery, 'duration_actual', 'Duration', $sort, $dir) ?></th>

@@ -3490,9 +3490,33 @@ html[data-theme="dark"] .os-refill-form {
 .os-user-stats-calls-h {
   display: flex;
   justify-content: space-between;
-  align-items: center;
-  gap: .5rem;
+  align-items: flex-start;
+  gap: .75rem;
   margin-bottom: .45rem;
+  flex-wrap: wrap;
+}
+.os-user-stats-calls-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .45rem .65rem;
+  min-width: 0;
+}
+.os-user-stats-filters {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: .35rem;
+}
+.os-user-stats-filters .form-select {
+  width: auto;
+  min-width: 8.5rem;
+  border-radius: 999px;
+  font-size: .78rem;
+}
+.os-user-stats-rows {
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
 }
 .os-user-stats-pill {
   font-size: .72rem;
@@ -3502,6 +3526,27 @@ html[data-theme="dark"] .os-refill-form {
   border-radius: 999px;
   padding: .2rem .55rem;
   background: var(--os-card);
+}
+.os-user-stats-refresh {
+  width: 1.85rem;
+  height: 1.85rem;
+  border: 1px solid var(--os-line);
+  border-radius: 999px;
+  background: var(--os-card);
+  color: var(--os-ink);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.os-user-stats-refresh:hover {
+  border-color: color-mix(in srgb, var(--os-list-accent) 45%, var(--os-line));
+  color: var(--os-list-accent);
+}
+.os-user-stats.is-loading .os-user-stats-refresh i {
+  animation: os-user-stats-spin .7s linear infinite;
+}
+@keyframes os-user-stats-spin {
+  to { transform: rotate(360deg); }
 }
 .os-user-stats-calls {
   max-height: 26rem;

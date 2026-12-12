@@ -67,8 +67,17 @@ final class UserSipStatsService
      *   calls:list<array<string,mixed>>
      * }
      */
-    public function forSip(int $customerId, int $sipAccountId, TenantScope $scope, int $windowMinutes = 5, int $callLimit = 100): array
-    {
+    /**
+     * @param array{disposition?:string,trunk_id?:int} $filters
+     */
+    public function forSip(
+        int $customerId,
+        int $sipAccountId,
+        TenantScope $scope,
+        int $windowMinutes = 5,
+        int $callLimit = 100,
+        array $filters = []
+    ): array {
         $windowMinutes = self::normalizeMinutes($windowMinutes);
         $empty = [
             'sip' => null,
@@ -81,6 +90,8 @@ final class UserSipStatsService
             'charged' => '0.000000',
             'profit' => '0.000000',
             'calls' => [],
+            'filter_trunks' => [],
+            'filters' => ['disposition' => '', 'trunk_id' => 0],
         ];
         if ($customerId <= 0 || $sipAccountId <= 0 || !$this->customerVisible($customerId, $scope)) {
             return $empty;
@@ -90,8 +101,24 @@ final class UserSipStatsService
             return $empty;
         }
         $since = gmdate('Y-m-d H:i:s', time() - $windowMinutes * 60);
+        $disposition = strtoupper(trim((string) ($filters['disposition'] ?? '')));
+        $allowedDisp = ['ANSWERED', 'FAILED', 'BUSY', 'NO_ANSWER', 'CANCELLED'];
+        if (!in_array($disposition, $allowedDisp, true)) {
+            $disposition = '';
+        }
+        $trunkId = (int) ($filters['trunk_id'] ?? 0);
+        if ($trunkId < 0) {
+            $trunkId = 0;
+        }
         $metrics = $this->windowMetrics($sipAccountId, $customerId, $since);
-        $calls = $this->recentCalls($sipAccountId, $customerId, $since, max(1, min(200, $callLimit)));
+        $calls = $this->recentCalls(
+            $sipAccountId,
+            $customerId,
+            $since,
+            max(1, min(200, $callLimit)),
+            $disposition,
+            $trunkId
+        );
         return [
             'sip' => $sip,
             'window_minutes' => $windowMinutes,
@@ -103,6 +130,8 @@ final class UserSipStatsService
             'charged' => $metrics['charged'],
             'profit' => $metrics['profit'],
             'calls' => $calls,
+            'filter_trunks' => $this->trunkOptions($sipAccountId, $customerId, $since),
+            'filters' => ['disposition' => $disposition, 'trunk_id' => $trunkId],
         ];
     }
 
@@ -185,35 +214,82 @@ final class UserSipStatsService
         }
     }
 
-    /** @return list<array<string,mixed>> */
-    private function recentCalls(int $sipAccountId, int $customerId, string $sinceUtc, int $limit): array
+    /** @return list<array{id:int,label:string}> */
+    private function trunkOptions(int $sipAccountId, int $customerId, string $sinceUtc): array
     {
         try {
             $st = $this->pdo->prepare(
-                "SELECT id, setup_at, src, dst_normalized, dst_raw, disposition, sip_response,
-                        failure_reason, hangup_cause, duration_actual, duration_ms,
-                        customer_charge, carrier_cost
-                 FROM cdrs
-                 WHERE sip_account_id = ? AND customer_id = ? AND setup_at >= ?
-                 ORDER BY setup_at DESC, id DESC
-                 LIMIT {$limit}"
+                "SELECT t.id, COALESCE(NULLIF(t.name, ''), CONCAT('Trunk #', t.id)) AS label
+                 FROM cdrs c
+                 INNER JOIN carrier_trunks t ON t.id = c.carrier_trunk_id
+                 WHERE c.sip_account_id = ? AND c.customer_id = ? AND c.setup_at >= ?
+                   AND c.carrier_trunk_id IS NOT NULL
+                 GROUP BY t.id, t.name
+                 ORDER BY label ASC
+                 LIMIT 40"
             );
             $st->execute([$sipAccountId, $customerId, $sinceUtc]);
             $out = [];
             foreach ($st->fetchAll(PDO::FETCH_ASSOC) ?: [] as $r) {
-                $sell = (string) ($r['customer_charge'] ?? '0');
-                $buy = (string) ($r['carrier_cost'] ?? '0');
+                $out[] = ['id' => (int) $r['id'], 'label' => (string) $r['label']];
+            }
+            return $out;
+        } catch (\Throwable) {
+            return [];
+        }
+    }
+
+    /** @return list<array<string,mixed>> */
+    private function recentCalls(
+        int $sipAccountId,
+        int $customerId,
+        string $sinceUtc,
+        int $limit,
+        string $disposition = '',
+        int $trunkId = 0
+    ): array {
+        try {
+            $w = 'c.sip_account_id = ? AND c.customer_id = ? AND c.setup_at >= ?';
+            $params = [$sipAccountId, $customerId, $sinceUtc];
+            if ($disposition !== '') {
+                $w .= ' AND c.disposition = ?';
+                $params[] = $disposition;
+            }
+            if ($trunkId > 0) {
+                $w .= ' AND c.carrier_trunk_id = ?';
+                $params[] = $trunkId;
+            }
+            $st = $this->pdo->prepare(
+                "SELECT c.id, c.setup_at, c.src, c.dst_normalized, c.dst_raw, c.disposition, c.sip_response,
+                        c.failure_reason, c.hangup_cause, c.duration_actual, c.duration_ms,
+                        c.plan_prefix, c.source_ip, c.sip_trace, c.carrier_trunk_id,
+                        COALESCE(NULLIF(t.name, ''), '') AS trunk_name
+                 FROM cdrs c
+                 LEFT JOIN carrier_trunks t ON t.id = c.carrier_trunk_id
+                 WHERE {$w}
+                 ORDER BY c.setup_at DESC, c.id DESC
+                 LIMIT {$limit}"
+            );
+            $st->execute($params);
+            $out = [];
+            foreach ($st->fetchAll(PDO::FETCH_ASSOC) ?: [] as $r) {
                 $code = (int) ($r['sip_response'] ?? 0);
                 $reason = trim((string) ($r['failure_reason'] ?? ''));
                 if ($reason === '') {
                     $reason = trim((string) ($r['hangup_cause'] ?? ''));
                 }
                 $disp = (string) ($r['disposition'] ?? '');
+                $trace = trim((string) ($r['sip_trace'] ?? ''));
                 $out[] = [
                     'id' => (int) ($r['id'] ?? 0),
                     'setup_at' => (string) ($r['setup_at'] ?? ''),
                     'src' => (string) ($r['src'] ?? ''),
                     'dst' => (string) (($r['dst_normalized'] ?? '') !== '' ? $r['dst_normalized'] : ($r['dst_raw'] ?? '')),
+                    'plan_prefix' => trim((string) ($r['plan_prefix'] ?? '')),
+                    'source_ip' => trim((string) ($r['source_ip'] ?? '')),
+                    'trunk_id' => (int) ($r['carrier_trunk_id'] ?? 0),
+                    'trunk_name' => trim((string) ($r['trunk_name'] ?? '')),
+                    'has_sip_trace' => $trace !== '',
                     'disposition' => $disp,
                     'sip_code' => $code > 0 ? (string) $code : '',
                     'sip_code_label' => $code > 0 ? SipCode::label($code) : ($reason !== '' ? $reason : '—'),
@@ -221,8 +297,6 @@ final class UserSipStatsService
                     'error' => $disp === 'ANSWERED' ? '' : ($reason !== '' ? $reason : ($code > 0 ? SipCode::short($code) : '')),
                     'duration' => (int) ($r['duration_actual'] ?? 0),
                     'duration_ms' => isset($r['duration_ms']) && $r['duration_ms'] !== null ? (int) $r['duration_ms'] : null,
-                    'charged' => $sell,
-                    'profit' => \Ownswitch\Services\Billing\RatingService::round(bcsub($sell, $buy, 10), 6),
                 ];
             }
             return $out;

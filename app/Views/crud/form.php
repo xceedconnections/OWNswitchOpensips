@@ -341,11 +341,12 @@ $panelClass = 'os-panel col-12' . ($enhancedForm ? ' os-entity-form' : '');
         <?php if ($useTabs): ?></div><?php endif; ?>
     </div>
     <?php
-    $hideFoot = $preferTid === 'tab_Stats';
+    $hideFoot = in_array($preferTid, ['tab_stats', 'tab_Stats'], true)
+        || (!empty($showUserStats) && strtolower((string) ($_GET['tab'] ?? '')) === 'stats');
     ?>
-    <div class="border-top px-3 px-md-4 py-3 d-flex flex-wrap gap-2<?= $enhancedForm ? ' os-entity-form-foot' : ' bg-light' ?> rounded-bottom<?= $hideFoot ? ' d-none' : '' ?>" data-os-form-foot>
+    <div class="border-top px-3 px-md-4 py-3 d-flex flex-wrap gap-2<?= $enhancedForm ? ' os-entity-form-foot' : ' bg-light' ?> rounded-bottom<?= $hideFoot ? ' d-none' : '' ?>" data-os-form-foot data-hide-on-tab="tab_stats">
         <?php if (!$viewOnly): ?>
-            <button type="submit" class="btn btn-primary" data-once><i class="bi bi-check2 me-1"></i>Save</button>
+            <button type="submit" class="btn btn-primary" data-once data-os-save-btn><i class="bi bi-check2 me-1"></i>Save</button>
             <a class="btn btn-outline-secondary" href="<?= e(url($base)) ?>">Cancel</a>
         <?php else: ?>
             <a class="btn btn-outline-secondary" href="<?= e(url($base)) ?>"><i class="bi bi-arrow-left me-1"></i>Back to list</a>

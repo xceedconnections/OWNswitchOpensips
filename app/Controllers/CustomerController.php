@@ -587,8 +587,12 @@ final class CustomerController extends CrudController
             $activeSip = (int) $sips[0]['id'];
         }
         $window = UserSipStatsService::normalizeMinutes((int) ($r->query('window') ?? 5));
+        $filters = [
+            'disposition' => (string) ($r->query('disposition') ?? ''),
+            'trunk_id' => (int) ($r->query('trunk_id') ?? 0),
+        ];
         $pack = $activeSip > 0
-            ? $svc->forSip($cid, $activeSip, $this->scope($r), $window, 100)
+            ? $svc->forSip($cid, $activeSip, $this->scope($r), $window, 100, $filters)
             : null;
         return [
             'showUserStats' => true,
@@ -601,7 +605,7 @@ final class CustomerController extends CrudController
         ];
     }
 
-    /** JSON: window ASR/ACD/charged/profit + last 100 calls for one SIP of this user. */
+    /** JSON: window ASR/ACD + filtered CDRs for one SIP of this user. */
     public function sipStats(Request $r, array $p = []): Response
     {
         $cid = (int) ($p['id'] ?? 0);
@@ -614,15 +618,18 @@ final class CustomerController extends CrudController
             return Response::json(['ok' => false, 'error' => 'Missing sip'], 400);
         }
         $window = UserSipStatsService::normalizeMinutes((int) ($r->query('window') ?? 5));
-        $pack = (new UserSipStatsService($this->db()))->forSip($cid, $sipId, $this->scope($r), $window, 100);
+        $filters = [
+            'disposition' => (string) ($r->query('disposition') ?? ''),
+            'trunk_id' => (int) ($r->query('trunk_id') ?? 0),
+        ];
+        $pack = (new UserSipStatsService($this->db()))->forSip($cid, $sipId, $this->scope($r), $window, 100, $filters);
         if (($pack['sip'] ?? null) === null) {
             return Response::json(['ok' => false, 'error' => 'SIP not found'], 404);
         }
         foreach ($pack['calls'] as &$call) {
             $call['setup_at_local'] = fmt_local((string) ($call['setup_at'] ?? ''));
-            $call['talk_label'] = fmt_talk($call['duration'] ?? 0, $call['duration_ms'] ?? null);
-            $call['charged_label'] = fmt_money((string) ($call['charged'] ?? '0'), 4);
-            $call['profit_label'] = fmt_money((string) ($call['profit'] ?? '0'), 4);
+            $call['duration_label'] = fmt_talk($call['duration'] ?? 0, $call['duration_ms'] ?? null);
+            $call['talk_label'] = $call['duration_label'];
         }
         unset($call);
         $pack['charged_label'] = fmt_money((string) ($pack['charged'] ?? '0'), 4);

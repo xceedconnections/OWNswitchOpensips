@@ -28,17 +28,30 @@ $acdFmt = static function (mixed $acd): string {
 };
 $winLabel = $windows[$window] ?? ('Last ' . $window . ' min');
 $calls = is_array($pack['calls'] ?? null) ? $pack['calls'] : [];
+$filterTrunks = is_array($pack['filter_trunks'] ?? null) ? $pack['filter_trunks'] : [];
+$filtDisp = (string) (($pack['filters']['disposition'] ?? '') ?: '');
+$filtTrunk = (int) ($pack['filters']['trunk_id'] ?? 0);
 $attempts = (int) ($pack['attempts'] ?? 0);
 $answered = (int) ($pack['answered'] ?? 0);
 $failed = (int) ($pack['failed'] ?? max(0, $attempts - $answered));
 $asr = (float) ($pack['asr'] ?? 0);
 $asrTone = $attempts === 0 ? 'muted' : ($asr >= 60 ? 'good' : ($asr >= 30 ? 'mid' : 'bad'));
+$dispositions = [
+    '' => 'All dispositions',
+    'ANSWERED' => 'ANSWERED',
+    'FAILED' => 'FAILED',
+    'BUSY' => 'BUSY',
+    'NO_ANSWER' => 'NO_ANSWER',
+    'CANCELLED' => 'CANCELLED',
+];
 ?>
 <div class="os-user-stats"
      data-os-user-stats
      data-url="<?= e(url($apiUrl)) ?>"
      data-active-sip="<?= e((string) $activeSip) ?>"
-     data-window="<?= e((string) $window) ?>">
+     data-window="<?= e((string) $window) ?>"
+     data-disposition="<?= e($filtDisp) ?>"
+     data-trunk-id="<?= e((string) $filtTrunk) ?>">
     <?php if ($sips === []): ?>
         <div class="os-empty py-4">
             <div class="os-empty-title">No SIP accounts</div>
@@ -83,7 +96,7 @@ $asrTone = $attempts === 0 ? 'muted' : ($asr >= 60 ? 'good' : ($asr >= 30 ? 'mid
                 <div class="os-user-stats-kpi">
                     <div class="lbl">ACD</div>
                     <div class="val" data-us-acd><?= e($acdFmt($pack['acd'] ?? 0)) ?></div>
-                    <div class="sub">Average talk time</div>
+                    <div class="sub">Average call duration</div>
                 </div>
                 <div class="os-user-stats-kpi">
                     <div class="lbl">Charged</div>
@@ -98,30 +111,49 @@ $asrTone = $attempts === 0 ? 'muted' : ($asr >= 60 ? 'good' : ($asr >= 30 ? 'mid
             </div>
 
             <div class="os-user-stats-calls-h">
-                <div>
+                <div class="os-user-stats-calls-title">
                     <strong>Call detail records</strong>
-                    <span class="text-muted small ms-1">up to 100 · <span data-us-sip-label><?= e((string) (($pack['sip']['username'] ?? '') ?: '')) ?></span></span>
+                    <span class="text-muted small">up to 100 · <span data-us-sip-label><?= e((string) (($pack['sip']['username'] ?? '') ?: '')) ?></span></span>
+                    <div class="os-user-stats-filters">
+                        <select class="form-select form-select-sm" data-os-user-stats-disposition aria-label="Disposition">
+                            <?php foreach ($dispositions as $val => $lab): ?>
+                                <option value="<?= e($val) ?>"<?= $filtDisp === $val ? ' selected' : '' ?>><?= e($lab) ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                        <select class="form-select form-select-sm" data-os-user-stats-trunk aria-label="Trunk">
+                            <option value="0">All trunks</option>
+                            <?php foreach ($filterTrunks as $t): ?>
+                                <option value="<?= e((string) ($t['id'] ?? 0)) ?>"<?= $filtTrunk === (int) ($t['id'] ?? 0) ? ' selected' : '' ?>><?= e((string) ($t['label'] ?? '')) ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
                 </div>
-                <span class="os-user-stats-pill" data-us-call-count><?= e((string) count($calls)) ?> rows</span>
+                <div class="os-user-stats-rows">
+                    <span class="os-user-stats-pill" data-us-call-count><?= e((string) count($calls)) ?> rows</span>
+                    <button type="button" class="os-user-stats-refresh" data-os-user-stats-refresh title="Refresh CDRs" aria-label="Refresh CDRs">
+                        <i class="bi bi-arrow-clockwise" aria-hidden="true"></i>
+                    </button>
+                </div>
             </div>
             <div class="os-user-stats-calls" data-us-calls>
                 <?php if ($calls === []): ?>
                     <div class="os-empty py-4">
                         <div class="os-empty-title">No CDRs in this window</div>
-                        <div>Try a wider window (15 min / 1 hour), or confirm this SIP is sending traffic.</div>
+                        <div>Try a wider window or clear disposition / trunk filters.</div>
                     </div>
                 <?php else: ?>
                     <table class="table table-sm mb-0 os-table os-user-stats-table">
                         <thead>
                         <tr>
+                            <th class="text-center" style="width:2.2rem" title="SIP trace"></th>
                             <th>Time</th>
                             <th>CLI</th>
+                            <th>PP</th>
                             <th>Destination</th>
                             <th>Status</th>
                             <th>SIP / error</th>
-                            <th class="os-num">Talk</th>
-                            <th class="os-num">Charged</th>
-                            <th class="os-num">Profit</th>
+                            <th class="os-num">Duration</th>
+                            <th>SIP IP</th>
                         </tr>
                         </thead>
                         <tbody>
@@ -132,10 +164,20 @@ $asrTone = $attempts === 0 ? 'muted' : ($asr >= 60 ? 'good' : ($asr >= 30 ? 'mid
                             $badge = $ok ? 'text-bg-success' : ($disp === 'BUSY' || $disp === 'NO_ANSWER' ? 'text-bg-warning' : 'text-bg-secondary');
                             $sipLabel = (string) ($c['sip_code_label'] ?? $c['sip_code_short'] ?? '—');
                             $err = (string) ($c['error'] ?? '');
+                            $pp = trim((string) ($c['plan_prefix'] ?? ''));
+                            $ip = trim((string) ($c['source_ip'] ?? ''));
+                            $cid = (int) ($c['id'] ?? 0);
+                            $hasTrace = !empty($c['has_sip_trace']);
                             ?>
                             <tr class="<?= e($cls) ?>">
+                                <td class="text-center">
+                                    <a href="<?= e(url('/cdrs/' . $cid . '#sip-trace')) ?>" class="btn btn-link btn-sm p-0<?= $hasTrace ? '' : ' text-muted' ?>" title="<?= $hasTrace ? 'Open SIP trace' : 'Open CDR' ?>" aria-label="SIP trace">
+                                        <i class="bi bi-diagram-3"></i>
+                                    </a>
+                                </td>
                                 <td class="os-mono small"><?= e(fmt_local((string) ($c['setup_at'] ?? ''))) ?></td>
                                 <td class="os-mono"><?= e((string) ($c['src'] ?? '')) ?></td>
+                                <td class="os-mono"><?= $pp !== '' ? e($pp) : '<span class="text-muted">—</span>' ?></td>
                                 <td class="os-mono"><?= e((string) ($c['dst'] ?? '')) ?></td>
                                 <td><span class="badge <?= e($badge) ?>"><?= e($disp !== '' ? $disp : '—') ?></span></td>
                                 <td class="small">
@@ -145,8 +187,7 @@ $asrTone = $attempts === 0 ? 'muted' : ($asr >= 60 ? 'good' : ($asr >= 30 ? 'mid
                                     <?php endif; ?>
                                 </td>
                                 <td class="os-num os-mono"><?= e(fmt_talk($c['duration'] ?? 0, $c['duration_ms'] ?? null)) ?></td>
-                                <td class="os-num os-mono"><?= e(fmt_money((string) ($c['charged'] ?? '0'), 4)) ?></td>
-                                <td class="os-num os-mono"><?= e(fmt_money((string) ($c['profit'] ?? '0'), 4)) ?></td>
+                                <td class="os-mono small"><?= $ip !== '' ? e($ip) : '<span class="text-muted">—</span>' ?></td>
                             </tr>
                         <?php endforeach; ?>
                         </tbody>

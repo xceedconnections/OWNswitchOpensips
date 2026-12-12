@@ -2078,7 +2078,8 @@
         var foot = document.querySelector('[data-os-form-foot]');
         if (!foot) { return; }
         var sync = function (targetId) {
-            var onStats = targetId === '#tab_Stats' || targetId === 'tab_Stats';
+            var id = String(targetId || '').replace(/^#/, '').toLowerCase();
+            var onStats = id === 'tab_stats';
             foot.classList.toggle('d-none', !!onStats);
         };
         Array.prototype.forEach.call(document.querySelectorAll('[data-bs-toggle="tab"]'), function (btn) {
@@ -2089,9 +2090,12 @@
         });
         var active = document.querySelector('.nav-link.active[data-bs-toggle="tab"]');
         if (active) { sync(active.getAttribute('data-bs-target') || ''); }
+        if ((window.location.search || '').toLowerCase().indexOf('tab=stats') >= 0) {
+            sync('tab_stats');
+        }
     })();
 
-    /* User edit → Stats tab: SIP tabs + window + CDR pack. */
+    /* User edit → Stats tab: SIP tabs + window + filters + CDR pack. */
     (function () {
         var root = document.querySelector('[data-os-user-stats]');
         if (!root) { return; }
@@ -2113,6 +2117,17 @@
             if (asr >= 60) { return 'good'; }
             if (asr >= 30) { return 'mid'; }
             return 'bad';
+        };
+        var fillTrunks = function (trunks, selected) {
+            var sel = root.querySelector('[data-os-user-stats-trunk]');
+            if (!sel) { return; }
+            var cur = String(selected || sel.value || '0');
+            var opts = '<option value="0">All trunks</option>';
+            (Array.isArray(trunks) ? trunks : []).forEach(function (t) {
+                var id = String(t.id || 0);
+                opts += '<option value="' + esc(id) + '"' + (id === cur ? ' selected' : '') + '>' + esc(t.label || ('#' + id)) + '</option>';
+            });
+            sel.innerHTML = opts;
         };
         var render = function (pack) {
             var setText = function (sel, val) {
@@ -2138,13 +2153,19 @@
                 kpiAsr.classList.remove('os-user-stats-kpi--good', 'os-user-stats-kpi--mid', 'os-user-stats-kpi--bad', 'os-user-stats-kpi--muted');
                 kpiAsr.classList.add('os-user-stats-kpi--' + asrTone(attempts, asr));
             }
+            var filt = pack.filters || {};
+            fillTrunks(pack.filter_trunks || [], filt.trunk_id || 0);
+            var dispSel = root.querySelector('[data-os-user-stats-disposition]');
+            if (dispSel && typeof filt.disposition === 'string') {
+                dispSel.value = filt.disposition || '';
+            }
             var box = root.querySelector('[data-us-calls]');
             var countEl = root.querySelector('[data-us-call-count]');
             if (!box) { return; }
             var calls = Array.isArray(pack.calls) ? pack.calls : [];
             if (countEl) { countEl.textContent = calls.length + ' rows'; }
             if (!calls.length) {
-                box.innerHTML = '<div class="os-empty py-4"><div class="os-empty-title">No CDRs in this window</div><div>Try a wider window, or confirm this SIP is sending traffic.</div></div>';
+                box.innerHTML = '<div class="os-empty py-4"><div class="os-empty-title">No CDRs in this window</div><div>Try a wider window or clear disposition / trunk filters.</div></div>';
                 return;
             }
             var rows = calls.map(function (c) {
@@ -2155,29 +2176,41 @@
                 var errHtml = (!ok && err && err !== sipLabel)
                     ? ('<div class="text-danger">' + esc(err) + '</div>')
                     : '';
+                var pp = c.plan_prefix || '';
+                var ip = c.source_ip || '';
+                var cid = parseInt(c.id || 0, 10) || 0;
+                var traceCls = c.has_sip_trace ? '' : ' text-muted';
                 return '<tr class="' + (ok ? 'is-ok' : 'is-fail') + '">'
+                    + '<td class="text-center"><a href="/cdrs/' + cid + '#sip-trace" class="btn btn-link btn-sm p-0' + traceCls + '" title="Open SIP trace"><i class="bi bi-diagram-3"></i></a></td>'
                     + '<td class="os-mono small">' + esc(c.setup_at_local || c.setup_at || '') + '</td>'
                     + '<td class="os-mono">' + esc(c.src || '') + '</td>'
+                    + '<td class="os-mono">' + (pp ? esc(pp) : '<span class="text-muted">—</span>') + '</td>'
                     + '<td class="os-mono">' + esc(c.dst || '') + '</td>'
                     + '<td><span class="badge ' + badgeCls(disp) + '">' + esc(disp) + '</span></td>'
                     + '<td class="small"><div class="os-mono">' + esc(sipLabel) + '</div>' + errHtml + '</td>'
-                    + '<td class="os-num os-mono">' + esc(c.talk_label || String(c.duration || 0)) + '</td>'
-                    + '<td class="os-num os-mono">' + esc(c.charged_label || c.charged || '0') + '</td>'
-                    + '<td class="os-num os-mono">' + esc(c.profit_label || c.profit || '0') + '</td>'
+                    + '<td class="os-num os-mono">' + esc(c.duration_label || c.talk_label || String(c.duration || 0)) + '</td>'
+                    + '<td class="os-mono small">' + (ip ? esc(ip) : '<span class="text-muted">—</span>') + '</td>'
                     + '</tr>';
             }).join('');
             box.innerHTML = '<table class="table table-sm mb-0 os-table os-user-stats-table"><thead><tr>'
-                + '<th>Time</th><th>CLI</th><th>Destination</th><th>Status</th><th>SIP / error</th>'
-                + '<th class="os-num">Talk</th><th class="os-num">Charged</th><th class="os-num">Profit</th>'
+                + '<th class="text-center" style="width:2.2rem" title="SIP trace"></th>'
+                + '<th>Time</th><th>CLI</th><th>PP</th><th>Destination</th><th>Status</th><th>SIP / error</th>'
+                + '<th class="os-num">Duration</th><th>SIP IP</th>'
                 + '</tr></thead><tbody>' + rows + '</tbody></table>';
         };
         var loadPack = function () {
             var sipId = root.getAttribute('data-active-sip') || '';
             var win = root.getAttribute('data-window') || '5';
+            var disp = root.getAttribute('data-disposition') || '';
+            var trunk = root.getAttribute('data-trunk-id') || '0';
             if (!sipId) { return; }
             root.classList.add('is-loading');
             var sep = base.indexOf('?') >= 0 ? '&' : '?';
-            fetch(base + sep + 'sip=' + encodeURIComponent(sipId) + '&window=' + encodeURIComponent(win), {
+            var qs = 'sip=' + encodeURIComponent(sipId)
+                + '&window=' + encodeURIComponent(win)
+                + '&disposition=' + encodeURIComponent(disp)
+                + '&trunk_id=' + encodeURIComponent(trunk);
+            fetch(base + sep + qs, {
                 credentials: 'same-origin',
                 headers: { 'Accept': 'application/json' }
             })
@@ -2211,5 +2244,23 @@
                 loadPack();
             });
         });
+        var dispSel = root.querySelector('[data-os-user-stats-disposition]');
+        if (dispSel) {
+            dispSel.addEventListener('change', function () {
+                root.setAttribute('data-disposition', dispSel.value || '');
+                loadPack();
+            });
+        }
+        var trunkSel = root.querySelector('[data-os-user-stats-trunk]');
+        if (trunkSel) {
+            trunkSel.addEventListener('change', function () {
+                root.setAttribute('data-trunk-id', trunkSel.value || '0');
+                loadPack();
+            });
+        }
+        var refreshBtn = root.querySelector('[data-os-user-stats-refresh]');
+        if (refreshBtn) {
+            refreshBtn.addEventListener('click', function () { loadPack(); });
+        }
     })();
 })();
