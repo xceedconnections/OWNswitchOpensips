@@ -586,20 +586,22 @@ final class CustomerController extends CrudController
         if ($activeSip <= 0 && $sips !== []) {
             $activeSip = (int) $sips[0]['id'];
         }
+        $window = UserSipStatsService::normalizeMinutes((int) ($r->query('window') ?? 5));
         $pack = $activeSip > 0
-            ? $svc->forSip($cid, $activeSip, $this->scope($r), 60, 100)
+            ? $svc->forSip($cid, $activeSip, $this->scope($r), $window, 100)
             : null;
         return [
             'showUserStats' => true,
             'userStatsCustomerId' => $cid,
             'userStatsSips' => $sips,
             'userStatsActiveSip' => $activeSip,
+            'userStatsWindow' => $window,
             'userStatsPack' => $pack,
             'userStatsApiUrl' => '/users/' . $cid . '/sip-stats',
         ];
     }
 
-    /** JSON: last-hour ASR/ACD/charged/profit + last 100 calls for one SIP of this user. */
+    /** JSON: window ASR/ACD/charged/profit + last 100 calls for one SIP of this user. */
     public function sipStats(Request $r, array $p = []): Response
     {
         $cid = (int) ($p['id'] ?? 0);
@@ -611,7 +613,8 @@ final class CustomerController extends CrudController
         if ($sipId <= 0) {
             return Response::json(['ok' => false, 'error' => 'Missing sip'], 400);
         }
-        $pack = (new UserSipStatsService($this->db()))->forSip($cid, $sipId, $this->scope($r), 60, 100);
+        $window = UserSipStatsService::normalizeMinutes((int) ($r->query('window') ?? 5));
+        $pack = (new UserSipStatsService($this->db()))->forSip($cid, $sipId, $this->scope($r), $window, 100);
         if (($pack['sip'] ?? null) === null) {
             return Response::json(['ok' => false, 'error' => 'SIP not found'], 404);
         }

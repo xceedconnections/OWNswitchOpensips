@@ -5,21 +5,27 @@ declare(strict_types=1);
 namespace Ownswitch\Services\Customers;
 
 use Ownswitch\Services\Reports\AsrAcdService;
+use Ownswitch\Support\SipCode;
 use Ownswitch\Support\TenantScope;
 use PDO;
 
 /**
- * Per-SIP last-hour quality/money stats + recent CDRs for a customer (ConnexCS-style user Stats).
+ * Per-SIP window quality/money stats + recent CDRs for a customer (ConnexCS-style user Stats).
  */
 final class UserSipStatsService
 {
+    public const WINDOWS = [5, 15, 30, 60];
+
     public function __construct(private PDO $pdo)
     {
     }
 
+    public static function normalizeMinutes(int $minutes): int
+    {
+        return in_array($minutes, self::WINDOWS, true) ? $minutes : 5;
+    }
+
     /**
-     * SIP accounts belonging to the customer (tenant-scoped via customer row).
-     *
      * @return list<array{id:int,username:string,status:string,connection_mode:string}>
      */
     public function sipAccounts(int $customerId, TenantScope $scope): array
@@ -53,23 +59,23 @@ final class UserSipStatsService
     }
 
     /**
-     * Last-hour KPIs + last 100 CDRs for one SIP under the customer.
-     *
      * @return array{
      *   sip:array{id:int,username:string,status:string,connection_mode:string}|null,
      *   window_minutes:int,
-     *   attempts:int,answered:int,asr:string,acd:string,
+     *   attempts:int,answered:int,failed:int,asr:string,acd:string,
      *   charged:string,profit:string,
      *   calls:list<array<string,mixed>>
      * }
      */
-    public function forSip(int $customerId, int $sipAccountId, TenantScope $scope, int $windowMinutes = 60, int $callLimit = 100): array
+    public function forSip(int $customerId, int $sipAccountId, TenantScope $scope, int $windowMinutes = 5, int $callLimit = 100): array
     {
+        $windowMinutes = self::normalizeMinutes($windowMinutes);
         $empty = [
             'sip' => null,
             'window_minutes' => $windowMinutes,
             'attempts' => 0,
             'answered' => 0,
+            'failed' => 0,
             'asr' => '0.00',
             'acd' => '0.0',
             'charged' => '0.000000',
@@ -83,14 +89,15 @@ final class UserSipStatsService
         if ($sip === null) {
             return $empty;
         }
-        $since = gmdate('Y-m-d H:i:s', time() - max(5, $windowMinutes) * 60);
-        $metrics = $this->hourMetrics($sipAccountId, $customerId, $since);
-        $calls = $this->recentCalls($sipAccountId, $customerId, max(1, min(200, $callLimit)));
+        $since = gmdate('Y-m-d H:i:s', time() - $windowMinutes * 60);
+        $metrics = $this->windowMetrics($sipAccountId, $customerId, $since);
+        $calls = $this->recentCalls($sipAccountId, $customerId, $since, max(1, min(200, $callLimit)));
         return [
             'sip' => $sip,
             'window_minutes' => $windowMinutes,
             'attempts' => $metrics['attempts'],
             'answered' => $metrics['answered'],
+            'failed' => $metrics['failed'],
             'asr' => $metrics['asr'],
             'acd' => $metrics['acd'],
             'charged' => $metrics['charged'],
@@ -136,9 +143,9 @@ final class UserSipStatsService
     }
 
     /**
-     * @return array{attempts:int,answered:int,asr:string,acd:string,charged:string,profit:string}
+     * @return array{attempts:int,answered:int,failed:int,asr:string,acd:string,charged:string,profit:string}
      */
-    private function hourMetrics(int $sipAccountId, int $customerId, string $sinceUtc): array
+    private function windowMetrics(int $sipAccountId, int $customerId, string $sinceUtc): array
     {
         try {
             $st = $this->pdo->prepare(
@@ -158,16 +165,18 @@ final class UserSipStatsService
             return [
                 'attempts' => $attempts,
                 'answered' => $answered,
+                'failed' => max(0, $attempts - $answered),
                 'asr' => $stats['asr'],
                 'acd' => $stats['acd'],
                 'charged' => \Ownswitch\Services\Billing\RatingService::round((string) ($r['charged'] ?? '0'), 6),
                 'profit' => \Ownswitch\Services\Billing\RatingService::round((string) ($r['profit'] ?? '0'), 6),
             ];
         } catch (\Throwable $e) {
-            error_log('[ownswitch] user sip hour metrics: ' . $e->getMessage());
+            error_log('[ownswitch] user sip window metrics: ' . $e->getMessage());
             return [
                 'attempts' => 0,
                 'answered' => 0,
+                'failed' => 0,
                 'asr' => '0.00',
                 'acd' => '0.0',
                 'charged' => '0.000000',
@@ -177,29 +186,39 @@ final class UserSipStatsService
     }
 
     /** @return list<array<string,mixed>> */
-    private function recentCalls(int $sipAccountId, int $customerId, int $limit): array
+    private function recentCalls(int $sipAccountId, int $customerId, string $sinceUtc, int $limit): array
     {
         try {
             $st = $this->pdo->prepare(
-                "SELECT id, setup_at, src, dst_normalized, dst_raw, disposition, sip_code,
-                        duration_actual, duration_ms, customer_charge, carrier_cost
+                "SELECT id, setup_at, src, dst_normalized, dst_raw, disposition, sip_response,
+                        failure_reason, hangup_cause, duration_actual, duration_ms,
+                        customer_charge, carrier_cost
                  FROM cdrs
-                 WHERE sip_account_id = ? AND customer_id = ?
+                 WHERE sip_account_id = ? AND customer_id = ? AND setup_at >= ?
                  ORDER BY setup_at DESC, id DESC
                  LIMIT {$limit}"
             );
-            $st->execute([$sipAccountId, $customerId]);
+            $st->execute([$sipAccountId, $customerId, $sinceUtc]);
             $out = [];
             foreach ($st->fetchAll(PDO::FETCH_ASSOC) ?: [] as $r) {
                 $sell = (string) ($r['customer_charge'] ?? '0');
                 $buy = (string) ($r['carrier_cost'] ?? '0');
+                $code = (int) ($r['sip_response'] ?? 0);
+                $reason = trim((string) ($r['failure_reason'] ?? ''));
+                if ($reason === '') {
+                    $reason = trim((string) ($r['hangup_cause'] ?? ''));
+                }
+                $disp = (string) ($r['disposition'] ?? '');
                 $out[] = [
                     'id' => (int) ($r['id'] ?? 0),
                     'setup_at' => (string) ($r['setup_at'] ?? ''),
                     'src' => (string) ($r['src'] ?? ''),
                     'dst' => (string) (($r['dst_normalized'] ?? '') !== '' ? $r['dst_normalized'] : ($r['dst_raw'] ?? '')),
-                    'disposition' => (string) ($r['disposition'] ?? ''),
-                    'sip_code' => (string) ($r['sip_code'] ?? ''),
+                    'disposition' => $disp,
+                    'sip_code' => $code > 0 ? (string) $code : '',
+                    'sip_code_label' => $code > 0 ? SipCode::label($code) : ($reason !== '' ? $reason : '—'),
+                    'sip_code_short' => $code > 0 ? SipCode::short($code) : '—',
+                    'error' => $disp === 'ANSWERED' ? '' : ($reason !== '' ? $reason : ($code > 0 ? SipCode::short($code) : '')),
                     'duration' => (int) ($r['duration_actual'] ?? 0),
                     'duration_ms' => isset($r['duration_ms']) && $r['duration_ms'] !== null ? (int) $r['duration_ms'] : null,
                     'charged' => $sell,

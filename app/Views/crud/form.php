@@ -340,7 +340,10 @@ $panelClass = 'os-panel col-12' . ($enhancedForm ? ' os-entity-form' : '');
 
         <?php if ($useTabs): ?></div><?php endif; ?>
     </div>
-    <div class="border-top px-3 px-md-4 py-3 d-flex flex-wrap gap-2<?= $enhancedForm ? ' os-entity-form-foot' : ' bg-light' ?> rounded-bottom">
+    <?php
+    $hideFoot = $preferTid === 'tab_Stats';
+    ?>
+    <div class="border-top px-3 px-md-4 py-3 d-flex flex-wrap gap-2<?= $enhancedForm ? ' os-entity-form-foot' : ' bg-light' ?> rounded-bottom<?= $hideFoot ? ' d-none' : '' ?>" data-os-form-foot>
         <?php if (!$viewOnly): ?>
             <button type="submit" class="btn btn-primary" data-once><i class="bi bi-check2 me-1"></i>Save</button>
             <a class="btn btn-outline-secondary" href="<?= e(url($base)) ?>">Cancel</a>

@@ -2073,12 +2073,31 @@
         }
     })();
 
-    /* User edit → Stats tab: SIP account tabs + lazy last-hour pack. */
+    /* Hide Save footer while Stats tab is active (read-only metrics). */
+    (function () {
+        var foot = document.querySelector('[data-os-form-foot]');
+        if (!foot) { return; }
+        var sync = function (targetId) {
+            var onStats = targetId === '#tab_Stats' || targetId === 'tab_Stats';
+            foot.classList.toggle('d-none', !!onStats);
+        };
+        Array.prototype.forEach.call(document.querySelectorAll('[data-bs-toggle="tab"]'), function (btn) {
+            btn.addEventListener('shown.bs.tab', function (ev) {
+                var t = ev.target && ev.target.getAttribute('data-bs-target');
+                sync(t || '');
+            });
+        });
+        var active = document.querySelector('.nav-link.active[data-bs-toggle="tab"]');
+        if (active) { sync(active.getAttribute('data-bs-target') || ''); }
+    })();
+
+    /* User edit → Stats tab: SIP tabs + window + CDR pack. */
     (function () {
         var root = document.querySelector('[data-os-user-stats]');
         if (!root) { return; }
         var base = root.getAttribute('data-url');
         if (!base) { return; }
+        var winLabels = { 5: 'Last 5 min', 15: 'Last 15 min', 30: 'Last 30 min', 60: 'Last 1 hour' };
         var esc = function (s) {
             return String(s == null ? '' : s)
                 .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -2089,48 +2108,76 @@
             if (disp === 'BUSY' || disp === 'NO_ANSWER') { return 'text-bg-warning'; }
             return 'text-bg-secondary';
         };
+        var asrTone = function (attempts, asr) {
+            if (!attempts) { return 'muted'; }
+            if (asr >= 60) { return 'good'; }
+            if (asr >= 30) { return 'mid'; }
+            return 'bad';
+        };
         var render = function (pack) {
             var setText = function (sel, val) {
                 var el = root.querySelector(sel);
                 if (el) { el.textContent = val; }
             };
+            var attempts = parseInt(pack.attempts || 0, 10) || 0;
+            var answered = parseInt(pack.answered || 0, 10) || 0;
+            var failed = parseInt(pack.failed != null ? pack.failed : Math.max(0, attempts - answered), 10) || 0;
+            var asr = parseFloat(pack.asr || 0) || 0;
             setText('[data-us-asr]', (pack.asr || '0.00') + '%');
-            setText('[data-us-answered]', String(pack.answered || 0));
-            setText('[data-us-attempts]', String(pack.attempts || 0));
+            setText('[data-us-answered]', String(answered));
+            setText('[data-us-attempts]', String(attempts));
+            setText('[data-us-failed]', String(failed));
             setText('[data-us-acd]', pack.acd_label || ((pack.acd || '0') + 's'));
             setText('[data-us-charged]', pack.charged_label || String(pack.charged || '0'));
             setText('[data-us-profit]', pack.profit_label || String(pack.profit || '0'));
             setText('[data-us-sip-label]', (pack.sip && pack.sip.username) ? pack.sip.username : '');
+            var win = parseInt(pack.window_minutes || root.getAttribute('data-window') || '5', 10) || 5;
+            setText('[data-us-win-lbl]', winLabels[win] || ('Last ' + win + ' min'));
+            var kpiAsr = root.querySelector('.os-user-stats-kpi');
+            if (kpiAsr) {
+                kpiAsr.classList.remove('os-user-stats-kpi--good', 'os-user-stats-kpi--mid', 'os-user-stats-kpi--bad', 'os-user-stats-kpi--muted');
+                kpiAsr.classList.add('os-user-stats-kpi--' + asrTone(attempts, asr));
+            }
             var box = root.querySelector('[data-us-calls]');
+            var countEl = root.querySelector('[data-us-call-count]');
             if (!box) { return; }
             var calls = Array.isArray(pack.calls) ? pack.calls : [];
+            if (countEl) { countEl.textContent = calls.length + ' rows'; }
             if (!calls.length) {
-                box.innerHTML = '<div class="os-empty py-3"><div class="os-empty-title">No recent calls</div><div>No CDRs for this SIP yet.</div></div>';
+                box.innerHTML = '<div class="os-empty py-4"><div class="os-empty-title">No CDRs in this window</div><div>Try a wider window, or confirm this SIP is sending traffic.</div></div>';
                 return;
             }
             var rows = calls.map(function (c) {
                 var disp = c.disposition || '—';
-                var code = (c.sip_code && c.sip_code !== '0') ? (' <span class="small text-muted">' + esc(c.sip_code) + '</span>') : '';
-                return '<tr>'
+                var ok = disp === 'ANSWERED';
+                var sipLabel = c.sip_code_label || c.sip_code_short || c.sip_code || '—';
+                var err = c.error || '';
+                var errHtml = (!ok && err && err !== sipLabel)
+                    ? ('<div class="text-danger">' + esc(err) + '</div>')
+                    : '';
+                return '<tr class="' + (ok ? 'is-ok' : 'is-fail') + '">'
                     + '<td class="os-mono small">' + esc(c.setup_at_local || c.setup_at || '') + '</td>'
                     + '<td class="os-mono">' + esc(c.src || '') + '</td>'
                     + '<td class="os-mono">' + esc(c.dst || '') + '</td>'
-                    + '<td><span class="badge ' + badgeCls(disp) + '">' + esc(disp) + '</span>' + code + '</td>'
+                    + '<td><span class="badge ' + badgeCls(disp) + '">' + esc(disp) + '</span></td>'
+                    + '<td class="small"><div class="os-mono">' + esc(sipLabel) + '</div>' + errHtml + '</td>'
                     + '<td class="os-num os-mono">' + esc(c.talk_label || String(c.duration || 0)) + '</td>'
                     + '<td class="os-num os-mono">' + esc(c.charged_label || c.charged || '0') + '</td>'
                     + '<td class="os-num os-mono">' + esc(c.profit_label || c.profit || '0') + '</td>'
                     + '</tr>';
             }).join('');
-            box.innerHTML = '<table class="table table-sm mb-0 os-table"><thead><tr>'
-                + '<th>Time</th><th>CLI</th><th>Destination</th><th>Status</th>'
+            box.innerHTML = '<table class="table table-sm mb-0 os-table os-user-stats-table"><thead><tr>'
+                + '<th>Time</th><th>CLI</th><th>Destination</th><th>Status</th><th>SIP / error</th>'
                 + '<th class="os-num">Talk</th><th class="os-num">Charged</th><th class="os-num">Profit</th>'
                 + '</tr></thead><tbody>' + rows + '</tbody></table>';
         };
-        var loadSip = function (sipId) {
+        var loadPack = function () {
+            var sipId = root.getAttribute('data-active-sip') || '';
+            var win = root.getAttribute('data-window') || '5';
             if (!sipId) { return; }
             root.classList.add('is-loading');
             var sep = base.indexOf('?') >= 0 ? '&' : '?';
-            fetch(base + sep + 'sip=' + encodeURIComponent(sipId), {
+            fetch(base + sep + 'sip=' + encodeURIComponent(sipId) + '&window=' + encodeURIComponent(win), {
                 credentials: 'same-origin',
                 headers: { 'Accept': 'application/json' }
             })
@@ -2151,7 +2198,17 @@
                     b.setAttribute('aria-selected', on ? 'true' : 'false');
                 });
                 root.setAttribute('data-active-sip', sipId);
-                loadSip(sipId);
+                loadPack();
+            });
+        });
+        Array.prototype.forEach.call(root.querySelectorAll('[data-os-user-stats-window]'), function (btn) {
+            btn.addEventListener('click', function () {
+                var win = btn.getAttribute('data-os-user-stats-window') || '5';
+                Array.prototype.forEach.call(root.querySelectorAll('[data-os-user-stats-window]'), function (b) {
+                    b.classList.toggle('is-active', b === btn);
+                });
+                root.setAttribute('data-window', win);
+                loadPack();
             });
         });
     })();
