@@ -190,10 +190,47 @@ final class DashboardMetricsService
                     ];
                 }
             }
+            if ($flags->isEnabled('sip_shared_ip')) {
+                foreach ($this->sharedSipIpAttention($scope) as $row) {
+                    $items[] = [
+                        'kind' => 'sip_shared_ip',
+                        'level' => 'warn',
+                        'title' => 'Same IP on SIP users: ' . $row['ip'],
+                        'body' => $row['body'],
+                        'href' => '/sip-users',
+                    ];
+                }
+            }
         } catch (\Throwable $e) {
             error_log('[ownswitch] dashboard attention: ' . $e->getMessage());
         }
         return array_slice($items, 0, 16);
+    }
+
+    /**
+     * IP-based SIP users that share the same Allowed IP.
+     *
+     * @return list<array{ip:string,body:string}>
+     */
+    private function sharedSipIpAttention(TenantScope $scope): array
+    {
+        try {
+            $groups = (new \Ownswitch\Services\Sip\SharedSipIpService($this->pdo))->findShared($scope, 8);
+        } catch (\Throwable) {
+            return [];
+        }
+        $out = [];
+        foreach ($groups as $g) {
+            $users = array_slice($g['usernames'], 0, 6);
+            $more = $g['count'] > count($users) ? (' +' . ($g['count'] - count($users)) . ' more') : '';
+            $out[] = [
+                'ip' => $g['ip'],
+                'body' => 'IP ' . $g['ip'] . ' is used by ' . $g['count']
+                    . ' SIP users (' . implode(', ', $users) . $more
+                    . '). Dialled plan prefixes pick which account owns the call.',
+            ];
+        }
+        return $out;
     }
 
     /**

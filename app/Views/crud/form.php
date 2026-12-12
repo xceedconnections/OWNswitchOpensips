@@ -47,6 +47,9 @@ $sectionIcons = [
     'Media' => 'bi-soundwave',
 ];
 ?>
+<?php if (!empty($listTopPartial) && preg_match('#^[a-z0-9_/\-]+$#i', (string) $listTopPartial)) {
+    require __DIR__ . '/../' . $listTopPartial . '.php';
+} ?>
 <div class="os-page-head">
     <div>
         <h1 class="os-page-title"><?= e($title) ?></h1>

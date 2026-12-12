@@ -395,8 +395,12 @@ $ownerFilter = $ownerFilter ?? null;
                                     $cellVal = null;
                                 }
                             }
+                            $sharedIps = is_array($row['shared_ips'] ?? null) ? $row['shared_ips'] : [];
+                            $showSharedIp = ($c['name'] ?? '') === 'sip_host' && $sharedIps !== [];
                             ?>
-                            <td><?= $cell($c, $cellVal) ?></td>
+                            <td><?= $cell($c, $cellVal) ?><?php if ($showSharedIp): ?>
+                                <span class="badge text-bg-warning text-dark ms-1" title="Also used by other SIP users: <?= e(implode(', ', array_map('strval', $sharedIps))) ?>">Same IP</span>
+                            <?php endif; ?></td>
                         <?php endforeach; ?>
                         <td class="os-col-actions">
                             <div class="os-actions-inner">

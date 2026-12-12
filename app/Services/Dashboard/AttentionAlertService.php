@@ -48,6 +48,11 @@ final class AttentionAlertService
             'help' => 'A later trunk in a group clearly outperforms an earlier priority trunk on ASR.',
             'default' => true,
         ],
+        'sip_shared_ip' => [
+            'label' => 'Same IP on multiple SIP users',
+            'help' => 'Two or more IP-based SIP users share the same Allowed IP (common for multi-customer dialers; plan prefix separates traffic).',
+            'default' => true,
+        ],
     ];
 
     public function __construct(private PDO $pdo)

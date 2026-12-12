@@ -11,6 +11,7 @@ use Ownswitch\Repositories\BaseRepository;
 use Ownswitch\Repositories\SipAccountRepository;
 use Ownswitch\Services\Dnc\DncService;
 use Ownswitch\Services\Routing\OpensipsRoutingSync;
+use Ownswitch\Services\Sip\SharedSipIpService;
 use Ownswitch\Services\Sip\SipOptionsProbe;
 use Ownswitch\Services\Sip\SipPresenceService;
 use Ownswitch\Services\StirShaken\StirShakenCertificateService;
@@ -438,10 +439,18 @@ final class SipUserController extends CrudController
 
     protected function extra(Request $r): array
     {
+        $shared = [];
+        try {
+            $shared = (new SharedSipIpService($this->db()))->findShared($this->scope($r), 40);
+        } catch (\Throwable) {
+            $shared = [];
+        }
         return [
             'hideIdColumn' => true,
             'enhancedForm' => true,
             'sipLivePollUrl' => url('/api/live/sip-presence'),
+            'listTopPartial' => $shared !== [] ? 'sip_users/shared_ip_alert' : null,
+            'sharedSipIps' => $shared,
         ];
     }
 
@@ -454,12 +463,29 @@ final class SipUserController extends CrudController
     protected function formExtra(Request $r, ?array $existing): array
     {
         if ($existing === null) {
-            return ['peerIpLatency' => [], 'sipLivePollUrl' => null, 'sipLiveId' => null];
+            return ['peerIpLatency' => [], 'sipLivePollUrl' => null, 'sipLiveId' => null, 'sharedSipIps' => []];
+        }
+        $sharedForForm = [];
+        try {
+            $sid = (int) ($existing['id'] ?? 0);
+            foreach ((new SharedSipIpService($this->db()))->findShared($this->scope($r), 40) as $g) {
+                if (in_array($sid, $g['ids'], true)) {
+                    $sharedForForm[] = $g;
+                }
+            }
+        } catch (\Throwable) {
+            $sharedForForm = [];
         }
         $mode = $this->resolveConnectionMode($existing);
         $ips = SipHosts::parse((string) ($existing['sip_host'] ?? ''));
         if ($mode !== 'ip' || $ips === []) {
-            return ['peerIpLatency' => [], 'sipLivePollUrl' => null, 'sipLiveId' => null];
+            return [
+                'peerIpLatency' => [],
+                'sipLivePollUrl' => null,
+                'sipLiveId' => null,
+                'sharedSipIps' => $sharedForForm,
+                'listTopPartial' => $sharedForForm !== [] ? 'sip_users/shared_ip_alert' : null,
+            ];
         }
         // Do not OPTIONS-probe during HTML render — that blocked FPM and caused nginx 504s.
         // JS polls /api/live/sip-presence (budgeted) to paint Live ms.
@@ -481,6 +507,8 @@ final class SipUserController extends CrudController
             'peerIpLatency' => $peers,
             'sipLivePollUrl' => url('/api/live/sip-presence'),
             'sipLiveId' => (int) ($existing['id'] ?? 0),
+            'sharedSipIps' => $sharedForForm,
+            'listTopPartial' => $sharedForForm !== [] ? 'sip_users/shared_ip_alert' : null,
         ];
     }
 
@@ -500,6 +528,13 @@ final class SipUserController extends CrudController
         // List HTML must stay fast — OPTIONS probes run only via /api/live/sip-presence (JS poll).
         $regs = $prov->enabled() ? $prov->registeredContacts() : [];
         $presence = new SipPresenceService();
+        $sharedMap = [];
+        try {
+            $ids = array_map(static fn (array $r): int => (int) ($r['id'] ?? 0), $rows);
+            $sharedMap = (new SharedSipIpService($this->db()))->sharedIpsForAccounts($this->scope($r), $ids);
+        } catch (\Throwable) {
+            $sharedMap = [];
+        }
         foreach ($rows as &$row) {
             $hostRaw = (string) ($row['sip_host'] ?? 'dynamic');
             $peerIps = SipHosts::parse($hostRaw);
@@ -507,6 +542,8 @@ final class SipUserController extends CrudController
             if ($peerIps !== []) {
                 $row['sip_host'] = $peerIps[0] . (count($peerIps) > 1 ? ' +' . (count($peerIps) - 1) : '');
             }
+            $sid = (int) ($row['id'] ?? 0);
+            $row['shared_ips'] = $sharedMap[$sid] ?? [];
 
             // Temporarily disable qualify so list render never blocks on UDP OPTIONS.
             $probeRow = $row;
