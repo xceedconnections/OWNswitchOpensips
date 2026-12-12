@@ -25,6 +25,31 @@ final class RatingService
     private const CALC_SCALE = 12;
 
     /**
+     * Convert OpenSIPS ms_duration into connected seconds for I/S billing.
+     * Any fractional second ceilings up (12.01s / 12.1s → 13) so a 12/6 plan bills 18.
+     * Exact whole seconds stay exact (12000ms → 12).
+     */
+    public static function connectedSecondsFromMs(int $durationMs): int
+    {
+        if ($durationMs <= 0) {
+            return 0;
+        }
+        return (int) ceil($durationMs / 1000);
+    }
+
+    /**
+     * Prefer ms when present; otherwise use whole-second ACC duration.
+     */
+    public static function connectedSeconds(?int $durationSec, ?int $durationMs): int
+    {
+        $ms = (int) ($durationMs ?? 0);
+        if ($ms > 0) {
+            return self::connectedSecondsFromMs($ms);
+        }
+        return max(0, (int) ($durationSec ?? 0));
+    }
+
+    /**
      * Pad answered duration before I/S rounding (additional_time seconds).
      * Unanswered (D=0) stays 0.
      */

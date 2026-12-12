@@ -260,7 +260,7 @@ if ($laterCdr && $periodLabel === '') {
                 <td><span class="badge text-bg-<?= e($dispCls) ?>" title="<?= e($why !== '' ? $why : $resultText) ?>"><?= e($resultText) ?></span></td>
                 <?php if ($staff): ?>
                 <td class="small" title="<?= e($c['sip_code_label'] ?? '') ?>"><?= e($c['sip_code_short'] ?? ($c['sip_response'] ?? '—')) ?></td>
-                <td class="os-num"><?= e($c['duration_actual']) ?></td>
+                <td class="os-num" title="<?= !empty($c['duration_ms']) ? e((string) (int) $c['duration_ms'] . ' ms') : '' ?>"><?= e(fmt_talk($c['duration_actual'] ?? 0, $c['duration_ms'] ?? null)) ?></td>
                 <td class="os-num"><?= e($c['duration_billable_customer']) ?></td>
                 <?php else: ?>
                 <td class="os-num os-mono"><?= e(fmt_duration($c['duration_billable_customer'] ?? 0)) ?></td>

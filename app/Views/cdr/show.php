@@ -56,7 +56,8 @@ if ($showCost) {
         'Caller IP' => $sigIp !== '' ? $sigIp : '—',
         'Signalling IP' => $sigIp !== '' ? $sigIp : '—',
         'Media IP' => $mediaIp,
-        'Actual duration (s)' => $cdr['duration_actual'],
+        'Actual duration' => fmt_talk($cdr['duration_actual'] ?? 0, $cdr['duration_ms'] ?? null)
+            . (!empty($cdr['duration_ms']) ? ' s (' . (int) $cdr['duration_ms'] . ' ms)' : ' s'),
         'Billed duration (s)' => $cdr['duration_billable_customer'],
         'Billable customer (s)' => $cdr['duration_billable_customer'],
         'Customer Intra-R1 / Inter-R2' => trim((string) ($cdr['customer_rate'] ?? '-')) . ' / ' . trim((string) ($cdr['customer_rate_inter'] ?? $cdr['customer_rate'] ?? '-')),

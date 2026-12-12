@@ -58,8 +58,19 @@ final class CdrIngestService
         $customer = $att['customer'];
         $dst = $d['dst_normalized'];
 
-        $answered = $d['disposition'] === 'ANSWERED' && $d['duration'] > 0;
-        $duration = $answered ? $d['duration'] : 0;
+        $durationMs = max(0, (int) ($d['duration_ms'] ?? 0));
+        $durationCarrierMs = isset($d['duration_carrier_ms']) ? max(0, (int) $d['duration_carrier_ms']) : null;
+        // Connected seconds for I/S: ceil(ms/1000) when ms present (12.01s → 13 → 18 on 12/6).
+        $duration = RatingService::connectedSeconds(
+            isset($d['duration']) ? (int) $d['duration'] : 0,
+            $durationMs > 0 ? $durationMs : null
+        );
+        $answered = $d['disposition'] === 'ANSWERED' && $duration > 0;
+        if (!$answered) {
+            $duration = 0;
+            $durationMs = 0;
+            $durationCarrierMs = null;
+        }
 
         $row = [
             'uuid' => self::uuid(), 'source_system' => $sourceSystem, 'external_cdr_key' => $key, 'sip_call_id' => $d['sip_call_id'],
@@ -69,7 +80,10 @@ final class CdrIngestService
             'plan_prefix' => $d['plan_prefix'] !== '' ? $d['plan_prefix'] : null,
             'carrier_trunk_id' => $d['carrier_trunk_id'], 'carrier_id' => null, 'routing_rule_id' => $d['routing_rule_id'],
             'setup_at' => $d['setup_at'], 'answer_at' => $d['answer_at'], 'end_at' => $d['end_at'],
-            'duration_actual' => $duration, 'duration_billable_customer' => 0, 'duration_billable_carrier' => 0,
+            'duration_actual' => $duration,
+            'duration_ms' => $durationMs > 0 ? $durationMs : null,
+            'duration_carrier_ms' => ($durationCarrierMs !== null && $durationCarrierMs > 0) ? $durationCarrierMs : null,
+            'duration_billable_customer' => 0, 'duration_billable_carrier' => 0,
             'customer_charge' => '0.000000', 'carrier_cost' => '0.000000', 'customer_connect_fee' => '0.000000',
             'carrier_connect_fee' => '0.000000', 'gross_margin' => '0.000000',
             'sip_response' => $d['sip_response'], 'disposition' => $d['disposition'],
@@ -131,10 +145,17 @@ final class CdrIngestService
                 if ($d['carrier_trunk_id'] !== null && ($k = $this->resolver->carrier($d['carrier_trunk_id'], $billDst)) !== null) {
                     // Customer sell = actual talk. Buy connected may include Delayed Bye/MCD hold when
                     // “Count Delayed duration in Buying” is on; then provider rate + I/S (e.g. 12/6, 6/6).
+                    $carrierFromMs = RatingService::connectedSeconds(
+                        isset($d['duration_carrier']) ? (int) $d['duration_carrier'] : null,
+                        $durationCarrierMs
+                    );
+                    if ($carrierFromMs <= 0) {
+                        $carrierFromMs = $duration;
+                    }
                     $carrierDuration = $this->carrierBuyDuration(
                         $d['carrier_trunk_id'],
                         $duration,
-                        isset($d['duration_carrier']) ? (int) $d['duration_carrier'] : null
+                        $carrierFromMs > $duration ? $carrierFromMs : (isset($d['duration_carrier']) ? (int) $d['duration_carrier'] : null)
                     );
                     $kr = $this->rating->rate(
                         $k['rate'],
@@ -269,6 +290,13 @@ final class CdrIngestService
         if (!$durOk || (int) $dur > 86400 * 2) {
             $e[] = 'duration must be an integer number of seconds (0..172800).';
         }
+        $durMs = $raw['duration_ms'] ?? null;
+        $durMsOk = $durMs === null || $durMs === ''
+            || (is_int($durMs) && $durMs >= 0)
+            || (is_string($durMs) && ctype_digit($durMs));
+        if (!$durMsOk || (is_numeric($durMs) && (int) $durMs > 172800000)) {
+            $e[] = 'duration_ms must be an integer number of milliseconds (0..172800000).';
+        }
         $cg = $raw['cgrates_cost'] ?? null;
         if ($cg !== null && $cg !== '' && !preg_match('/^\d+(\.\d+)?$/', (string) $cg)) {
             $e[] = 'cgrates_cost must be a decimal string.';
@@ -276,14 +304,27 @@ final class CdrIngestService
         if ($e) {
             return [[], $e];
         }
+        $msVal = ($durMs === null || $durMs === '') ? 0 : max(0, min(172800000, (int) $durMs));
+        // If only ms was supplied, derive whole-second duration via ceil for I/S.
+        $durSec = (int) $dur;
+        if ($msVal > 0) {
+            $durSec = RatingService::connectedSecondsFromMs($msVal);
+        }
+        $carrierMsRaw = $raw['duration_carrier_ms'] ?? null;
+        $carrierMsVal = null;
+        if ($carrierMsRaw !== null && $carrierMsRaw !== '' && is_numeric($carrierMsRaw)) {
+            $carrierMsVal = max(0, min(172800000, (int) $carrierMsRaw));
+        }
         $str = static fn ($v, int $max) => ($v === null || $v === '') ? null : mb_substr((string) $v, 0, $max);
         return [[
             'external_key' => $key, 'disposition' => $disp, 'dst_raw' => mb_substr($dstRaw, 0, 64), 'dst_normalized' => $dst,
             'src' => $str($raw['src'] ?? null, 64), 'sip_call_id' => $str($raw['sip_call_id'] ?? null, 190),
             'setup_at' => $setup, 'answer_at' => $this->ts($raw['answer_at'] ?? null), 'end_at' => $this->ts($raw['end_at'] ?? null),
-            'duration' => (int) $dur, 'sip_response' => isset($raw['sip_response']) ? (int) $raw['sip_response'] : null,
+            'duration' => $durSec, 'duration_ms' => $msVal,
+            'sip_response' => isset($raw['sip_response']) ? (int) $raw['sip_response'] : null,
             'duration_carrier' => isset($raw['duration_carrier']) && is_numeric($raw['duration_carrier'])
                 ? max(0, min(172800, (int) $raw['duration_carrier'])) : null,
+            'duration_carrier_ms' => $carrierMsVal,
             'failure_reason' => $str($raw['failure_reason'] ?? null, 190),
             'carrier_trunk_id' => isset($raw['carrier_trunk_id']) && $raw['carrier_trunk_id'] !== '' ? (int) $raw['carrier_trunk_id'] : null,
             'routing_rule_id' => isset($raw['routing_rule_id']) && $raw['routing_rule_id'] !== '' ? (int) $raw['routing_rule_id'] : null,

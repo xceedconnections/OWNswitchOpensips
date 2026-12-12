@@ -132,6 +132,25 @@ if (!function_exists('fmt_duration')) {
     }
 }
 
+if (!function_exists('fmt_talk')) {
+    /**
+     * Connected talk for CDR Actual column. Prefer milliseconds when present (e.g. 12.100).
+     */
+    function fmt_talk(int|string|null $sec, int|string|null $ms = null): string
+    {
+        $msInt = is_numeric($ms) ? (int) $ms : 0;
+        if ($msInt > 0) {
+            $whole = intdiv($msInt, 1000);
+            $frac = $msInt % 1000;
+            if ($frac === 0) {
+                return (string) $whole;
+            }
+            return $whole . '.' . str_pad((string) $frac, 3, '0', STR_PAD_LEFT);
+        }
+        return (string) max(0, (int) $sec);
+    }
+}
+
 if (!function_exists('nav_active')) {
     function nav_active(string $prefix): string
     {

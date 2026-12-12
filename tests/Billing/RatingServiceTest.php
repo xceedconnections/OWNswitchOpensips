@@ -52,6 +52,22 @@ final class RatingServiceTest extends TestCase
         $this->assertSame(66, $this->r->billableSeconds(61, 12, 6));   // 12 + ceil(49/6)=9 * 6 = 66
     }
 
+    public function testMillisecondsCeilIntoNextSecondForTwelveSix(): void
+    {
+        // Exact 12.000s stays 12 → billable 12
+        $this->assertSame(12, RatingService::connectedSecondsFromMs(12000));
+        $this->assertSame(12, $this->r->billableSeconds(RatingService::connectedSecondsFromMs(12000), 12, 6));
+        // 12.001s / 12.01s / 12.1s → 13 connected → billable 18 on 12/6
+        $this->assertSame(13, RatingService::connectedSecondsFromMs(12001));
+        $this->assertSame(13, RatingService::connectedSecondsFromMs(12010));
+        $this->assertSame(13, RatingService::connectedSecondsFromMs(12100));
+        $this->assertSame(18, $this->r->billableSeconds(RatingService::connectedSecondsFromMs(12001), 12, 6));
+        $this->assertSame(18, $this->r->billableSeconds(RatingService::connectedSecondsFromMs(12100), 12, 6));
+        // Prefer ms over stale whole-second ACC duration
+        $this->assertSame(13, RatingService::connectedSeconds(12, 12100));
+        $this->assertSame(12, RatingService::connectedSeconds(12, null));
+    }
+
     public function testCustomIncrements(): void
     {
         // I=15 S=10

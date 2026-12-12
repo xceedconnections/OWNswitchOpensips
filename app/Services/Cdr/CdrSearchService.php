@@ -615,7 +615,7 @@ final class CdrSearchService
                 }
                 $line = $staff
                     ? [$r['id'], $setupLocal, $r['src'], $pp, $r['dst_normalized'], $dispOut, $sipOut,
-                        $sipLabel, $r['duration_actual'],
+                        $sipLabel, fmt_talk($r['duration_actual'] ?? 0, $r['duration_ms'] ?? null),
                         $r['duration_billable_customer'], $r['customer_rate'], ($r['customer_initial'] ?? '') . '/' . ($r['customer_subsequent'] ?? ''), $r['customer_charge'], $r['currency']]
                     : [$r['id'], $setupLocal, $r['src'], $pp, $r['dst_normalized'], $dispOut,
                         fmt_duration($r['duration_billable_customer'] ?? 0), $r['customer_rate'], ($r['customer_initial'] ?? '') . '/' . ($r['customer_subsequent'] ?? ''), $r['customer_charge'], $r['currency']];

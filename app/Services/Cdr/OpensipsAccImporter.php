@@ -229,21 +229,39 @@ final class OpensipsAccImporter
         }
 
         $setup = $row['time'] ?? $row['created'] ?? $row['setuptime'] ?? gmdate('Y-m-d H:i:s');
-        $duration = (int) ($row['duration'] ?? $row['ms_duration'] ?? 0);
-        if ($duration > 100000) {
-            $duration = (int) round($duration / 1000); // ms → s
+        // OpenSIPS CDR: duration (seconds) + ms_duration (milliseconds). Prefer ms for billing.
+        $accSec = max(0, (int) ($row['duration'] ?? 0));
+        $accMs = max(0, (int) ($row['ms_duration'] ?? 0));
+        if ($accMs <= 0 && $accSec > 0) {
+            $accMs = $accSec * 1000;
+        } elseif ($accMs > 0 && $accSec <= 0) {
+            $accSec = (int) ceil($accMs / 1000);
+        }
+        // Delayed Bye SIP hold: ACC duration includes hold; "talk" is real customer talk
+        // (seconds unless a large ms-style value was written into the extra).
+        $talkRaw = (int) ($row['talk'] ?? 0);
+        $talkMs = 0;
+        if ($talkRaw > 0) {
+            $talkMs = $talkRaw > 100000 ? $talkRaw : ($talkRaw * 1000);
+        }
+        $talkMs = max(0, min(172800000, $talkMs));
+        $accMs = max(0, min(172800000, $accMs));
+        $customerMs = $accMs;
+        if ($talkMs > 0 && ($accMs <= 0 || $talkMs <= $accMs)) {
+            $customerMs = $talkMs;
+        }
+        $carrierMs = $accMs > 0 ? $accMs : $customerMs;
+        $duration = \Ownswitch\Services\Billing\RatingService::connectedSecondsFromMs($customerMs);
+        if ($duration <= 0 && $accSec > 0 && $customerMs <= 0) {
+            $duration = max(0, min(172800, $accSec));
         }
         $duration = max(0, min(172800, $duration));
-        // Delayed Bye SIP hold: ACC duration includes hold; "talk" is real customer seconds
-        $talk = (int) ($row['talk'] ?? 0);
-        if ($talk > 100000) {
-            $talk = (int) round($talk / 1000);
+        $carrierDuration = \Ownswitch\Services\Billing\RatingService::connectedSecondsFromMs($carrierMs);
+        if ($carrierDuration <= 0) {
+            $carrierDuration = $duration;
         }
-        $talk = max(0, min(172800, $talk));
-        $carrierDuration = $duration;
-        if ($talk > 0 && $talk <= $duration) {
-            $duration = $talk;
-        }
+        $carrierDuration = max(0, min(172800, $carrierDuration));
+        $talk = $talkMs > 0 ? \Ownswitch\Services\Billing\RatingService::connectedSecondsFromMs($talkMs) : 0;
 
         $disposition = 'FAILED';
         if ($table === 'missed_calls') {
@@ -310,6 +328,7 @@ final class OpensipsAccImporter
             'setup_at' => is_string($setup) ? $setup : gmdate('Y-m-d H:i:s'),
             'end_at' => gmdate('Y-m-d H:i:s'),
             'duration' => $disposition === 'ANSWERED' ? max(0, $duration) : 0,
+            'duration_ms' => $disposition === 'ANSWERED' ? max(0, $customerMs) : 0,
             'disposition' => $disposition,
             'sip_response' => $code > 0 ? $code : null,
             'failure_reason' => $reason !== '' ? mb_substr($reason, 0, 190) : ($code > 0 ? ('SIP ' . $code) : 'opensips_acc'),
@@ -323,6 +342,9 @@ final class OpensipsAccImporter
         // When SIP Delayed Bye held the carrier leg, ACC duration > talk — use it for buy rating
         if ($disposition === 'ANSWERED' && $carrierDuration > $duration && $talk > 0) {
             $payload['duration_carrier'] = $carrierDuration;
+            $payload['duration_carrier_ms'] = max(0, $carrierMs);
+        } elseif ($disposition === 'ANSWERED' && $carrierMs > 0) {
+            $payload['duration_carrier_ms'] = max(0, $carrierMs);
         }
         return $payload;
     }

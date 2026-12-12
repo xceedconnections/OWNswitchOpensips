@@ -14,7 +14,8 @@ final class CdrRepository extends BaseRepository
     public const COLUMNS = [
         'uuid', 'source_system', 'external_cdr_key', 'sip_call_id', 'reseller_id', 'customer_id', 'sip_account_id', 'ip_endpoint_id',
         'src', 'dst_raw', 'dst_normalized', 'dst_prefix', 'plan_prefix', 'carrier_id', 'carrier_trunk_id', 'routing_rule_id',
-        'setup_at', 'answer_at', 'end_at', 'duration_actual', 'duration_billable_customer', 'duration_billable_carrier',
+        'setup_at', 'answer_at', 'end_at', 'duration_actual', 'duration_ms', 'duration_carrier_ms',
+        'duration_billable_customer', 'duration_billable_carrier',
         'customer_rate', 'customer_rate_inter', 'carrier_rate', 'carrier_rate_inter',
         'customer_initial', 'customer_subsequent', 'customer_additional_time',
         'carrier_initial', 'carrier_subsequent', 'carrier_additional_time',
@@ -32,6 +33,29 @@ final class CdrRepository extends BaseRepository
             ['id', 'setup_at', 'duration_actual', 'customer_charge', 'carrier_cost', 'disposition']);
         $this->ensurePlanPrefixColumn();
         $this->ensureIntraInterColumns();
+        $this->ensureDurationMsColumns();
+    }
+
+    private function ensureDurationMsColumns(): void
+    {
+        static $done = false;
+        if ($done) {
+            return;
+        }
+        $done = true;
+        try {
+            $this->pdo->query('SELECT duration_ms, duration_carrier_ms FROM cdrs LIMIT 0');
+        } catch (\Throwable) {
+            foreach ([
+                'ALTER TABLE cdrs ADD COLUMN duration_ms INT UNSIGNED NULL DEFAULT NULL AFTER duration_actual',
+                'ALTER TABLE cdrs ADD COLUMN duration_carrier_ms INT UNSIGNED NULL DEFAULT NULL AFTER duration_ms',
+            ] as $sql) {
+                try {
+                    $this->pdo->exec($sql);
+                } catch (\Throwable) {
+                }
+            }
+        }
     }
 
     private function ensurePlanPrefixColumn(): void
