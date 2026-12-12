@@ -2178,6 +2178,7 @@
                     : '';
                 var pp = c.plan_prefix || '';
                 var ip = c.source_ip || '';
+                var trunk = c.trunk_name || '';
                 var cid = parseInt(c.id || 0, 10) || 0;
                 var traceCls = c.has_sip_trace ? '' : ' text-muted';
                 return '<tr class="' + (ok ? 'is-ok' : 'is-fail') + '">'
@@ -2186,6 +2187,7 @@
                     + '<td class="os-mono">' + esc(c.src || '') + '</td>'
                     + '<td class="os-mono">' + (pp ? esc(pp) : '<span class="text-muted">—</span>') + '</td>'
                     + '<td class="os-mono">' + esc(c.dst || '') + '</td>'
+                    + '<td class="small">' + (trunk ? esc(trunk) : '<span class="text-muted">—</span>') + '</td>'
                     + '<td><span class="badge ' + badgeCls(disp) + '">' + esc(disp) + '</span></td>'
                     + '<td class="small"><div class="os-mono">' + esc(sipLabel) + '</div>' + errHtml + '</td>'
                     + '<td class="os-num os-mono">' + esc(c.duration_label || c.talk_label || String(c.duration || 0)) + '</td>'
@@ -2194,7 +2196,7 @@
             }).join('');
             box.innerHTML = '<table class="table table-sm mb-0 os-table os-user-stats-table"><thead><tr>'
                 + '<th class="text-center" style="width:2.2rem" title="SIP trace"></th>'
-                + '<th>Time</th><th>CLI</th><th>PP</th><th>Destination</th><th>Status</th><th>SIP / error</th>'
+                + '<th>Time</th><th>CLI</th><th>PP</th><th>Destination</th><th>Trunk</th><th>Status</th><th>SIP / error</th>'
                 + '<th class="os-num">Duration</th><th>SIP IP</th>'
                 + '</tr></thead><tbody>' + rows + '</tbody></table>';
         };

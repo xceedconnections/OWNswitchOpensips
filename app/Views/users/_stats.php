@@ -150,6 +150,7 @@ $dispositions = [
                             <th>CLI</th>
                             <th>PP</th>
                             <th>Destination</th>
+                            <th>Trunk</th>
                             <th>Status</th>
                             <th>SIP / error</th>
                             <th class="os-num">Duration</th>
@@ -166,6 +167,7 @@ $dispositions = [
                             $err = (string) ($c['error'] ?? '');
                             $pp = trim((string) ($c['plan_prefix'] ?? ''));
                             $ip = trim((string) ($c['source_ip'] ?? ''));
+                            $trunkName = trim((string) ($c['trunk_name'] ?? ''));
                             $cid = (int) ($c['id'] ?? 0);
                             $hasTrace = !empty($c['has_sip_trace']);
                             ?>
@@ -179,6 +181,7 @@ $dispositions = [
                                 <td class="os-mono"><?= e((string) ($c['src'] ?? '')) ?></td>
                                 <td class="os-mono"><?= $pp !== '' ? e($pp) : '<span class="text-muted">—</span>' ?></td>
                                 <td class="os-mono"><?= e((string) ($c['dst'] ?? '')) ?></td>
+                                <td class="small"><?= $trunkName !== '' ? e($trunkName) : '<span class="text-muted">—</span>' ?></td>
                                 <td><span class="badge <?= e($badge) ?>"><?= e($disp !== '' ? $disp : '—') ?></span></td>
                                 <td class="small">
                                     <div class="os-mono"><?= e($sipLabel) ?></div>
