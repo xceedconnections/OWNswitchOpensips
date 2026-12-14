@@ -164,9 +164,18 @@ $router->group('', ['auth', 'tenant', 'features', 'csrf'], function (Router $r) 
     $r->post('/dial-lab/cps-burst', [$dialLab, 'cpsBurst'], [$STAFF]);
     $r->post('/dial-lab/check', [$dialLab, 'checkLimit'], [$STAFF]);
     $crud($r, '/ip-endpoints', new IpAuthController(), $role(Menu::SIP_USERS)); // IP allowlist
-    // Legacy /ip-auth bookmarks
+    // Legacy /ip-auth bookmarks. Create goes to SIP Users (IP-based), not IP Endpoints.
     $r->get('/ip-auth', static fn () => Response::redirect(url('/ip-endpoints')));
-    $r->get('/ip-auth/create', static fn () => Response::redirect(url('/ip-endpoints/create')));
+    $r->get('/ip-auth/create', static function ($req) {
+        $q = ['connection_mode' => 'ip'];
+        $cid = is_object($req) && method_exists($req, 'query') ? $req->query('customer_id') : ($_GET['customer_id'] ?? null);
+        if (is_string($cid) && ctype_digit($cid)) {
+            $q['customer_id'] = $cid;
+        } elseif (is_int($cid) && $cid > 0) {
+            $q['customer_id'] = (string) $cid;
+        }
+        return Response::redirect(url('/sip-users/create?' . http_build_query($q)));
+    });
     $r->get('/ip-auth/{id}/edit', static function ($req, array $p) {
         return Response::redirect(url('/ip-endpoints/' . (int) $p['id'] . '/edit'));
     });

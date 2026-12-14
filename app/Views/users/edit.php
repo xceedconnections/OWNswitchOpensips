@@ -176,8 +176,13 @@ $initialTab = $openBilling ? 'billing' : 'main';
                     <div class="os-cx-card">
                         <div class="os-cx-card-head">
                             <h2 class="os-cx-card-title">IP Authentication</h2>
-                            <?php if ($canWrite): ?>
-                                <a class="btn btn-primary btn-sm" href="<?= e(url('/sip-users/create?customer_id=' . $cid . '&connection_mode=ip')) ?>" title="Add IP-based SIP user"><i class="bi bi-plus-lg"></i></a>
+                            <?php if ($canWrite):
+                                $addIpSipUrl = url('/sip-users/create?' . http_build_query([
+                                    'customer_id' => (string) $cid,
+                                    'connection_mode' => 'ip',
+                                ]));
+                                ?>
+                                <a class="btn btn-primary btn-sm" href="<?= e($addIpSipUrl) ?>" title="Create IP-based SIP auth"><i class="bi bi-plus-lg me-1"></i>Add IP SIP</a>
                             <?php endif; ?>
                         </div>
                         <div class="os-cx-card-body p-0">
