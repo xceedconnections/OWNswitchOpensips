@@ -158,7 +158,7 @@ final class CustomerController extends CrudController
             $st = $pdo->prepare(
                 "SELECT id, username, domain, connection_mode, sip_host, sip_port, status,
                         max_channels, max_cps, caller_id, caller_id_mode, dst_format,
-                        media_policy, qualify, routing_plan_id, codecs
+                        media_policy, `qualify`, routing_plan_id, codecs
                  FROM sip_accounts WHERE customer_id = ? ORDER BY username ASC LIMIT 200"
             );
             $st->execute([$cid]);

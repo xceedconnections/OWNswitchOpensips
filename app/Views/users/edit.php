@@ -41,7 +41,11 @@ $cid = (int) $existing['id'];
 $sipIpUsers = [];
 $sipDynamicUsers = [];
 foreach ($sipUsers as $su) {
-    $mode = strtolower((string) ($su['connection_mode'] ?? 'dynamic'));
+    $mode = strtolower(trim((string) ($su['connection_mode'] ?? '')));
+    if ($mode !== 'ip' && $mode !== 'dynamic') {
+        // Legacy rows: infer from Allowed IP(s) when connection_mode is empty/unknown.
+        $mode = \Ownswitch\Support\SipHosts::parse((string) ($su['sip_host'] ?? '')) !== [] ? 'ip' : 'dynamic';
+    }
     if ($mode === 'ip') {
         $sipIpUsers[] = $su;
     } else {
@@ -58,7 +62,6 @@ $tabs = [
     ['id' => 'latest', 'label' => 'Latest Calls', 'icon' => 'bi-telephone'],
     ['id' => 'dialogs', 'label' => 'Dialogs', 'icon' => 'bi-chat-dots'],
     ['id' => 'did', 'label' => 'DID', 'icon' => 'bi-globe2'],
-    ['id' => 'cdr', 'label' => 'CDR', 'icon' => 'bi-table'],
 ];
 
 $fmtMoney = static function (string $amt, string $cur): string {
@@ -374,18 +377,6 @@ $initialTab = $openBilling ? 'billing' : 'main';
                 </div>
             </section>
 
-            <!-- CDR -->
-            <section class="os-cx-panel" data-os-cx-panel="cdr" role="tabpanel" hidden>
-                <div class="os-cx-card">
-                    <div class="os-cx-card-head">
-                        <h2 class="os-cx-card-title">CDR</h2>
-                        <a class="btn btn-outline-secondary btn-sm" href="<?= e(url('/cdrs?customer_id=' . $cid)) ?>">Full CDR</a>
-                    </div>
-                    <div class="os-cx-card-body p-0">
-                        <?php require __DIR__ . '/_cdr_table.php'; ?>
-                    </div>
-                </div>
-            </section>
         </div>
     </div>
 </div>
