@@ -209,17 +209,26 @@ if ($tabQ !== '' && in_array($tabQ, $tabIds, true)) {
                         <?php if ($rates === []): ?>
                             <p class="text-muted text-center py-4 mb-0">No rates on this user’s plan.</p>
                         <?php else: ?>
-                            <div class="os-cx-rates-scroll table-responsive">
+                            <div class="os-cx-rates-scroll">
                                 <table class="table table-sm os-cx-table os-cx-rates-table mb-0">
+                                    <colgroup>
+                                        <col class="os-cx-rates-col-pp">
+                                        <col class="os-cx-rates-col-prefix">
+                                        <col class="os-cx-rates-col-tg">
+                                        <col class="os-cx-rates-col-r">
+                                        <col class="os-cx-rates-col-r">
+                                        <col class="os-cx-rates-col-inc">
+                                        <col class="os-cx-rates-col-act">
+                                    </colgroup>
                                     <thead>
                                         <tr>
-                                            <th>PP</th>
-                                            <th>Prefix</th>
-                                            <th>Trunk Group</th>
-                                            <th class="os-num">R1</th>
-                                            <th class="os-num">R2</th>
-                                            <th class="os-num">Inc</th>
-                                            <th class="text-end"></th>
+                                            <th scope="col">PP</th>
+                                            <th scope="col">Prefix</th>
+                                            <th scope="col">Trunk Group</th>
+                                            <th scope="col" class="os-num">R1</th>
+                                            <th scope="col" class="os-num">R2</th>
+                                            <th scope="col" class="os-num">Inc</th>
+                                            <th scope="col" class="os-cx-rates-act"></th>
                                         </tr>
                                     </thead>
                                     <tbody>
@@ -257,10 +266,10 @@ if ($tabQ !== '' && in_array($tabQ, $tabIds, true)) {
                                                     echo '<span class="text-muted">— user TG —</span>';
                                                 }
                                             ?></td>
-                                            <td class="os-num os-mono"><?= e($r1) ?></td>
-                                            <td class="os-num os-mono"><?= e($r2) ?></td>
-                                            <td class="os-num os-mono"><?= e($inc) ?></td>
-                                            <td class="text-end text-nowrap">
+                                            <td class="os-num os-mono os-cx-rates-rate"><?= e($r1) ?></td>
+                                            <td class="os-num os-mono os-cx-rates-rate"><?= e($r2) ?></td>
+                                            <td class="os-num os-mono os-cx-rates-inc"><?= e($inc) ?></td>
+                                            <td class="os-cx-rates-act">
                                                 <?php if ($tariffId > 0 && $canWrite):
                                                     $tariffEditUrl = url('/tariffs/' . $tariffId . '/edit?' . http_build_query([
                                                         'return_to' => '/users/' . $cid . '/edit?tab=rates',

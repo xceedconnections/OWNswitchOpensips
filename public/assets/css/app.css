@@ -3749,40 +3749,48 @@ html[data-theme="dark"] .os-user-stats-calls .os-table thead th {
 .os-cx-rates-scroll {
   max-height: min(70vh, 560px);
   overflow: auto;
+  scrollbar-gutter: stable;
   -webkit-overflow-scrolling: touch;
 }
 .os-cx-rates-table {
   table-layout: fixed;
   width: 100%;
+  margin: 0;
+  border-collapse: separate;
+  border-spacing: 0;
 }
+.os-cx-rates-col-pp { width: 18%; }
+.os-cx-rates-col-prefix { width: 12%; }
+.os-cx-rates-col-tg { width: 22%; }
+.os-cx-rates-col-r { width: 15%; }
+.os-cx-rates-col-inc { width: 10%; }
+.os-cx-rates-col-act { width: 8%; }
 .os-cx-rates-table thead th {
   position: sticky;
   top: 0;
   z-index: 2;
   background: var(--os-thead);
   box-shadow: 0 1px 0 var(--os-line);
+  vertical-align: bottom;
 }
-.os-cx-rates-table th:nth-child(1),
-.os-cx-rates-table td:nth-child(1) { width: 16%; }
-.os-cx-rates-table th:nth-child(2),
-.os-cx-rates-table td:nth-child(2) { width: 14%; }
-.os-cx-rates-table th:nth-child(3),
-.os-cx-rates-table td:nth-child(3) { width: 24%; }
-.os-cx-rates-table th:nth-child(4),
-.os-cx-rates-table td:nth-child(4),
-.os-cx-rates-table th:nth-child(5),
-.os-cx-rates-table td:nth-child(5) { width: 12%; }
-.os-cx-rates-table th:nth-child(6),
-.os-cx-rates-table td:nth-child(6) { width: 12%; }
-.os-cx-rates-table th:nth-child(7),
-.os-cx-rates-table td:nth-child(7) { width: 10%; }
+.os-cx-rates-table th,
 .os-cx-rates-table td {
-  font-size: .8rem;
-  padding-top: .28rem;
-  padding-bottom: .28rem;
+  box-sizing: border-box;
+  padding: .35rem .65rem;
+  vertical-align: middle;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.os-cx-rates-table td { font-size: .8rem; }
+.os-cx-rates-table th.os-num,
+.os-cx-rates-table td.os-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.os-cx-rates-table .os-cx-rates-act {
+  text-align: right;
+  padding-right: .5rem;
 }
 /* Linked trunk group on Rates tab — green cue that it opens the TG editor */
 .os-cx-rates-tg-link {
