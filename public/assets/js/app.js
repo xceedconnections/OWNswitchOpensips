@@ -2264,6 +2264,7 @@
         if (refreshBtn) {
             refreshBtn.addEventListener('click', function () { loadPack(); });
         }
+    })();
 
 /** ConnexCS-style /users/{id}/edit — tabs + concurrent poll (page-local). */
     (function initCxUserPage() {
