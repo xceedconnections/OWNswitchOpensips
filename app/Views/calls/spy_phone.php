@@ -63,7 +63,7 @@ if ($selectedId === 0 && $webAccounts !== []) {
                     <button type="button" class="btn btn-primary btn-sm" id="os-spy-connect">Connect</button>
                     <button type="button" class="btn btn-outline-danger btn-sm" id="os-spy-hangup" disabled>Stop listen</button>
                 </div>
-                <p class="small text-muted mt-2 mb-0">Browser WebRTC listen only. For Eyebeam/X-Lite, set Admin SIP type to UDP softphone and register there instead.</p>
+                <p class="small text-muted mt-2 mb-0">Browser WebRTC listen only.</p>
             <?php endif; ?>
         </div>
     </div>
