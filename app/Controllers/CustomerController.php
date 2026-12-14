@@ -209,6 +209,54 @@ final class CustomerController extends CrudController
         } catch (\Throwable) {
         }
 
+        $ratePlanMeta = null;
+        $customerRates = [];
+        try {
+            $st = $pdo->prepare(
+                'SELECT c.rate_plan_id, c.currency, rp.name AS plan_name, rp.code AS plan_code
+                 FROM customers c
+                 LEFT JOIN rate_plans rp ON rp.id = c.rate_plan_id
+                 WHERE c.id = ? LIMIT 1'
+            );
+            $st->execute([$cid]);
+            $ratePlanMeta = $st->fetch(\PDO::FETCH_ASSOC) ?: null;
+            $planId = isset($ratePlanMeta['rate_plan_id']) ? (int) $ratePlanMeta['rate_plan_id'] : 0;
+            if ($planId > 0) {
+                try {
+                    $st = $pdo->prepare(
+                        "SELECT t.prefix, t.destination, t.rate, t.rate_inter,
+                                t.initial_increment, t.subsequent_increment, t.routing_plan_id,
+                                pp.prefix AS plan_prefix, pp.name AS plan_prefix_name,
+                                rg.name AS trunk_group
+                         FROM rate_plan_tariffs t
+                         LEFT JOIN plan_prefixes pp ON pp.id = t.plan_prefix_id
+                         LEFT JOIN routing_plans rg ON rg.id = t.routing_plan_id
+                         WHERE t.rate_plan_id = ? AND t.status = 'active'
+                         ORDER BY pp.prefix IS NULL, pp.prefix ASC, LENGTH(t.prefix) DESC, t.prefix ASC
+                         LIMIT 5000"
+                    );
+                    $st->execute([$planId]);
+                    $customerRates = $st->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+                } catch (\Throwable) {
+                    // Older schema without plan_prefix / routing_plan on tariffs.
+                    $st = $pdo->prepare(
+                        "SELECT t.prefix, t.destination, t.rate, t.rate_inter,
+                                t.initial_increment, t.subsequent_increment,
+                                NULL AS routing_plan_id, NULL AS plan_prefix, NULL AS plan_prefix_name,
+                                NULL AS trunk_group
+                         FROM rate_plan_tariffs t
+                         WHERE t.rate_plan_id = ? AND t.status = 'active'
+                         ORDER BY LENGTH(t.prefix) DESC, t.prefix ASC
+                         LIMIT 5000"
+                    );
+                    $st->execute([$planId]);
+                    $customerRates = $st->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+                }
+            }
+        } catch (\Throwable $e) {
+            error_log('[ownswitch] customer rates tab: ' . $e->getMessage());
+        }
+
         $cdrs = [];
         try {
             $st = $pdo->prepare(
@@ -295,6 +343,8 @@ final class CustomerController extends CrudController
             'sipUsers' => $sipUsers,
             'ipEndpoints' => $ipEndpoints,
             'customerPayments' => $payments,
+            'customerRatePlan' => $ratePlanMeta,
+            'customerRates' => $customerRates,
             'customerCdrs' => $cdrs,
             'customerDids' => $dids,
             'customerDialogs' => $dialogs,

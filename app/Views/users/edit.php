@@ -32,6 +32,8 @@ $liveUrl = (string) ($customerLiveUrl ?? '');
 $sipUsers = is_array($sipUsers ?? null) ? $sipUsers : [];
 $ipEndpoints = is_array($ipEndpoints ?? null) ? $ipEndpoints : [];
 $payments = is_array($customerPayments ?? null) ? $customerPayments : [];
+$ratePlan = is_array($customerRatePlan ?? null) ? $customerRatePlan : null;
+$rates = is_array($customerRates ?? null) ? $customerRates : [];
 $cdrs = is_array($customerCdrs ?? null) ? $customerCdrs : [];
 $dids = is_array($customerDids ?? null) ? $customerDids : [];
 $dialogs = is_array($customerDialogs ?? null) ? $customerDialogs : [];
@@ -56,6 +58,7 @@ foreach ($sipUsers as $su) {
 $tabs = [
     ['id' => 'main', 'label' => 'Main', 'icon' => 'bi-grid'],
     ['id' => 'billing', 'label' => 'Billing plan', 'icon' => 'bi-receipt'],
+    ['id' => 'rates', 'label' => 'Rates', 'icon' => 'bi-currency-dollar'],
     ['id' => 'auth', 'label' => 'Auth', 'icon' => 'bi-lock'],
     ['id' => 'payment', 'label' => 'Payment', 'icon' => 'bi-credit-card'],
     ['id' => 'stats', 'label' => 'Stats', 'icon' => 'bi-graph-up'],
@@ -152,7 +155,7 @@ if ($tabQ !== '' && in_array($tabQ, $tabIds, true)) {
                 </div>
             </section>
 
-            <!-- Billing plan (above Auth). Hidden panel fields still submit with this form. -->
+            <!-- Billing plan (above Rates). Hidden panel fields still submit with this form. -->
             <section class="os-cx-panel" data-os-cx-panel="billing" role="tabpanel" hidden>
                 <div class="os-cx-card">
                     <div class="os-cx-card-head">
@@ -177,6 +180,75 @@ if ($tabQ !== '' && in_array($tabQ, $tabIds, true)) {
             </section>
 
             <?php if (!$viewOnly): ?></form><?php endif; ?>
+
+            <!-- Rates: plan tariffs (PP, prefix, trunk group, R1/R2, 12/6) -->
+            <section class="os-cx-panel" data-os-cx-panel="rates" role="tabpanel" hidden>
+                <div class="os-cx-card">
+                    <div class="os-cx-card-head">
+                        <h2 class="os-cx-card-title">Rates<?php
+                            $planLabel = trim((string) ($ratePlan['plan_name'] ?? ''));
+                            if ($planLabel !== '') {
+                                echo ' · <span class="text-muted fw-normal">' . e($planLabel) . '</span>';
+                            }
+                        ?></h2>
+                        <?php $ratesPlanId = (int) ($ratePlan['rate_plan_id'] ?? 0); if ($ratesPlanId > 0 && $canWrite): ?>
+                            <a class="btn btn-outline-secondary btn-sm" href="<?= e(url('/tariffs?rate_plan_id=' . $ratesPlanId)) ?>">Open tariffs</a>
+                        <?php endif; ?>
+                    </div>
+                    <div class="os-cx-card-body p-0">
+                        <?php if ($rates === []): ?>
+                            <p class="text-muted text-center py-4 mb-0">No rates on this user’s plan.</p>
+                        <?php else: ?>
+                            <div class="os-cx-rates-scroll table-responsive">
+                                <table class="table table-sm os-cx-table os-cx-rates-table mb-0">
+                                    <thead>
+                                        <tr>
+                                            <th>PP</th>
+                                            <th>Prefix</th>
+                                            <th>Trunk Group</th>
+                                            <th class="os-num">R1</th>
+                                            <th class="os-num">R2</th>
+                                            <th class="os-num">Inc</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                    <?php foreach ($rates as $row):
+                                        $pp = trim((string) ($row['plan_prefix'] ?? ''));
+                                        $ppName = trim((string) ($row['plan_prefix_name'] ?? ''));
+                                        $ppLabel = $pp !== '' ? $pp : '—';
+                                        if ($pp !== '' && $ppName !== '') {
+                                            $ppLabel = $pp . ' · ' . $ppName;
+                                        }
+                                        $r1 = (string) ($row['rate'] ?? '');
+                                        $r2 = trim((string) ($row['rate_inter'] ?? ''));
+                                        if ($r2 === '') {
+                                            $r2 = $r1;
+                                        }
+                                        $ini = (string) ($row['initial_increment'] ?? '');
+                                        $sub = (string) ($row['subsequent_increment'] ?? '');
+                                        $inc = ($ini !== '' || $sub !== '') ? ($ini . '/' . $sub) : '—';
+                                        $tg = trim((string) ($row['trunk_group'] ?? ''));
+                                        if ($tg === '') {
+                                            $tg = '— user TG —';
+                                        }
+                                        ?>
+                                        <tr>
+                                            <td class="os-mono small" title="<?= e($ppLabel) ?>"><?= e($ppLabel) ?></td>
+                                            <td class="os-mono"><?= e((string) ($row['prefix'] ?? '')) ?></td>
+                                            <td class="small"><?= e($tg) ?></td>
+                                            <td class="os-num os-mono"><?= e($r1) ?></td>
+                                            <td class="os-num os-mono"><?= e($r2) ?></td>
+                                            <td class="os-num os-mono"><?= e($inc) ?></td>
+                                        </tr>
+                                    <?php endforeach; ?>
+                                    </tbody>
+                                </table>
+                            </div>
+                            <div class="os-cx-table-foot">Total Rows: <?= count($rates) ?> · Inc = initial/billing block (e.g. 12/6)</div>
+                        <?php endif; ?>
+                    </div>
+                </div>
+            </section>
 
             <!-- Auth: IP-based SIP vs username/password SIP -->
             <section class="os-cx-panel" data-os-cx-panel="auth" role="tabpanel" hidden>

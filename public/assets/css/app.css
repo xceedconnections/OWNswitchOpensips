@@ -3743,6 +3743,43 @@ html[data-theme="dark"] .os-user-stats-calls .os-table thead th {
   white-space: nowrap;
 }
 .os-cx-table td { vertical-align: middle; font-size: .875rem; }
+/* Rates tab: compact grid, sticky header, scroll inside the card */
+.os-cx-rates-scroll {
+  max-height: min(70vh, 560px);
+  overflow: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.os-cx-rates-table {
+  table-layout: fixed;
+  width: 100%;
+}
+.os-cx-rates-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--os-thead);
+  box-shadow: 0 1px 0 var(--os-line);
+}
+.os-cx-rates-table th:nth-child(1),
+.os-cx-rates-table td:nth-child(1) { width: 18%; }
+.os-cx-rates-table th:nth-child(2),
+.os-cx-rates-table td:nth-child(2) { width: 16%; }
+.os-cx-rates-table th:nth-child(3),
+.os-cx-rates-table td:nth-child(3) { width: 26%; }
+.os-cx-rates-table th:nth-child(4),
+.os-cx-rates-table td:nth-child(4),
+.os-cx-rates-table th:nth-child(5),
+.os-cx-rates-table td:nth-child(5) { width: 13%; }
+.os-cx-rates-table th:nth-child(6),
+.os-cx-rates-table td:nth-child(6) { width: 14%; }
+.os-cx-rates-table td {
+  font-size: .8rem;
+  padding-top: .28rem;
+  padding-bottom: .28rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .os-cx-table-foot {
   padding: .45rem .85rem;
   font-size: .78rem;
