@@ -3729,6 +3729,16 @@ html[data-theme="dark"] .os-user-stats-calls .os-table thead th {
   color: #047857;
   border-color: rgba(16, 185, 129, .35);
 }
+.os-cx-pill--cps {
+  background: #eff6ff;
+  color: #1d4ed8;
+  border-color: rgba(37, 99, 235, .35);
+}
+html[data-theme="dark"] .os-cx-pill--cps {
+  background: rgba(37, 99, 235, .18);
+  color: #93c5fd;
+  border-color: rgba(147, 197, 253, .35);
+}
 .os-cx-head-actions { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; }
 .os-cx-btn-back {
   background: #e11d48;
