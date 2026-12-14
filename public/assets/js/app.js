@@ -2264,5 +2264,103 @@
         if (refreshBtn) {
             refreshBtn.addEventListener('click', function () { loadPack(); });
         }
+
+/** ConnexCS-style /users/{id}/edit — tabs + concurrent poll (page-local). */
+    (function initCxUserPage() {
+        var root = document.querySelector('[data-os-cx-user]');
+        if (!root) { return; }
+
+        function activateTab(id) {
+            root.querySelectorAll('[data-os-cx-tab]').forEach(function (btn) {
+                var on = btn.getAttribute('data-os-cx-tab') === id;
+                btn.classList.toggle('is-active', on);
+                btn.setAttribute('aria-selected', on ? 'true' : 'false');
+            });
+            root.querySelectorAll('[data-os-cx-panel]').forEach(function (panel) {
+                var on = panel.getAttribute('data-os-cx-panel') === id;
+                panel.classList.toggle('is-active', on);
+                if (on) { panel.removeAttribute('hidden'); }
+                else { panel.setAttribute('hidden', ''); }
+            });
+            try {
+                if (window.history && window.history.replaceState) {
+                    var u = new URL(window.location.href);
+                    u.hash = id;
+                    window.history.replaceState(null, '', u.pathname + u.search + u.hash);
+                }
+            } catch (e) { /* ignore */ }
+        }
+
+        root.querySelectorAll('[data-os-cx-tab]').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                activateTab(btn.getAttribute('data-os-cx-tab') || 'main');
+            });
+        });
+
+        var hash = (window.location.hash || '').replace(/^#/, '');
+        if (hash && root.querySelector('[data-os-cx-panel="' + hash + '"]')) {
+            activateTab(hash);
+        }
+
+        root.querySelectorAll('[data-os-cx-refresh]').forEach(function (btn) {
+            btn.addEventListener('click', function () { window.location.reload(); });
+        });
+
+        function showSipDetail(id) {
+            root.querySelectorAll('[data-os-cx-sip-detail]').forEach(function (el) {
+                var on = String(el.getAttribute('data-os-cx-sip-detail')) === String(id);
+                if (on) { el.removeAttribute('hidden'); }
+                else { el.setAttribute('hidden', ''); }
+            });
+            root.querySelectorAll('.os-cx-sip-row').forEach(function (row) {
+                row.classList.toggle('is-active', String(row.getAttribute('data-os-cx-sip')) === String(id));
+            });
+        }
+
+        root.querySelectorAll('[data-os-cx-sip-link]').forEach(function (a) {
+            a.addEventListener('click', function (ev) {
+                ev.preventDefault();
+                var id = a.getAttribute('data-os-cx-sip-link');
+                activateTab('auth');
+                showSipDetail(id);
+                var detail = root.querySelector('[data-os-cx-sip-detail="' + id + '"]');
+                if (detail && detail.scrollIntoView) {
+                    detail.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                }
+            });
+        });
+
+        root.querySelectorAll('[data-os-cx-sip-subtabs]').forEach(function (bar) {
+            bar.querySelectorAll('button[data-sub]').forEach(function (btn) {
+                btn.addEventListener('click', function () {
+                    var sub = btn.getAttribute('data-sub');
+                    var card = bar.closest('.os-cx-sip-detail');
+                    if (!card) { return; }
+                    bar.querySelectorAll('button').forEach(function (b) {
+                        b.classList.toggle('is-active', b === btn);
+                    });
+                    card.querySelectorAll('[data-subpanel]').forEach(function (p) {
+                        var on = p.getAttribute('data-subpanel') === sub;
+                        if (on) { p.removeAttribute('hidden'); }
+                        else { p.setAttribute('hidden', ''); }
+                    });
+                });
+            });
+        });
+
+        var liveUrl = root.getAttribute('data-live-url') || '';
+        var usingEl = root.querySelector('[data-os-cx-cc-using]');
+        function pollCc() {
+            if (!liveUrl || !usingEl) { return; }
+            fetch(liveUrl, { credentials: 'same-origin', headers: { 'Accept': 'application/json' } })
+                .then(function (r) { return r.ok ? r.json() : null; })
+                .then(function (data) {
+                    if (!data || typeof data.using === 'undefined') { return; }
+                    usingEl.textContent = String(data.using);
+                })
+                .catch(function () { /* ignore */ });
+        }
+        pollCc();
+        setInterval(pollCc, 10000);
     })();
 })();

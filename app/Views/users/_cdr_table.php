@@ -1,0 +1,40 @@
+<?php
+/** @var list<array<string,mixed>> $cdrs @var string $currency */
+$cdrs = is_array($cdrs ?? null) ? $cdrs : [];
+$currency = (string) ($currency ?? 'USD');
+?>
+<div class="table-responsive">
+    <table class="table table-sm os-cx-table mb-0">
+        <thead>
+        <tr>
+            <th>Time</th>
+            <th>Src</th>
+            <th>Dest</th>
+            <th>Disposition</th>
+            <th>Billsec</th>
+            <th>Cost</th>
+        </tr>
+        </thead>
+        <tbody>
+        <?php if ($cdrs === []): ?>
+            <tr><td colspan="6" class="text-muted text-center py-4">No Rows To Show</td></tr>
+        <?php else: foreach ($cdrs as $c):
+            $dest = (string) (($c['dst_normalized'] ?? '') !== '' ? $c['dst_normalized'] : ($c['dst_raw'] ?? ''));
+            $bill = (string) ($c['duration_billable_customer'] ?? $c['duration_actual'] ?? '0');
+            $cost = (string) ($c['customer_charge'] ?? '0');
+            $cur = (string) (($c['currency'] ?? '') !== '' ? $c['currency'] : $currency);
+            $n = is_numeric($cost) ? (float) $cost : 0.0;
+            ?>
+            <tr>
+                <td><?= e((string) ($c['setup_at'] ?? '')) ?></td>
+                <td class="os-mono"><?= e((string) ($c['src'] ?? '')) ?></td>
+                <td class="os-mono"><?= e($dest) ?></td>
+                <td><?= e((string) ($c['disposition'] ?? '')) ?></td>
+                <td><?= e($bill) ?></td>
+                <td><?= e('$' . number_format($n, 4, '.', ',') . ' ' . $cur) ?></td>
+            </tr>
+        <?php endforeach; endif; ?>
+        </tbody>
+    </table>
+</div>
+<div class="os-cx-table-foot">Total Rows: <?= count($cdrs) ?></div>
