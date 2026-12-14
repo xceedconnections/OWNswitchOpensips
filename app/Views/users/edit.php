@@ -209,6 +209,7 @@ if ($tabQ !== '' && in_array($tabQ, $tabIds, true)) {
                                             <th class="os-num">R1</th>
                                             <th class="os-num">R2</th>
                                             <th class="os-num">Inc</th>
+                                            <th class="text-end"></th>
                                         </tr>
                                     </thead>
                                     <tbody>
@@ -227,18 +228,30 @@ if ($tabQ !== '' && in_array($tabQ, $tabIds, true)) {
                                         $ini = (string) ($row['initial_increment'] ?? '');
                                         $sub = (string) ($row['subsequent_increment'] ?? '');
                                         $inc = ($ini !== '' || $sub !== '') ? ($ini . '/' . $sub) : '—';
+                                        $tgId = (int) ($row['routing_plan_id'] ?? 0);
                                         $tg = trim((string) ($row['trunk_group'] ?? ''));
-                                        if ($tg === '') {
-                                            $tg = '— user TG —';
-                                        }
+                                        $tariffId = (int) ($row['id'] ?? 0);
                                         ?>
                                         <tr>
                                             <td class="os-mono small" title="<?= e($ppLabel) ?>"><?= e($ppLabel) ?></td>
                                             <td class="os-mono"><?= e((string) ($row['prefix'] ?? '')) ?></td>
-                                            <td class="small"><?= e($tg) ?></td>
+                                            <td class="small"><?php
+                                                if ($tgId > 0 && $tg !== '') {
+                                                    echo '<a href="' . e(url('/trunk-groups/' . $tgId . '/edit')) . '" title="Edit trunk group">' . e($tg) . '</a>';
+                                                } elseif ($tg !== '') {
+                                                    echo e($tg);
+                                                } else {
+                                                    echo '<span class="text-muted">— user TG —</span>';
+                                                }
+                                            ?></td>
                                             <td class="os-num os-mono"><?= e($r1) ?></td>
                                             <td class="os-num os-mono"><?= e($r2) ?></td>
                                             <td class="os-num os-mono"><?= e($inc) ?></td>
+                                            <td class="text-end text-nowrap">
+                                                <?php if ($tariffId > 0 && $canWrite): ?>
+                                                    <a class="btn btn-outline-secondary btn-sm py-0 px-1" href="<?= e(url('/tariffs/' . $tariffId . '/edit')) ?>" title="Edit tariff"><i class="bi bi-pencil"></i></a>
+                                                <?php endif; ?>
+                                            </td>
                                         </tr>
                                     <?php endforeach; ?>
                                     </tbody>

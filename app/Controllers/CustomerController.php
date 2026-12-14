@@ -224,7 +224,7 @@ final class CustomerController extends CrudController
             if ($planId > 0) {
                 try {
                     $st = $pdo->prepare(
-                        "SELECT t.prefix, t.destination, t.rate, t.rate_inter,
+                        "SELECT t.id, t.prefix, t.destination, t.rate, t.rate_inter,
                                 t.initial_increment, t.subsequent_increment, t.routing_plan_id,
                                 pp.prefix AS plan_prefix, pp.name AS plan_prefix_name,
                                 rg.name AS trunk_group
@@ -240,7 +240,7 @@ final class CustomerController extends CrudController
                 } catch (\Throwable) {
                     // Older schema without plan_prefix / routing_plan on tariffs.
                     $st = $pdo->prepare(
-                        "SELECT t.prefix, t.destination, t.rate, t.rate_inter,
+                        "SELECT t.id, t.prefix, t.destination, t.rate, t.rate_inter,
                                 t.initial_increment, t.subsequent_increment,
                                 NULL AS routing_plan_id, NULL AS plan_prefix, NULL AS plan_prefix_name,
                                 NULL AS trunk_group

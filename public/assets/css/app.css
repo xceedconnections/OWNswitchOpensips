@@ -3761,17 +3761,19 @@ html[data-theme="dark"] .os-user-stats-calls .os-table thead th {
   box-shadow: 0 1px 0 var(--os-line);
 }
 .os-cx-rates-table th:nth-child(1),
-.os-cx-rates-table td:nth-child(1) { width: 18%; }
+.os-cx-rates-table td:nth-child(1) { width: 16%; }
 .os-cx-rates-table th:nth-child(2),
-.os-cx-rates-table td:nth-child(2) { width: 16%; }
+.os-cx-rates-table td:nth-child(2) { width: 14%; }
 .os-cx-rates-table th:nth-child(3),
-.os-cx-rates-table td:nth-child(3) { width: 26%; }
+.os-cx-rates-table td:nth-child(3) { width: 24%; }
 .os-cx-rates-table th:nth-child(4),
 .os-cx-rates-table td:nth-child(4),
 .os-cx-rates-table th:nth-child(5),
-.os-cx-rates-table td:nth-child(5) { width: 13%; }
+.os-cx-rates-table td:nth-child(5) { width: 12%; }
 .os-cx-rates-table th:nth-child(6),
-.os-cx-rates-table td:nth-child(6) { width: 14%; }
+.os-cx-rates-table td:nth-child(6) { width: 12%; }
+.os-cx-rates-table th:nth-child(7),
+.os-cx-rates-table td:nth-child(7) { width: 10%; }
 .os-cx-rates-table td {
   font-size: .8rem;
   padding-top: .28rem;
