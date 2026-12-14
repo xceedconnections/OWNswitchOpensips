@@ -3647,6 +3647,8 @@ html[data-theme="dark"] .os-user-stats-calls .os-table thead th {
   min-height: 28rem;
   overflow: hidden;
 }
+.os-cx-nav-mobile { display: none; }
+.os-cx-nav-label-short { display: none; }
 .os-cx-nav {
   display: flex;
   flex-direction: column;
@@ -3844,26 +3846,77 @@ html[data-theme="dark"] .os-user-stats-calls .os-table thead th {
 .os-cx-dl dd { margin: 0; font-size: .9rem; color: var(--os-ink); word-break: break-word; }
 
 @media (max-width: 900px) {
-  .os-cx-body { grid-template-columns: 1fr; }
+  .os-cx-body {
+    grid-template-columns: 1fr;
+    border-radius: 12px;
+  }
+  /* Same idea as main mobile menu: pick a section clearly, then show content */
+  .os-cx-nav-mobile {
+    display: block;
+    padding: .65rem .75rem .15rem;
+    background: var(--os-surface-2);
+    border-bottom: 1px solid var(--os-line);
+  }
+  .os-cx-nav-select {
+    font-weight: 600;
+    border-color: var(--os-line);
+    background: var(--os-card);
+    color: var(--os-ink);
+  }
   .os-cx-nav {
-    flex-direction: row;
-    flex-wrap: nowrap;
-    overflow-x: auto;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: .4rem;
     border-right: 0;
     border-bottom: 1px solid var(--os-line);
-    padding: .35rem;
+    padding: .55rem .65rem .7rem;
+    overflow: visible;
+    background: var(--os-surface-2);
   }
   .os-cx-nav-item {
-    border-left: 0;
-    border-bottom: 3px solid transparent;
-    white-space: nowrap;
-    flex: 0 0 auto;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    gap: .2rem;
+    width: auto;
+    min-height: 3.55rem;
+    padding: .45rem .3rem;
+    border: 1px solid var(--os-line);
+    border-radius: 10px;
+    border-left: 1px solid var(--os-line);
+    background: var(--os-card);
+    color: var(--os-muted);
+    text-align: center;
+    white-space: normal;
+    line-height: 1.15;
+    font-size: .72rem;
+    font-weight: 600;
   }
+  .os-cx-nav-item .bi {
+    font-size: 1.15rem;
+    line-height: 1;
+    opacity: .9;
+  }
+  .os-cx-nav-label-full { display: none; }
+  .os-cx-nav-label-short { display: inline; }
   .os-cx-nav-item.is-active {
-    border-left-color: transparent;
-    border-bottom-color: var(--os-teal);
+    color: var(--os-teal-dark);
+    background: var(--os-teal-soft);
+    border-color: color-mix(in srgb, var(--os-teal) 55%, var(--os-line));
+    border-left-color: color-mix(in srgb, var(--os-teal) 55%, var(--os-line));
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--os-teal) 35%, transparent);
+    font-weight: 700;
   }
+  .os-cx-nav-item:hover {
+    color: var(--os-ink);
+    background: var(--os-hover);
+  }
+  .os-cx-panels { padding: .75rem .7rem .9rem; }
   .os-cx-auth-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 420px) {
+  .os-cx-nav { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .3rem; }
+  .os-cx-nav-item { min-height: 3.25rem; font-size: .68rem; padding: .4rem .2rem; }
 }
 html[data-theme="dark"] .os-cx-pill--balance { color: #fff; }
 html[data-theme="dark"] .os-cx-btn-back { background: #e11d48; }

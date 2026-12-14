@@ -2271,6 +2271,8 @@
         var root = document.querySelector('[data-os-cx-user]');
         if (!root) { return; }
 
+        var navSelect = root.querySelector('[data-os-cx-nav-select]');
+
         function activateTab(id) {
             root.querySelectorAll('[data-os-cx-tab]').forEach(function (btn) {
                 var on = btn.getAttribute('data-os-cx-tab') === id;
@@ -2283,6 +2285,9 @@
                 if (on) { panel.removeAttribute('hidden'); }
                 else { panel.setAttribute('hidden', ''); }
             });
+            if (navSelect && navSelect.value !== id) {
+                navSelect.value = id;
+            }
             try {
                 if (window.history && window.history.replaceState) {
                     var u = new URL(window.location.href);
@@ -2297,6 +2302,11 @@
                 activateTab(btn.getAttribute('data-os-cx-tab') || 'main');
             });
         });
+        if (navSelect) {
+            navSelect.addEventListener('change', function () {
+                activateTab(navSelect.value || 'main');
+            });
+        }
 
         var hash = (window.location.hash || '').replace(/^#/, '');
         var initial = root.getAttribute('data-os-cx-initial-tab') || '';

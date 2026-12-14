@@ -56,15 +56,15 @@ foreach ($sipUsers as $su) {
 }
 
 $tabs = [
-    ['id' => 'main', 'label' => 'Main', 'icon' => 'bi-grid'],
-    ['id' => 'billing', 'label' => 'Billing plan', 'icon' => 'bi-receipt'],
-    ['id' => 'rates', 'label' => 'Rates', 'icon' => 'bi-currency-dollar'],
-    ['id' => 'auth', 'label' => 'Auth', 'icon' => 'bi-lock'],
-    ['id' => 'payment', 'label' => 'Payment', 'icon' => 'bi-credit-card'],
-    ['id' => 'stats', 'label' => 'Stats', 'icon' => 'bi-graph-up'],
-    ['id' => 'latest', 'label' => 'Latest Calls', 'icon' => 'bi-telephone'],
-    ['id' => 'dialogs', 'label' => 'Dialogs', 'icon' => 'bi-chat-dots'],
-    ['id' => 'did', 'label' => 'DID', 'icon' => 'bi-globe2'],
+    ['id' => 'main', 'label' => 'Main', 'short' => 'Main', 'icon' => 'bi-grid'],
+    ['id' => 'billing', 'label' => 'Billing plan', 'short' => 'Billing', 'icon' => 'bi-receipt'],
+    ['id' => 'rates', 'label' => 'Rates', 'short' => 'Rates', 'icon' => 'bi-currency-dollar'],
+    ['id' => 'auth', 'label' => 'Auth', 'short' => 'Auth', 'icon' => 'bi-lock'],
+    ['id' => 'payment', 'label' => 'Payment', 'short' => 'Pay', 'icon' => 'bi-credit-card'],
+    ['id' => 'stats', 'label' => 'Stats', 'short' => 'Stats', 'icon' => 'bi-graph-up'],
+    ['id' => 'latest', 'label' => 'Latest Calls', 'short' => 'Calls', 'icon' => 'bi-telephone'],
+    ['id' => 'dialogs', 'label' => 'Dialogs', 'short' => 'Dialogs', 'icon' => 'bi-chat-dots'],
+    ['id' => 'did', 'label' => 'DID', 'short' => 'DID', 'icon' => 'bi-globe2'],
 ];
 
 $fmtMoney = static function (string $amt, string $cur): string {
@@ -117,10 +117,20 @@ if ($tabQ !== '' && in_array($tabQ, $tabIds, true)) {
     <?php endif; ?>
 
     <div class="os-cx-body">
+        <div class="os-cx-nav-mobile">
+            <label class="visually-hidden" for="os-cx-nav-select">Section</label>
+            <select id="os-cx-nav-select" class="form-select form-select-sm os-cx-nav-select" data-os-cx-nav-select aria-label="User sections">
+                <?php foreach ($tabs as $i => $t): ?>
+                    <option value="<?= e($t['id']) ?>"<?= $i === 0 ? ' selected' : '' ?>><?= e($t['label']) ?></option>
+                <?php endforeach; ?>
+            </select>
+        </div>
         <nav class="os-cx-nav" aria-label="User sections">
             <?php foreach ($tabs as $i => $t): ?>
                 <button type="button" class="os-cx-nav-item<?= $i === 0 ? ' is-active' : '' ?>" data-os-cx-tab="<?= e($t['id']) ?>" role="tab" aria-selected="<?= $i === 0 ? 'true' : 'false' ?>">
-                    <i class="bi <?= e($t['icon']) ?>"></i><span><?= e($t['label']) ?></span>
+                    <i class="bi <?= e($t['icon']) ?>" aria-hidden="true"></i>
+                    <span class="os-cx-nav-label-full"><?= e($t['label']) ?></span>
+                    <span class="os-cx-nav-label-short"><?= e((string) ($t['short'] ?? $t['label'])) ?></span>
                 </button>
             <?php endforeach; ?>
         </nav>
