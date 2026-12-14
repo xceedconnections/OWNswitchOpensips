@@ -230,7 +230,8 @@ abstract class CrudController extends BaseController
         if ($raw === '' || !str_starts_with($raw, '/') || str_starts_with($raw, '//')) {
             return $default;
         }
-        if (!preg_match('#^/[A-Za-z0-9_./?=&#%-]*$#', $raw)) {
+        // Use ~ delimiter — a # inside [...] would close a #-delimited pattern and reject every return_to.
+        if (!preg_match('~^/[A-Za-z0-9_./?=&\-%]*$~', $raw)) {
             return $default;
         }
         return $raw;

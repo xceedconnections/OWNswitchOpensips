@@ -287,7 +287,8 @@ final class PaymentController extends BaseController
             return '/payments';
         }
         // Allow /users/{id}/edit?tab=payment and similar internal paths only.
-        if (!preg_match('#^/[A-Za-z0-9_./?=&#%-]*$#', $raw)) {
+        // Use ~ delimiter — a # inside [...] would close a #-delimited pattern and reject every return_to.
+        if (!preg_match('~^/[A-Za-z0-9_./?=&\-%]*$~', $raw)) {
             return '/payments';
         }
         return $raw;
