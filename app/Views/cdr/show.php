@@ -157,9 +157,12 @@ if ($showCost) {
 }
 $sipTraceView = is_array($sipTraceView ?? null) ? $sipTraceView : \Ownswitch\Support\SipTracePresenter::present($sipTrace, isset($cdr['codec']) ? (string) $cdr['codec'] : null);
 $vendorDial = trim((string) ($vendorDial ?? ''));
-$usedCodec = $sipTraceView['codec'] ?? null;
+$usedCodec = isset($usedCodec) ? $usedCodec : ($sipTraceView['codec'] ?? null);
 if (($usedCodec === null || $usedCodec === '') && trim((string) ($cdr['codec'] ?? '')) !== '') {
     $usedCodec = \Ownswitch\Support\SipTracePresenter::normalizeCodec((string) $cdr['codec']);
+}
+if (($usedCodec === null || $usedCodec === '') && !empty($sipTraceView['codec'])) {
+    $usedCodec = $sipTraceView['codec'];
 }
 $usedCodecLabel = '';
 if ($usedCodec !== null && $usedCodec !== '') {

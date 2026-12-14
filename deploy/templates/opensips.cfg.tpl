@@ -63,6 +63,7 @@ loadmodule "sipmsgops.so"
 # search_body / subst_body for WebRTC SDP cleanup (rtcp-mux inject, strip mid leftovers)
 loadmodule "textops.so"
 # uri.so removed in OpenSIPS 3.x (helpers live in sipmsgops)
+# note: {re.subst} is a core transformation in OpenSIPS 3.x — no re.so module
 # async(sleep(...)) for Delayed Bye hold — bundled with opensips base package
 loadmodule "cfgutils.so"
 
@@ -1235,7 +1236,7 @@ route[relay] {
 
 # Negotiated audio codec from answer SDP → dlg_val(os_codec) + ACC codec column
 route[capture_codec] {
-	if ($rs != 200) {
+	if ($rs != 200 && $rs != 183 && $rs != 180) {
 		return;
 	}
 	if (!has_body("application/sdp")) {
@@ -1245,15 +1246,32 @@ route[capture_codec] {
 		$acc_extra(codec) = $dlg_val(os_codec);
 		return;
 	}
-	# First a=rtpmap name; if DTMF-only first, take the next rtpmap
-	$var(c) = $(rb{re.subst,/.*?a=rtpmap:[0-9]+ ([A-Za-z0-9\-\.\+]+).*/\1/si});
-	if ($var(c) == "telephone-event") {
-		$var(c) = $(rb{re.subst,/.*?a=rtpmap:[0-9]+ telephone-event[^\r\n]*[\r\n]+.*?a=rtpmap:[0-9]+ ([A-Za-z0-9\-\.\+]+).*/\1/si});
+	# Prefer textops search_body (reliable) over re.subst on large SDP bodies
+	$var(c) = NULL;
+	if (search_body("a=rtpmap:[0-9]+ opus")) {
+		$var(c) = "opus";
+	} else if (search_body("a=rtpmap:[0-9]+ OPUS")) {
+		$var(c) = "opus";
+	} else if (search_body("a=rtpmap:[0-9]+ G729") || search_body("m=audio [0-9]+ RTP/AVP 18")) {
+		$var(c) = "G729";
+	} else if (search_body("a=rtpmap:[0-9]+ PCMU") || search_body("m=audio [0-9]+ RTP/AVP 0")) {
+		$var(c) = "PCMU";
+	} else if (search_body("a=rtpmap:[0-9]+ PCMA") || search_body("m=audio [0-9]+ RTP/AVP 8")) {
+		$var(c) = "PCMA";
+	} else if (search_body("a=rtpmap:[0-9]+ GSM")) {
+		$var(c) = "GSM";
+	} else if (search_body("a=rtpmap:[0-9]+ G722")) {
+		$var(c) = "G722";
+	} else {
+		$var(c) = $(rb{re.subst,/.*?a=rtpmap:[0-9]+ ([A-Za-z0-9\-\.\+]+).*/\1/si});
+		if ($var(c) == "telephone-event") {
+			$var(c) = $(rb{re.subst,/.*?a=rtpmap:[0-9]+ telephone-event[^\r\n]*[\r\n]+.*?a=rtpmap:[0-9]+ ([A-Za-z0-9\-\.\+]+).*/\1/si});
+		}
 	}
 	if ($var(c) != NULL && $(var(c){s.len}) > 0 && $(var(c){s.len}) < 40 && $var(c) != "telephone-event") {
 		$dlg_val(os_codec) = $var(c);
 		$acc_extra(codec) = $var(c);
-		xlog("L_INFO", "codec=$var(c) ci=$ci\n");
+		xlog("L_NOTICE", "codec=$var(c) rs=$rs ci=$ci\n");
 	}
 }
 

@@ -136,21 +136,18 @@ final class CdrController extends BaseController
                 $webClientIp = '';
             }
         }
-        $sipTraceView = \Ownswitch\Support\SipTracePresenter::present(
-            trim((string) ($row['sip_trace'] ?? '')),
-            isset($row['codec']) ? (string) $row['codec'] : null
-        );
-
         $vendorDial = '';
+        $trunkCodecs = '';
         $trunkId = (int) ($row['carrier_trunk_id'] ?? 0);
         if ($trunkId > 0) {
             try {
                 $stTrunk = $this->db()->prepare(
-                    'SELECT id, name, host, add_prefix, remove_prefix, dst_format FROM carrier_trunks WHERE id = ? LIMIT 1'
+                    'SELECT id, name, host, add_prefix, remove_prefix, dst_format, codecs FROM carrier_trunks WHERE id = ? LIMIT 1'
                 );
                 $stTrunk->execute([$trunkId]);
                 $trunk = $stTrunk->fetch(\PDO::FETCH_ASSOC);
                 if (is_array($trunk)) {
+                    $trunkCodecs = trim((string) ($trunk['codecs'] ?? ''));
                     $baseDst = trim((string) ($row['dst_normalized'] ?? ''));
                     if ($baseDst === '') {
                         $baseDst = trim((string) ($row['dst_raw'] ?? ''));
@@ -169,6 +166,39 @@ final class CdrController extends BaseController
             }
         }
 
+        $codecHint = isset($row['codec']) ? (string) $row['codec'] : null;
+        $sipTraceView = \Ownswitch\Support\SipTracePresenter::present(
+            trim((string) ($row['sip_trace'] ?? '')),
+            $codecHint
+        );
+        $usedCodec = $sipTraceView['codec'] ?? null;
+        if (($usedCodec === null || $usedCodec === '') && trim((string) ($codecHint ?? '')) !== '') {
+            $usedCodec = \Ownswitch\Support\SipTracePresenter::normalizeCodec((string) $codecHint);
+        }
+        // Answered calls with no ACC codec yet: use first non-DTMF from trunk, then SIP account.
+        if (($usedCodec === null || $usedCodec === '')
+            && strtoupper((string) ($row['disposition'] ?? '')) === 'ANSWERED'
+        ) {
+            $usedCodec = $this->firstAudioCodec($trunkCodecs);
+            if ($usedCodec === null && $sipUser !== '') {
+                try {
+                    $stCod = $this->db()->prepare('SELECT codecs FROM sip_accounts WHERE username = ? LIMIT 1');
+                    $stCod->execute([$sipUser]);
+                    $usedCodec = $this->firstAudioCodec((string) ($stCod->fetchColumn() ?: ''));
+                } catch (\Throwable) {
+                    $usedCodec = null;
+                }
+            }
+        }
+        if ($usedCodec !== null && $usedCodec !== '') {
+            $sipTraceView['codec'] = $usedCodec;
+            $label = \Ownswitch\Support\SipCodecs::OPTIONS[$usedCodec] ?? $usedCodec;
+            if ($label !== $usedCodec && !str_contains(strtolower($label), strtolower($usedCodec))) {
+                $label = $usedCodec . ' · ' . $label;
+            }
+            $sipTraceView['codec_label'] = $label;
+        }
+
         return $this->view('cdr/show', [
             'title' => 'CDR #' . $row['id'],
             'cdr' => $row,
@@ -178,7 +208,20 @@ final class CdrController extends BaseController
             'webClientIp' => $webClientIp,
             'sipTraceView' => $sipTraceView,
             'vendorDial' => $vendorDial,
+            'usedCodec' => $usedCodec,
         ]);
+    }
+
+    /** First non-DTMF codec token from a stored codecs list. */
+    private function firstAudioCodec(string $raw): ?string
+    {
+        foreach (\Ownswitch\Support\SipCodecs::normalizeList($raw) as $code) {
+            if (strcasecmp($code, 'telephone-event') === 0) {
+                continue;
+            }
+            return $code;
+        }
+        return null;
     }
 
     /**
