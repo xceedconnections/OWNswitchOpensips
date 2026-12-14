@@ -258,6 +258,35 @@ if ($user && in_array($user['role'] ?? '', ['customer_owner', 'customer_tech'], 
             </div>
         <?php endforeach; ?>
     </nav>
+    <?php
+    $navVersion = '';
+    try {
+        $navVersion = (new \Ownswitch\Services\System\VersionService())->installedShort();
+    } catch (\Throwable) {
+        $navVersion = '';
+    }
+    $canOpenVersion = is_array($user) && in_array((string) ($user['role'] ?? ''), ['super_admin', 'admin'], true);
+    ?>
+    <div class="os-sidebar-foot">
+        <?php if ($navVersion !== ''): ?>
+            <?php if ($canOpenVersion): ?>
+                <a class="os-sidebar-version" href="<?= e(url('/settings/version')) ?>" title="Installed version">
+                    <span class="os-sidebar-version-lbl">Version</span>
+                    <span class="os-sidebar-version-num os-mono"><?= e($navVersion) ?></span>
+                </a>
+            <?php else: ?>
+                <div class="os-sidebar-version" title="Installed version">
+                    <span class="os-sidebar-version-lbl">Version</span>
+                    <span class="os-sidebar-version-num os-mono"><?= e($navVersion) ?></span>
+                </div>
+            <?php endif; ?>
+        <?php else: ?>
+            <div class="os-sidebar-version" title="Installed version">
+                <span class="os-sidebar-version-lbl">Version</span>
+                <span class="os-sidebar-version-num os-mono">—</span>
+            </div>
+        <?php endif; ?>
+    </div>
 </aside>
 <div class="os-sidebar-backdrop" id="osSidebarBackdrop" hidden></div>
 <div class="os-shell">
@@ -289,6 +318,14 @@ if ($user && in_array($user['role'] ?? '', ['customer_owner', 'customer_tech'], 
                     <strong class="os-mono"><?= e(fmt_money($headerBalance, 2)) ?></strong>
                 </div>
             <?php endif; ?>
+            <div class="os-theme-toggle" role="group" aria-label="Theme">
+                <button type="button" class="os-theme-btn" data-os-theme="light" title="Light theme" aria-label="Light theme">
+                    <i class="bi bi-sun-fill" aria-hidden="true"></i>
+                </button>
+                <button type="button" class="os-theme-btn" data-os-theme="dark" title="Dark theme" aria-label="Dark theme">
+                    <i class="bi bi-moon-stars-fill" aria-hidden="true"></i>
+                </button>
+            </div>
             <div class="dropdown">
                 <button class="os-avatar-btn dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Account">
                     <span class="os-avatar"><?= e($initials((string) $user['name'])) ?></span>

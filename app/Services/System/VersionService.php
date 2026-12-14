@@ -17,6 +17,23 @@ final class VersionService
     private const CURRENT = '/opt/ownswitch/current';
     private const REFRESH = '/opt/ownswitch-src/deploy/refresh-ui.sh';
 
+    /**
+     * Short installed SHA for chrome (sidebar footer). Prefer release symlink — no GitHub call.
+     */
+    public function installedShort(): string
+    {
+        static $cached = null;
+        if (is_string($cached)) {
+            return $cached;
+        }
+        $link = @readlink(self::CURRENT);
+        if (is_string($link) && preg_match('/-([0-9a-f]{7,40})$/i', basename($link), $m)) {
+            return $cached = strtolower(substr($m[1], 0, 7));
+        }
+        $cur = $this->localHead();
+        return $cached = (string) ($cur['short'] ?? '');
+    }
+
     /** @return array{ok:bool,current_sha:string,current_short:string,current_date:string,remote_sha:string,remote_short:string,remote_date:string,remote_message:string,update_available:bool,detail:string,helper:bool,can_update:bool,update_running:bool,last_update_ok:?bool,last_update_detail:string} */
     public function status(): array
     {
