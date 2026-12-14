@@ -2299,8 +2299,11 @@
         });
 
         var hash = (window.location.hash || '').replace(/^#/, '');
+        var initial = root.getAttribute('data-os-cx-initial-tab') || '';
         if (hash && root.querySelector('[data-os-cx-panel="' + hash + '"]')) {
             activateTab(hash);
+        } else if (initial && root.querySelector('[data-os-cx-panel="' + initial + '"]')) {
+            activateTab(initial);
         }
 
         root.querySelectorAll('[data-os-cx-refresh]').forEach(function (btn) {

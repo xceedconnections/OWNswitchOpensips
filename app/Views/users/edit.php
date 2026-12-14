@@ -38,17 +38,20 @@ $dialogs = is_array($customerDialogs ?? null) ? $customerDialogs : [];
 $dialogsError = isset($customerDialogsError) ? (string) $customerDialogsError : null;
 $cid = (int) $existing['id'];
 
-$sections = [];
-foreach ($fields as $f) {
-    if (!empty($f['list_only'])) {
-        continue;
+$sipIpUsers = [];
+$sipDynamicUsers = [];
+foreach ($sipUsers as $su) {
+    $mode = strtolower((string) ($su['connection_mode'] ?? 'dynamic'));
+    if ($mode === 'ip') {
+        $sipIpUsers[] = $su;
+    } else {
+        $sipDynamicUsers[] = $su;
     }
-    $sec = (string) ($f['section'] ?? 'General');
-    $sections[$sec][] = $f;
 }
 
 $tabs = [
     ['id' => 'main', 'label' => 'Main', 'icon' => 'bi-grid'],
+    ['id' => 'billing', 'label' => 'Billing plan', 'icon' => 'bi-receipt'],
     ['id' => 'auth', 'label' => 'Auth', 'icon' => 'bi-lock'],
     ['id' => 'payment', 'label' => 'Payment', 'icon' => 'bi-credit-card'],
     ['id' => 'stats', 'label' => 'Stats', 'icon' => 'bi-graph-up'],
@@ -62,8 +65,23 @@ $fmtMoney = static function (string $amt, string $cur): string {
     $n = is_numeric($amt) ? (float) $amt : 0.0;
     return '$' . number_format($n, 2, '.', ',') . ' ' . $cur;
 };
+
+$billingFieldNames = [];
+foreach ($fields as $f) {
+    if ((string) ($f['section'] ?? '') === 'Billing' && empty($f['list_only'])) {
+        $billingFieldNames[] = (string) $f['name'];
+    }
+}
+$openBilling = false;
+foreach ($billingFieldNames as $bf) {
+    if (!empty($errors[$bf])) {
+        $openBilling = true;
+        break;
+    }
+}
+$initialTab = $openBilling ? 'billing' : 'main';
 ?>
-<div class="os-cx" data-os-cx-user data-live-url="<?= e($liveUrl) ?>">
+<div class="os-cx" data-os-cx-user data-live-url="<?= e($liveUrl) ?>" data-os-cx-initial-tab="<?= e($initialTab) ?>">
     <div class="os-cx-head">
         <div class="os-cx-head-main">
             <h1 class="os-cx-title"><?= e($userName) ?></h1>
@@ -97,14 +115,14 @@ $fmtMoney = static function (string $amt, string $cur): string {
         </nav>
 
         <div class="os-cx-panels">
-            <!-- Main -->
+            <?php if (!$viewOnly): ?>
+            <form method="post" action="<?= e(url($action)) ?>" id="os-cx-user-form" class="os-cx-user-form" novalidate>
+                <?= csrf_field() ?>
+            <?php endif; ?>
+
+            <!-- Main (Account + Personal — Billing moved to Billing plan) -->
             <section class="os-cx-panel is-active" data-os-cx-panel="main" role="tabpanel">
-                <?php if ($viewOnly): ?>
                 <div class="os-cx-card">
-                <?php else: ?>
-                <form method="post" action="<?= e(url($action)) ?>" class="os-cx-card" novalidate>
-                    <?= csrf_field() ?>
-                <?php endif; ?>
                     <div class="os-cx-card-head">
                         <h2 class="os-cx-card-title">Account</h2>
                         <?php if (!$viewOnly): ?>
@@ -112,66 +130,10 @@ $fmtMoney = static function (string $amt, string $cur): string {
                         <?php endif; ?>
                     </div>
                     <div class="os-cx-card-body">
-                        <?php foreach ($sections as $sec => $secFields): ?>
-                            <div class="os-cx-section">
-                                <h3 class="os-cx-section-title"><?= e($sec) ?></h3>
-                                <div class="row g-3">
-                                    <?php foreach ($secFields as $f):
-                                        $name = (string) $f['name'];
-                                        $type = (string) ($f['type'] ?? 'text');
-                                        if ($viewOnly && $type === 'password') {
-                                            continue;
-                                        }
-                                        $readonly = $viewOnly || (!empty($f['readonly_on_edit']));
-                                        $val = array_key_exists($name, $values) ? $values[$name] : ($f['default'] ?? '');
-                                        $showCurrentPw = $type === 'password' && !empty($f['show_current']) && !$viewOnly;
-                                        if ($type === 'password' && !$showCurrentPw) {
-                                            $val = '';
-                                        }
-                                        $id = 'f_' . $name;
-                                        $err = $errors[$name] ?? null;
-                                        $cls = 'form-control' . ($err ? ' is-invalid' : '');
-                                        $wide = in_array($type, ['textarea', 'password'], true) || !empty($f['wide']);
-                                        ?>
-                                        <div class="<?= $wide ? 'col-12' : 'col-12 col-md-6' ?>">
-                                            <label class="form-label fw-semibold" for="<?= e($id) ?>"><?= e((string) $f['label']) ?><?= !empty($f['required']) ? ' <span class="text-danger">*</span>' : '' ?><?= !empty($f['help']) ? ' ' . field_help($f['help']) : '' ?></label>
-                                            <?php if ($type === 'select'):
-                                                $selectOpts = is_array($f['options'] ?? null) ? $f['options'] : [];
-                                                if ((string) $val !== '' && !array_key_exists((string) $val, $selectOpts) && !array_key_exists($val, $selectOpts)) {
-                                                    $selectOpts = [(string) $val => (string) $val] + $selectOpts;
-                                                }
-                                                ?>
-                                                <select class="form-select<?= $err ? ' is-invalid' : '' ?>" id="<?= e($id) ?>" name="<?= e($name) ?>"<?= $readonly ? ' disabled' : '' ?>>
-                                                    <?php if (empty($f['required']) && !isset($selectOpts[''])): ?><option value="">—</option><?php endif; ?>
-                                                    <?php foreach ($selectOpts as $k => $label): ?>
-                                                        <option value="<?= e((string) $k) ?>"<?= ((string) $val === (string) $k) ? ' selected' : '' ?>><?= e((string) $label) ?></option>
-                                                    <?php endforeach; ?>
-                                                </select>
-                                                <?php if ($readonly): ?><input type="hidden" name="<?= e($name) ?>" value="<?= e((string) $val) ?>"><?php endif; ?>
-                                            <?php elseif ($type === 'textarea'): ?>
-                                                <textarea class="<?= e($cls) ?>" id="<?= e($id) ?>" name="<?= e($name) ?>" rows="<?= e((string) ($f['rows'] ?? 3)) ?>"<?= isset($f['max']) ? ' maxlength="' . (int) $f['max'] . '"' : '' ?>><?= e((string) $val) ?></textarea>
-                                            <?php else:
-                                                $htmlType = match (true) {
-                                                    $type === 'email' => 'email',
-                                                    $type === 'password' && $showCurrentPw => 'text',
-                                                    $type === 'password' => 'password',
-                                                    default => 'text',
-                                                };
-                                                $inputmode = in_array($type, ['int', 'prefix'], true) ? 'numeric' : ($type === 'number' ? 'decimal' : 'text');
-                                                $pwPlaceholder = $type === 'password' && (string) $val === ''
-                                                    ? (string) ($f['placeholder'] ?? 'Leave blank to keep current')
-                                                    : (string) ($f['placeholder'] ?? '');
-                                                ?>
-                                                <input class="<?= e($cls) ?>" type="<?= e($htmlType) ?>" id="<?= e($id) ?>" name="<?= e($name) ?>" value="<?= e((string) $val) ?>"
-                                                       inputmode="<?= e($inputmode) ?>" placeholder="<?= e($pwPlaceholder) ?>"<?= isset($f['max']) && !in_array($type, ['int', 'number'], true) ? ' maxlength="' . (int) $f['max'] . '"' : '' ?>
-                                                       <?= $readonly ? ' readonly' : '' ?><?= $type === 'password' ? ' autocomplete="new-password"' : '' ?>>
-                                            <?php endif; ?>
-                                            <?php if ($err): ?><div class="invalid-feedback d-block"><?= e($err) ?></div><?php endif; ?>
-                                        </div>
-                                    <?php endforeach; ?>
-                                </div>
-                            </div>
-                        <?php endforeach; ?>
+                        <?php
+                        $sectionNames = ['Account', 'Personal information'];
+                        require __DIR__ . '/_fields.php';
+                        ?>
                     </div>
                     <?php if (!$viewOnly): ?>
                         <div class="os-cx-card-foot">
@@ -179,113 +141,104 @@ $fmtMoney = static function (string $amt, string $cur): string {
                             <a class="btn btn-outline-secondary" href="<?= e(url($base)) ?>">Cancel</a>
                         </div>
                     <?php endif; ?>
-                <?php if ($viewOnly): ?></div><?php else: ?></form><?php endif; ?>
+                </div>
             </section>
 
-            <!-- Auth -->
+            <!-- Billing plan (above Auth). Hidden panel fields still submit with this form. -->
+            <section class="os-cx-panel" data-os-cx-panel="billing" role="tabpanel" hidden>
+                <div class="os-cx-card">
+                    <div class="os-cx-card-head">
+                        <h2 class="os-cx-card-title">Billing plan</h2>
+                        <?php if (!$viewOnly): ?>
+                            <button type="submit" class="btn btn-primary btn-sm" data-once><i class="bi bi-check2 me-1"></i>Save</button>
+                        <?php endif; ?>
+                    </div>
+                    <div class="os-cx-card-body">
+                        <?php
+                        $sectionNames = ['Billing'];
+                        require __DIR__ . '/_fields.php';
+                        ?>
+                    </div>
+                    <?php if (!$viewOnly): ?>
+                        <div class="os-cx-card-foot">
+                            <button type="submit" class="btn btn-primary" data-once><i class="bi bi-check2 me-1"></i>Save</button>
+                            <a class="btn btn-outline-secondary" href="<?= e(url($base)) ?>">Cancel</a>
+                        </div>
+                    <?php endif; ?>
+                </div>
+            </section>
+
+            <?php if (!$viewOnly): ?></form><?php endif; ?>
+
+            <!-- Auth: IP-based SIP vs username/password SIP -->
             <section class="os-cx-panel" data-os-cx-panel="auth" role="tabpanel" hidden>
                 <div class="os-cx-auth-grid">
                     <div class="os-cx-card">
                         <div class="os-cx-card-head">
                             <h2 class="os-cx-card-title">IP Authentication</h2>
-                            <a class="btn btn-primary btn-sm" href="<?= e(url('/ip-endpoints/create?customer_id=' . $cid)) ?>"><i class="bi bi-plus-lg"></i></a>
+                            <?php if ($canWrite): ?>
+                                <a class="btn btn-primary btn-sm" href="<?= e(url('/sip-users/create?customer_id=' . $cid . '&connection_mode=ip')) ?>" title="Add IP-based SIP user"><i class="bi bi-plus-lg"></i></a>
+                            <?php endif; ?>
                         </div>
                         <div class="os-cx-card-body p-0">
                             <div class="table-responsive">
                                 <table class="table table-sm os-cx-table mb-0">
-                                    <thead><tr><th>Label</th><th>IP</th><th>Mask</th><th>Status</th><th></th></tr></thead>
+                                    <thead><tr><th>SIP user</th><th>Allowed IP(s)</th><th>Port</th><th>Channels</th><th>Status</th><th></th></tr></thead>
                                     <tbody>
-                                    <?php if ($ipEndpoints === []): ?>
-                                        <tr><td colspan="5" class="text-muted text-center py-4">No Rows To Show</td></tr>
-                                    <?php else: foreach ($ipEndpoints as $ip): ?>
+                                    <?php if ($sipIpUsers === []): ?>
+                                        <tr><td colspan="6" class="text-muted text-center py-4">No Rows To Show</td></tr>
+                                    <?php else: foreach ($sipIpUsers as $su):
+                                        $sid = (int) $su['id'];
+                                        $editUrl = url('/sip-users/' . $sid . '/edit');
+                                        ?>
                                         <tr>
-                                            <td><?= e((string) ($ip['label'] ?? '')) ?></td>
-                                            <td class="os-mono"><?= e((string) ($ip['ip_address'] ?? '')) ?></td>
-                                            <td><?= e((string) ($ip['mask'] ?? '')) ?></td>
-                                            <td><span class="os-cx-chip"><?= e((string) ($ip['status'] ?? '')) ?></span></td>
-                                            <td class="text-end"><a class="btn btn-outline-secondary btn-sm" href="<?= e(url('/ip-endpoints/' . (int) $ip['id'] . '/edit')) ?>">Edit</a></td>
+                                            <td><a class="os-mono" href="<?= e($editUrl) ?>"><?= e((string) ($su['username'] ?? '')) ?></a></td>
+                                            <td class="os-mono small"><?= e((string) ($su['sip_host'] ?? '')) ?></td>
+                                            <td><?= e((string) ($su['sip_port'] ?? '')) ?></td>
+                                            <td><?= e((string) ($su['max_channels'] ?? '')) ?></td>
+                                            <td><span class="os-cx-chip"><?= e((string) ($su['status'] ?? '')) ?></span></td>
+                                            <td class="text-end"><a class="btn btn-outline-secondary btn-sm" href="<?= e($editUrl) ?>">Edit</a></td>
                                         </tr>
                                     <?php endforeach; endif; ?>
                                     </tbody>
                                 </table>
                             </div>
-                            <div class="os-cx-table-foot">Total Rows: <?= count($ipEndpoints) ?></div>
+                            <div class="os-cx-table-foot">Total Rows: <?= count($sipIpUsers) ?></div>
                         </div>
                     </div>
                     <div class="os-cx-card">
                         <div class="os-cx-card-head">
                             <h2 class="os-cx-card-title">SIP User Authentication</h2>
-                            <a class="btn btn-primary btn-sm" href="<?= e(url('/sip-users/create?customer_id=' . $cid)) ?>"><i class="bi bi-plus-lg"></i></a>
+                            <?php if ($canWrite): ?>
+                                <a class="btn btn-primary btn-sm" href="<?= e(url('/sip-users/create?customer_id=' . $cid . '&connection_mode=dynamic')) ?>" title="Add username/password SIP user"><i class="bi bi-plus-lg"></i></a>
+                            <?php endif; ?>
                         </div>
                         <div class="os-cx-card-body p-0">
                             <div class="table-responsive">
                                 <table class="table table-sm os-cx-table mb-0">
-                                    <thead><tr><th>Username</th><th>Type</th><th>Channels</th><th>CPS</th><th>Status</th><th></th></tr></thead>
+                                    <thead><tr><th>Username</th><th>Channels</th><th>CPS</th><th>Status</th><th></th></tr></thead>
                                     <tbody>
-                                    <?php if ($sipUsers === []): ?>
-                                        <tr><td colspan="6" class="text-muted text-center py-4">No Rows To Show</td></tr>
-                                    <?php else: foreach ($sipUsers as $su): ?>
-                                        <tr class="os-cx-sip-row" data-os-cx-sip="<?= (int) $su['id'] ?>" tabindex="0">
-                                            <td><a href="#sip-<?= (int) $su['id'] ?>" data-os-cx-sip-link="<?= (int) $su['id'] ?>"><?= e((string) ($su['username'] ?? '')) ?></a></td>
-                                            <td><?= e((string) ($su['connection_mode'] ?? '')) ?></td>
+                                    <?php if ($sipDynamicUsers === []): ?>
+                                        <tr><td colspan="5" class="text-muted text-center py-4">No Rows To Show</td></tr>
+                                    <?php else: foreach ($sipDynamicUsers as $su):
+                                        $sid = (int) $su['id'];
+                                        $editUrl = url('/sip-users/' . $sid . '/edit');
+                                        ?>
+                                        <tr>
+                                            <td><a class="os-mono" href="<?= e($editUrl) ?>"><?= e((string) ($su['username'] ?? '')) ?></a></td>
                                             <td><?= e((string) ($su['max_channels'] ?? '')) ?></td>
                                             <td><?= e((string) ($su['max_cps'] ?? '')) ?></td>
                                             <td><span class="os-cx-chip"><?= e((string) ($su['status'] ?? '')) ?></span></td>
-                                            <td class="text-end"><a class="btn btn-outline-secondary btn-sm" href="<?= e(url('/sip-users/' . (int) $su['id'] . '/edit')) ?>">Edit</a></td>
+                                            <td class="text-end"><a class="btn btn-outline-secondary btn-sm" href="<?= e($editUrl) ?>">Edit</a></td>
                                         </tr>
                                     <?php endforeach; endif; ?>
                                     </tbody>
                                 </table>
                             </div>
-                            <div class="os-cx-table-foot">Total Rows: <?= count($sipUsers) ?></div>
+                            <div class="os-cx-table-foot">Total Rows: <?= count($sipDynamicUsers) ?></div>
                         </div>
                     </div>
                 </div>
-
-                <?php foreach ($sipUsers as $su):
-                    $sid = (int) $su['id'];
-                    $mode = (string) ($su['connection_mode'] ?? 'dynamic');
-                    ?>
-                    <div class="os-cx-card os-cx-sip-detail mt-3" id="sip-<?= $sid ?>" data-os-cx-sip-detail="<?= $sid ?>" hidden>
-                        <div class="os-cx-card-head">
-                            <h2 class="os-cx-card-title">SIP · <?= e((string) ($su['username'] ?? '')) ?></h2>
-                            <a class="btn btn-primary btn-sm" href="<?= e(url('/sip-users/' . $sid . '/edit')) ?>"><i class="bi bi-pencil me-1"></i>Full edit</a>
-                        </div>
-                        <div class="os-cx-sip-subtabs" data-os-cx-sip-subtabs="<?= $sid ?>">
-                            <button type="button" class="is-active" data-sub="account">Account</button>
-                            <button type="button" data-sub="cli">CLI &amp; dial</button>
-                            <button type="button" data-sub="routing">Routing &amp; media</button>
-                        </div>
-                        <div class="os-cx-card-body">
-                            <div data-subpanel="account">
-                                <dl class="os-cx-dl">
-                                    <div><dt>SIP user</dt><dd class="os-mono"><?= e((string) ($su['username'] ?? '')) ?></dd></div>
-                                    <div><dt>Type</dt><dd><?= e($mode) ?></dd></div>
-                                    <div><dt>Allowed IP(s)</dt><dd class="os-mono"><?= e((string) ($su['sip_host'] ?? '')) ?></dd></div>
-                                    <div><dt>SIP port</dt><dd><?= e((string) ($su['sip_port'] ?? '')) ?></dd></div>
-                                    <div><dt>Qualify</dt><dd><?= e((string) ($su['qualify'] ?? '')) ?></dd></div>
-                                    <div><dt>Status</dt><dd><?= e((string) ($su['status'] ?? '')) ?></dd></div>
-                                </dl>
-                            </div>
-                            <div data-subpanel="cli" hidden>
-                                <dl class="os-cx-dl">
-                                    <div><dt>CallerID</dt><dd><?= e((string) ($su['caller_id'] ?? '—')) ?></dd></div>
-                                    <div><dt>CallerID mode</dt><dd><?= e((string) ($su['caller_id_mode'] ?? '')) ?></dd></div>
-                                    <div><dt>Destination format</dt><dd><?= e((string) ($su['dst_format'] ?? '')) ?></dd></div>
-                                </dl>
-                            </div>
-                            <div data-subpanel="routing" hidden>
-                                <dl class="os-cx-dl">
-                                    <div><dt>Trunk group</dt><dd><?= e((string) ($su['_trunk_group'] ?? '—')) ?></dd></div>
-                                    <div><dt>Call limit (CC)</dt><dd><?= e((string) ($su['max_channels'] ?? '')) ?></dd></div>
-                                    <div><dt>CPS</dt><dd><?= e((string) ($su['max_cps'] ?? '')) ?></dd></div>
-                                    <div><dt>Media / record</dt><dd><?= e((string) (($su['media_policy'] ?? '') !== '' ? $su['media_policy'] : 'Default')) ?></dd></div>
-                                    <div><dt>Codecs</dt><dd class="os-mono"><?= e((string) ($su['codecs'] ?? '—')) ?></dd></div>
-                                </dl>
-                            </div>
-                        </div>
-                    </div>
-                <?php endforeach; ?>
             </section>
 
             <!-- Stats (existing per-SIP metrics from main) -->
