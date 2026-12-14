@@ -351,6 +351,8 @@ $router->group('', ['auth', 'tenant', 'features', 'csrf'], function (Router $r) 
     $r->get('/payments', [$pay, 'index'], [$role(Menu::FINANCE)]);
     $r->get('/payments/create', [$pay, 'create'], [$role(Menu::RESELLER_UP)]);
     $r->post('/payments', [$pay, 'store'], [$role(Menu::RESELLER_UP)]);
+    // Log-only delete: removes payment/ledger row, does not reverse balance.
+    $r->post('/payments/{id}/delete-log', [$pay, 'destroyLog'], [$role(Menu::FINANCE)]);
     $onlinePay = new OnlinePaymentController();
     $r->get('/payments/add-funds', [$onlinePay, 'form'], [$role(Menu::CUSTOMER)]);
     $r->post('/payments/add-funds', [$onlinePay, 'start'], [$role(Menu::CUSTOMER)]);

@@ -83,6 +83,11 @@ foreach ($billingFieldNames as $bf) {
     }
 }
 $initialTab = $openBilling ? 'billing' : 'main';
+$tabIds = array_column($tabs, 'id');
+$tabQ = strtolower(trim((string) ($_GET['tab'] ?? '')));
+if ($tabQ !== '' && in_array($tabQ, $tabIds, true)) {
+    $initialTab = $tabQ;
+}
 ?>
 <div class="os-cx" data-os-cx-user data-live-url="<?= e($liveUrl) ?>" data-os-cx-initial-tab="<?= e($initialTab) ?>">
     <div class="os-cx-head">
@@ -280,16 +285,26 @@ $initialTab = $openBilling ? 'billing' : 'main';
                     <div class="os-cx-card-body p-0">
                         <div class="table-responsive">
                             <table class="table table-sm os-cx-table mb-0">
-                                <thead><tr><th>Description</th><th>Payment Date</th><th>Total</th><th>Type</th></tr></thead>
+                                <thead><tr><th>Description</th><th>Payment Date</th><th>Total</th><th>Type</th><th></th></tr></thead>
                                 <tbody>
                                 <?php if ($payments === []): ?>
-                                    <tr><td colspan="4" class="text-muted text-center py-4">No Rows To Show</td></tr>
+                                    <tr><td colspan="5" class="text-muted text-center py-4">No Rows To Show</td></tr>
                                 <?php else: foreach ($payments as $p): ?>
                                     <tr>
                                         <td><?= e((string) ($p['description'] ?? $p['payment_reference'] ?? '—')) ?></td>
                                         <td><?= e((string) ($p['created_at'] ?? '')) ?></td>
                                         <td><?= e($fmtMoney((string) ($p['amount'] ?? '0'), (string) ($p['currency'] ?? $currency))) ?></td>
                                         <td><span class="os-cx-chip"><?= e((string) ($p['entry_type'] ?? '')) ?></span></td>
+                                        <td class="text-end text-nowrap">
+                                            <?php if ($canWrite): ?>
+                                            <form method="post" action="<?= e(url('/payments/' . (int) $p['id'] . '/delete-log')) ?>" class="d-inline"
+                                                  data-confirm="Delete this payment record from the log? The account balance will not change.">
+                                                <?= csrf_field() ?>
+                                                <input type="hidden" name="return_to" value="<?= e('/users/' . $cid . '/edit?tab=payment') ?>">
+                                                <button type="submit" class="btn btn-outline-danger btn-sm" data-once title="Delete log only">Delete</button>
+                                            </form>
+                                            <?php endif; ?>
+                                        </td>
                                     </tr>
                                 <?php endforeach; endif; ?>
                                 </tbody>

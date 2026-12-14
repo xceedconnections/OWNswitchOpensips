@@ -60,6 +60,7 @@ $basePath = '/payments';
             <th><?= sort_link($basePath, $query, 'payment_reference', 'Reference', $sort, $dir) ?></th>
             <th><?= sort_link($basePath, $query, 'description', 'Description', $sort, $dir) ?></th>
             <th class="os-num"><?= sort_link($basePath, $query, 'amount', 'Amount', $sort, $dir) ?></th>
+            <th class="text-end"></th>
         </tr></thead>
         <tbody>
         <?php foreach ($result['rows'] as $row): ?>
@@ -80,6 +81,16 @@ $basePath = '/payments';
                 <td class="os-mono"><?= e((string) ($row['payment_reference'] ?? $row['external_ref'] ?? '—')) ?></td>
                 <td class="small"><?= e((string) ($row['description'] ?? '—')) ?></td>
                 <td class="os-num os-mono text-success fw-semibold">+<?= e((string) $row['amount']) ?> <?= e((string) ($row['currency'] ?? '')) ?></td>
+                <td class="text-end text-nowrap">
+                    <?php if (!empty($canDeleteLog)): ?>
+                    <form method="post" action="<?= e(url('/payments/' . (int) $row['id'] . '/delete-log')) ?>" class="d-inline"
+                          data-confirm="Delete this payment record from the log? The account balance will not change.">
+                        <?= csrf_field() ?>
+                        <input type="hidden" name="return_to" value="/payments">
+                        <button type="submit" class="btn btn-outline-danger btn-sm" data-once title="Delete log only">Delete</button>
+                    </form>
+                    <?php endif; ?>
+                </td>
             </tr>
         <?php endforeach; ?>
         </tbody>

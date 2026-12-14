@@ -78,6 +78,7 @@ final class PaymentController extends BaseController
             $rows = [];
         }
         $isCustomer = $scope->isCustomerRole();
+        $role = (string) ($this->user($r)['role'] ?? '');
         $query = $r->query;
         $query['sort'] = $sortKey;
         $query['dir'] = strtolower($dir) === 'asc' ? 'asc' : 'desc';
@@ -86,7 +87,8 @@ final class PaymentController extends BaseController
             'result' => ['rows' => $rows, 'total' => $total, 'page' => $page, 'per_page' => $per, 'pages' => max(1, (int) ceil($total / $per))],
             'customers' => $isCustomer ? [] : $this->customerOptions($r),
             'customer_id' => $cid !== null ? (string) $cid : '',
-            'canWrite' => in_array($this->user($r)['role'] ?? '', ['super_admin', 'admin', 'reseller'], true),
+            'canWrite' => in_array($role, ['super_admin', 'admin', 'reseller'], true),
+            'canDeleteLog' => in_array($role, ['super_admin', 'admin', 'reseller', 'customer_owner', 'customer_tech'], true),
             'isCustomer' => $isCustomer,
             'query' => $query,
         ]);
@@ -200,6 +202,95 @@ final class PaymentController extends BaseController
             'bank_account_id' => $bank !== null ? (int) $bank['id'] : null,
         ]);
         return $this->redirect($r, '/payments', $ledger['duplicate'] ? 'Payment already recorded (duplicate submit ignored).' : 'Payment added to user account.');
+    }
+
+    /**
+     * Delete a payment log row only — does not reverse or change customer balance.
+     * Allowed for staff/reseller and the customer who owns the entry.
+     */
+    public function destroyLog(Request $r, array $p = []): Response
+    {
+        $scope = $this->scope($r);
+        $role = (string) ($this->user($r)['role'] ?? '');
+        $canDelete = in_array($role, ['super_admin', 'admin', 'reseller', 'customer_owner', 'customer_tech'], true);
+        if (!$canDelete) {
+            return $this->forbidden();
+        }
+
+        $id = (int) ($p['id'] ?? 0);
+        if ($id <= 0) {
+            return $this->notFound();
+        }
+
+        [$tw, $tp] = $scope->where('owned', 'le');
+        $types = "'topup','invoice_payment','initial_credit','adjustment','refund'";
+        $st = $this->db()->prepare(
+            "SELECT le.id, le.customer_id, le.reseller_id, le.entry_type, le.amount, le.currency, le.description, le.external_ref
+             FROM ledger_entries le
+             WHERE le.id = ? AND ({$tw})
+               AND le.affects_balance = 1
+               AND le.amount > 0
+               AND le.entry_type IN ({$types})
+             LIMIT 1"
+        );
+        $st->execute(array_merge([$id], $tp));
+        $entry = $st->fetch(\PDO::FETCH_ASSOC);
+        if (!is_array($entry)) {
+            return $this->redirect($r, $this->safeReturnPath($r), 'Payment record not found or cannot be deleted.', 'danger');
+        }
+
+        $pdo = $this->db();
+        try {
+            $pdo->beginTransaction();
+            // Clear soft references first (no FK on ledger_entry_id in payments / intents).
+            try {
+                $pdo->prepare('DELETE FROM payments WHERE ledger_entry_id = ?')->execute([$id]);
+            } catch (\Throwable) {
+            }
+            try {
+                $pdo->prepare('UPDATE online_payment_intents SET ledger_entry_id = NULL WHERE ledger_entry_id = ?')->execute([$id]);
+            } catch (\Throwable) {
+            }
+            try {
+                $pdo->prepare('UPDATE voucher_redemptions SET ledger_entry_id = NULL WHERE ledger_entry_id = ?')->execute([$id]);
+            } catch (\Throwable) {
+            }
+            // Drop dependent reversal pointers that would block DELETE (do not reverse balance).
+            try {
+                $pdo->prepare('UPDATE ledger_entries SET reference_entry_id = NULL WHERE reference_entry_id = ?')->execute([$id]);
+            } catch (\Throwable) {
+            }
+            $del = $pdo->prepare('DELETE FROM ledger_entries WHERE id = ? LIMIT 1');
+            $del->execute([$id]);
+            if ($del->rowCount() < 1) {
+                throw new \RuntimeException('Ledger row was not deleted.');
+            }
+            // Intentionally do NOT update balances — log/history only.
+            $pdo->commit();
+        } catch (\Throwable $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            error_log('[ownswitch] payment destroyLog: ' . $e->getMessage());
+            return $this->redirect($r, $this->safeReturnPath($r), 'Could not delete payment record.', 'danger');
+        }
+
+        $this->audit($r, 'payment_delete_log', 'ledger_entries', $id, $entry, null);
+        return $this->redirect($r, $this->safeReturnPath($r), 'Payment record deleted (balance unchanged).');
+    }
+
+    /** Safe in-app return path after delete (defaults to /payments). */
+    private function safeReturnPath(Request $r): string
+    {
+        $raw = trim((string) ($r->post['return_to'] ?? $r->query('return_to', '') ?? ''));
+        if ($raw === '' || !str_starts_with($raw, '/') || str_starts_with($raw, '//')) {
+            return '/payments';
+        }
+        // Allow /users/{id}/edit?tab=payment and similar internal paths only.
+        if (!preg_match('#^/[A-Za-z0-9_./?=&#%-]*$#', $raw)) {
+            return '/payments';
+        }
+        return $raw;
     }
 
     /** @return array<int|string,string> */
