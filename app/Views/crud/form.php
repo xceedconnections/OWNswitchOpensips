@@ -11,6 +11,8 @@ $canWrite = $canWrite ?? true;
 $viewOnly = !$canWrite;
 $peerIpLatency = is_array($peerIpLatency ?? null) ? $peerIpLatency : [];
 $enhancedForm = !empty($enhancedForm) || in_array(($base ?? ''), ['/sip-users', '/trunks', '/providers'], true);
+$formReturnTo = is_string($formReturnTo ?? null) && $formReturnTo !== '' ? (string) $formReturnTo : (string) $base;
+$backHref = url($formReturnTo);
 ?>
 <?php
 $formSub = $viewOnly
@@ -64,7 +66,7 @@ $sectionIcons = [
                 <?= e((string) $link['label']) ?>
             </a>
         <?php endforeach; ?>
-        <a class="btn btn-outline-secondary btn-sm" href="<?= e(url($base)) ?>"><i class="bi bi-arrow-left me-1"></i>Back</a>
+        <a class="btn btn-outline-secondary btn-sm" href="<?= e($backHref) ?>"><i class="bi bi-arrow-left me-1"></i>Back</a>
     </div>
 </div>
 
@@ -108,7 +110,12 @@ $panelClass = 'os-panel col-12' . ($enhancedForm ? ' os-entity-form' : '');
 <form method="post" action="<?= e(url($action)) ?>" class="<?= e($panelClass) ?>" novalidate<?= $formAttrs ?>>
 <?php endif; ?>
     <div class="p-3 p-md-4<?= $enhancedForm ? ' os-entity-form-body' : '' ?>">
-        <?php if (!$viewOnly): ?><?= csrf_field() ?><?php endif; ?>
+        <?php if (!$viewOnly): ?>
+            <?= csrf_field() ?>
+            <?php if ($formReturnTo !== (string) $base): ?>
+                <input type="hidden" name="return_to" value="<?= e($formReturnTo) ?>">
+            <?php endif; ?>
+        <?php endif; ?>
         <?php if ($useTabs): ?>
             <ul class="nav nav-tabs os-form-tabs<?= $enhancedForm ? ' os-form-tabs--rich' : '' ?> mb-3" role="tablist">
                 <?php foreach ($sectionIds as $i => $sec):
@@ -347,9 +354,9 @@ $panelClass = 'os-panel col-12' . ($enhancedForm ? ' os-entity-form' : '');
     <div class="border-top px-3 px-md-4 py-3 d-flex flex-wrap gap-2<?= $enhancedForm ? ' os-entity-form-foot' : ' bg-light' ?> rounded-bottom<?= $hideFoot ? ' d-none' : '' ?>" data-os-form-foot data-hide-on-tab="tab_stats">
         <?php if (!$viewOnly): ?>
             <button type="submit" class="btn btn-primary" data-once data-os-save-btn><i class="bi bi-check2 me-1"></i>Save</button>
-            <a class="btn btn-outline-secondary" href="<?= e(url($base)) ?>">Cancel</a>
+            <a class="btn btn-outline-secondary" href="<?= e($backHref) ?>">Cancel</a>
         <?php else: ?>
-            <a class="btn btn-outline-secondary" href="<?= e(url($base)) ?>"><i class="bi bi-arrow-left me-1"></i>Back to list</a>
+            <a class="btn btn-outline-secondary" href="<?= e($backHref) ?>"><i class="bi bi-arrow-left me-1"></i>Back to list</a>
         <?php endif; ?>
     </div>
 <?php if ($viewOnly): ?></div><?php else: ?></form><?php endif; ?>

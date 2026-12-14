@@ -247,7 +247,10 @@ if ($tabQ !== '' && in_array($tabQ, $tabIds, true)) {
                                             <td class="os-mono"><?= e((string) ($row['prefix'] ?? '')) ?></td>
                                             <td class="small"><?php
                                                 if ($tgId > 0 && $tg !== '') {
-                                                    echo '<a href="' . e(url('/trunk-groups/' . $tgId . '/edit')) . '" title="Edit trunk group">' . e($tg) . '</a>';
+                                                    $tgEditUrl = url('/trunk-groups/' . $tgId . '/edit?' . http_build_query([
+                                                        'return_to' => '/users/' . $cid . '/edit?tab=rates',
+                                                    ]));
+                                                    echo '<a href="' . e($tgEditUrl) . '" title="Edit trunk group">' . e($tg) . '</a>';
                                                 } elseif ($tg !== '') {
                                                     echo e($tg);
                                                 } else {
@@ -258,8 +261,12 @@ if ($tabQ !== '' && in_array($tabQ, $tabIds, true)) {
                                             <td class="os-num os-mono"><?= e($r2) ?></td>
                                             <td class="os-num os-mono"><?= e($inc) ?></td>
                                             <td class="text-end text-nowrap">
-                                                <?php if ($tariffId > 0 && $canWrite): ?>
-                                                    <a class="btn btn-outline-secondary btn-sm py-0 px-1" href="<?= e(url('/tariffs/' . $tariffId . '/edit')) ?>" title="Edit tariff"><i class="bi bi-pencil"></i></a>
+                                                <?php if ($tariffId > 0 && $canWrite):
+                                                    $tariffEditUrl = url('/tariffs/' . $tariffId . '/edit?' . http_build_query([
+                                                        'return_to' => '/users/' . $cid . '/edit?tab=rates',
+                                                    ]));
+                                                    ?>
+                                                    <a class="btn btn-outline-secondary btn-sm py-0 px-1" href="<?= e($tariffEditUrl) ?>" title="Edit tariff"><i class="bi bi-pencil"></i></a>
                                                 <?php endif; ?>
                                             </td>
                                         </tr>

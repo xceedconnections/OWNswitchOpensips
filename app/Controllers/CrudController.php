@@ -217,7 +217,23 @@ abstract class CrudController extends BaseController
             return $this->form($r, $existing, $r->post, ['_form' => $msg], 422);
         }
         $this->audit($r, $existing ? 'update' : 'create', $this->repo()->table(), $id, $existing, $data);
-        return $this->redirect($r, $this->base, ($msg ?? "{$this->singular} saved."));
+        return $this->redirect($r, $this->safeReturnPath($r, $this->base), ($msg ?? "{$this->singular} saved."));
+    }
+
+    /**
+     * Optional in-app return path from ?return_to= / POST return_to (e.g. back to user Rates tab).
+     * Falls back to $default (usually the CRUD list base).
+     */
+    protected function safeReturnPath(Request $r, string $default): string
+    {
+        $raw = trim((string) ($r->post['return_to'] ?? $r->query('return_to', '') ?? ''));
+        if ($raw === '' || !str_starts_with($raw, '/') || str_starts_with($raw, '//')) {
+            return $default;
+        }
+        if (!preg_match('#^/[A-Za-z0-9_./?=&#%-]*$#', $raw)) {
+            return $default;
+        }
+        return $raw;
     }
 
     /**
@@ -278,6 +294,7 @@ abstract class CrudController extends BaseController
         $title = $existing
             ? (($canWrite ? 'Edit ' : 'View ') . $this->singular)
             : ('New ' . $this->singular);
+        $returnTo = $this->safeReturnPath($r, $this->base);
         return $this->view($this->formView($r, $existing), [
             'title' => $title,
             'base' => $this->base,
@@ -287,6 +304,7 @@ abstract class CrudController extends BaseController
             'errors' => $errors,
             'existing' => $existing,
             'canWrite' => $canWrite,
+            'formReturnTo' => $returnTo,
         ] + $this->extra($r) + $this->formExtra($r, $existing), $status);
     }
 
