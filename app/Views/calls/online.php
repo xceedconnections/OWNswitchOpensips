@@ -114,7 +114,7 @@ $filterQs = http_build_query(array_filter([
     <div class="alert alert-warning"><?= e($error) ?></div>
 <?php endif; ?>
 
-<div class="os-dash-grid os-dash-kpis mb-3">
+<div class="os-dash-grid os-dash-kpis os-calls-kpis mb-3">
     <div class="os-kpi"><div class="lbl">Total</div><div class="val"><?= e((string) ($stats['total'] ?? 0)) ?></div><div class="sub">active dialogs</div></div>
     <div class="os-kpi"><div class="lbl">Trying</div><div class="val"><?= e((string) ($stats['trying'] ?? 0)) ?></div><div class="sub">100 Trying</div></div>
     <div class="os-kpi"><div class="lbl">Ringing</div><div class="val"><?= e((string) ($stats['ringing'] ?? 0)) ?></div><div class="sub">180 / 183 Progress</div></div>

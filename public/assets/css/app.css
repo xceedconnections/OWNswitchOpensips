@@ -3950,3 +3950,44 @@ html[data-theme="dark"] .os-cx-rates-tg-link:focus {
 }
 html[data-theme="dark"] .os-cx-pill--balance { color: #fff; }
 html[data-theme="dark"] .os-cx-btn-back { background: #e11d48; }
+
+/* Calls Online KPIs — compact mini boxes on phone (avoid tall 1-col scroll). */
+@media (max-width: 699.98px) {
+  .os-calls-kpis {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+    gap: .4rem;
+  }
+  .os-calls-kpis .os-kpi {
+    padding: .45rem .5rem;
+    border-radius: .5rem;
+    text-align: center;
+  }
+  .os-calls-kpis .os-kpi .lbl {
+    font-size: .58rem;
+    letter-spacing: .04em;
+    line-height: 1.15;
+  }
+  .os-calls-kpis .os-kpi .val {
+    font-size: 1.05rem;
+    margin-top: .1rem;
+    line-height: 1.1;
+  }
+  .os-calls-kpis .os-kpi .sub {
+    display: none;
+  }
+}
+@media (max-width: 420px) {
+  .os-calls-kpis {
+    grid-template-columns: repeat(5, minmax(0, 1fr)) !important;
+    gap: .3rem;
+  }
+  .os-calls-kpis .os-kpi {
+    padding: .35rem .25rem;
+  }
+  .os-calls-kpis .os-kpi .lbl {
+    font-size: .52rem;
+  }
+  .os-calls-kpis .os-kpi .val {
+    font-size: .95rem;
+  }
+}
