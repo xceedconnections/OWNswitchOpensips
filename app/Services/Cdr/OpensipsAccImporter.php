@@ -339,6 +339,13 @@ final class OpensipsAccImporter
         if ($trunkId !== null) {
             $payload['carrier_trunk_id'] = $trunkId;
         }
+        $codec = \Ownswitch\Support\SipTracePresenter::normalizeCodec(
+            (string) ($row['codec'] ?? $row['os_codec'] ?? '')
+        );
+        if ($codec !== null && $codec !== '') {
+            $payload['codec'] = mb_substr($codec, 0, 64);
+            $payload['sip_trace'] = 'Codec: ' . $codec;
+        }
         // When SIP Delayed Bye held the carrier leg, ACC duration > talk — use it for buy rating
         if ($disposition === 'ANSWERED' && $carrierDuration > $duration && $talk > 0) {
             $payload['duration_carrier'] = $carrierDuration;

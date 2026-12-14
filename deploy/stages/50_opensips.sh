@@ -188,6 +188,7 @@ for _acc_tbl in acc missed_calls; do
 	ensure_column "${_acc_tbl}" cli 'cli VARCHAR(64) NULL'
 	ensure_column "${_acc_tbl}" gw 'gw VARCHAR(64) NULL'
 	ensure_column "${_acc_tbl}" pp 'pp VARCHAR(32) NULL'
+	ensure_column "${_acc_tbl}" codec 'codec VARCHAR(64) NULL'
 done
 # Eyebeam / WebRTC Call-IDs often exceed CHAR(64)
 mysql_root "${DB_OPENSIPS}" -e "ALTER TABLE acc MODIFY callid VARCHAR(128) NOT NULL DEFAULT ''; ALTER TABLE missed_calls MODIFY callid VARCHAR(128) NOT NULL DEFAULT '';" 2>/dev/null || true

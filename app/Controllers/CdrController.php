@@ -136,6 +136,25 @@ final class CdrController extends BaseController
                 $webClientIp = '';
             }
         }
+        $allowedCodecs = '';
+        $sipAccountId = (int) ($row['sip_account_id'] ?? 0);
+        if ($sipAccountId > 0) {
+            try {
+                $stCodec = $this->db()->prepare('SELECT codecs FROM sip_accounts WHERE id = ? LIMIT 1');
+                $stCodec->execute([$sipAccountId]);
+                $allowedCodecs = \Ownswitch\Support\SipCodecs::resolve(
+                    ($v = $stCodec->fetchColumn()) !== false ? (string) $v : null,
+                    $this->db()
+                );
+            } catch (\Throwable) {
+                $allowedCodecs = '';
+            }
+        }
+        $sipTraceView = \Ownswitch\Support\SipTracePresenter::present(
+            trim((string) ($row['sip_trace'] ?? '')),
+            isset($row['codec']) ? (string) $row['codec'] : null
+        );
+
         return $this->view('cdr/show', [
             'title' => 'CDR #' . $row['id'],
             'cdr' => $row,
@@ -143,6 +162,8 @@ final class CdrController extends BaseController
             'legs' => $legs,
             'backUrl' => $this->safeCdrBackUrl($r),
             'webClientIp' => $webClientIp,
+            'sipTraceView' => $sipTraceView,
+            'allowedCodecs' => $allowedCodecs,
         ]);
     }
 

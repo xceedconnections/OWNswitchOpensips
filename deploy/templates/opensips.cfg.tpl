@@ -134,7 +134,7 @@ modparam("acc", "report_cancels", 1)
 # OpenSIPS 3.x: extra_fields + $acc_extra(...) — db_extra was removed
 # src = SIP username (attribution); cli = presented CallerID; gw = drouting gwid (T{trunkId})
 # talk = customer hangup seconds when Delayed Bye holds the carrier BYE (sell uses talk; ACC duration includes hold)
-modparam("acc", "extra_fields", "db: src->src_user; dst->dst_user; ip->src_ip; cli->cli; gw->gw; talk->talk; pp->pp")
+modparam("acc", "extra_fields", "db: src->src_user; dst->dst_user; ip->src_ip; cli->cli; gw->gw; talk->talk; pp->pp; codec->codec")
 
 # dynamic routing (carrier selection / failover) - data loaded from the opensips DB
 loadmodule "drouting.so"
@@ -936,6 +936,9 @@ route[acc_cli_gw] {
 	} else {
 		$acc_extra(cli) = $fU;
 	}
+	if ($dlg_val(os_codec) != NULL && $(dlg_val(os_codec){s.len}) > 0) {
+		$acc_extra(codec) = $dlg_val(os_codec);
+	}
 	# Prefer gw_id_avp (gwid like T12); fall back to attrs tid=
 	$var(gw) = $avp(dr_gw_id);
 	if ($var(gw) == NULL || $(var(gw){s.len}) == 0) {
@@ -1230,7 +1233,33 @@ route[relay] {
 	exit;
 }
 
+# Negotiated audio codec from answer SDP → dlg_val(os_codec) + ACC codec column
+route[capture_codec] {
+	if ($rs != 200) {
+		return;
+	}
+	if (!has_body("application/sdp")) {
+		return;
+	}
+	if ($dlg_val(os_codec) != NULL && $(dlg_val(os_codec){s.len}) > 0) {
+		$acc_extra(codec) = $dlg_val(os_codec);
+		return;
+	}
+	# First a=rtpmap name; if DTMF-only first, take the next rtpmap
+	$var(c) = $(rb{re.subst,/.*?a=rtpmap:[0-9]+ ([A-Za-z0-9\-\.\+]+).*/\1/si});
+	if ($var(c) == "telephone-event") {
+		$var(c) = $(rb{re.subst,/.*?a=rtpmap:[0-9]+ telephone-event[^\r\n]*[\r\n]+.*?a=rtpmap:[0-9]+ ([A-Za-z0-9\-\.\+]+).*/\1/si});
+	}
+	if ($var(c) != NULL && $(var(c){s.len}) > 0 && $(var(c){s.len}) < 40 && $var(c) != "telephone-event") {
+		$dlg_val(os_codec) = $var(c);
+		$acc_extra(codec) = $var(c);
+		xlog("L_INFO", "codec=$var(c) ci=$ci\n");
+	}
+}
+
 onreply_route[handle_reply] {
+	# Capture negotiated audio codec from answer SDP (ACC + CDR SIP trace)
+	route(capture_codec);
 	# WebRTC always needs answer rewrite even if portal media_policy was "direct"
 	# Prefer AVP (onreply_avp_mode=1) — dlg_val can miss on some early replies.
 	if ($avp(os_webrtc) == "1" || $dlg_val(os_webrtc) == "1") {
