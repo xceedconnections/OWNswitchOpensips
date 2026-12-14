@@ -34,6 +34,39 @@ final class SipCodecs
     ];
 
     /**
+     * Softswitch / VOS-style short label for SIP-trace chips.
+     * SDP stores PCMU/PCMA; operators usually say ulaw/alaw.
+     */
+    public const DISPLAY_SHORT = [
+        'PCMU' => 'ulaw',
+        'PCMA' => 'alaw',
+        'G729' => 'G729',
+        'G729A' => 'G729A',
+        'GSM' => 'GSM',
+        'G722' => 'G722',
+        'G723' => 'G723',
+        'G726' => 'G726',
+        'OPUS' => 'opus',
+        'iLBC' => 'iLBC',
+        'SPEEX' => 'speex',
+        'AMR' => 'AMR',
+        'AMR-WB' => 'AMR-WB',
+        'telephone-event' => 'telephone-event',
+    ];
+
+    /** VOS/Asterisk-style name for UI (ulaw, alaw, G729, …). */
+    public static function displayShort(?string $codec): string
+    {
+        $c = trim((string) $codec);
+        if ($c === '') {
+            return '';
+        }
+        $list = self::normalizeList($c);
+        $canon = $list[0] ?? strtoupper($c);
+        return self::DISPLAY_SHORT[$canon] ?? $canon;
+    }
+
+    /**
      * Default when Settings → Default codecs is empty.
      * Every catalogue code starting with G (incl. GSM) plus telephone-event (DTMF).
      */
