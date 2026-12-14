@@ -265,27 +265,12 @@ if ($user && in_array($user['role'] ?? '', ['customer_owner', 'customer_tech'], 
     } catch (\Throwable) {
         $navVersion = '';
     }
-    $canOpenVersion = is_array($user) && in_array((string) ($user['role'] ?? ''), ['super_admin', 'admin'], true);
     ?>
     <div class="os-sidebar-foot">
-        <?php if ($navVersion !== ''): ?>
-            <?php if ($canOpenVersion): ?>
-                <a class="os-sidebar-version" href="<?= e(url('/settings/version')) ?>" title="Installed version">
-                    <span class="os-sidebar-version-lbl">Version</span>
-                    <span class="os-sidebar-version-num os-mono"><?= e($navVersion) ?></span>
-                </a>
-            <?php else: ?>
-                <div class="os-sidebar-version" title="Installed version">
-                    <span class="os-sidebar-version-lbl">Version</span>
-                    <span class="os-sidebar-version-num os-mono"><?= e($navVersion) ?></span>
-                </div>
-            <?php endif; ?>
-        <?php else: ?>
-            <div class="os-sidebar-version" title="Installed version">
-                <span class="os-sidebar-version-lbl">Version</span>
-                <span class="os-sidebar-version-num os-mono">—</span>
-            </div>
-        <?php endif; ?>
+        <div class="os-sidebar-version" title="Installed version">
+            <span class="os-sidebar-version-lbl">Version</span>
+            <span class="os-sidebar-version-num os-mono"><?= e($navVersion !== '' ? $navVersion : '—') ?></span>
+        </div>
     </div>
 </aside>
 <div class="os-sidebar-backdrop" id="osSidebarBackdrop" hidden></div>

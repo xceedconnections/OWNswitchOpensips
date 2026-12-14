@@ -40,7 +40,7 @@ $spinner = static function (string $label): string {
         <div class="sub"><span data-h="ram_used_mb">—</span> / <span data-h="ram_total_mb">—</span> MB</div>
         <div class="os-host-meter" data-h-meter="ram_pct"><span style="width:0%"></span></div>
     </div>
-    <div class="os-kpi os-kpi--violet">
+    <div class="os-kpi os-kpi--green">
         <div class="lbl">Disk</div>
         <div class="val"><span data-h="disk_free_gb">—</span> GB</div>
         <div class="sub">free of <span data-h="disk_total_gb">—</span> GB (<span data-h="disk_pct">—</span>% used)</div>

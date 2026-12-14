@@ -111,7 +111,7 @@ if ($routeAttempts === 0) {
         <div class="val os-mono"><?= e(fmt_money((string) ($w['spend'] ?? '0'), 2)) ?></div>
         <div class="sub"><?= e(fmt_money((string) ($t['spend'] ?? '0'), 2)) ?> today</div>
     </div>
-    <div class="os-kpi os-kpi--violet">
+    <div class="os-kpi os-kpi--green">
         <div class="lbl">Users / SIP</div>
         <div class="val"><?= e(number_format((int) ($counts['customers'] ?? 0))) ?></div>
         <div class="sub"><?= e(number_format((int) ($counts['sip'] ?? 0))) ?> active SIP</div>

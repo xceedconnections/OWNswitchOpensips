@@ -242,10 +242,6 @@ a { text-decoration: none; color: inherit; }
   font-size: .72rem;
   line-height: 1.25;
 }
-a.os-sidebar-version:hover {
-  color: var(--os-sidebar-text-strong);
-  text-decoration: none;
-}
 .os-sidebar-version-lbl {
   text-transform: uppercase;
   letter-spacing: .06em;
