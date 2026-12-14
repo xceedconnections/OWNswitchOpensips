@@ -61,6 +61,32 @@
         sel.addEventListener('change', function () { if (sel.form) { sel.form.submit(); } });
     });
 
+    // List header column filters: Enter or short debounce → submit (keeps sort/dir).
+    (function () {
+        var timers = new WeakMap();
+        var submitForm = function (el) {
+            var form = el.form || (el.getAttribute('form') ? document.getElementById(el.getAttribute('form')) : null);
+            if (form) { form.submit(); }
+        };
+        document.querySelectorAll('[data-os-col-filter]').forEach(function (el) {
+            if (el.tagName === 'SELECT') {
+                el.addEventListener('change', function () { submitForm(el); });
+                return;
+            }
+            el.addEventListener('keydown', function (ev) {
+                if (ev.key === 'Enter') {
+                    ev.preventDefault();
+                    submitForm(el);
+                }
+            });
+            el.addEventListener('input', function () {
+                var prev = timers.get(el);
+                if (prev) { window.clearTimeout(prev); }
+                timers.set(el, window.setTimeout(function () { submitForm(el); }, 450));
+            });
+        });
+    })();
+
     // Tariff import: toggle CSV vs custom panes for increment + other fields (CSP-safe).
     document.querySelectorAll('form[data-tariff-import-map]').forEach(function (form) {
         var mode = form.querySelector('[data-inc-mode]');

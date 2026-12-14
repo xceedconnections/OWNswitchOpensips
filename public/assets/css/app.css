@@ -3951,6 +3951,89 @@ html[data-theme="dark"] .os-cx-rates-tg-link:focus {
 html[data-theme="dark"] .os-cx-pill--balance { color: #fff; }
 html[data-theme="dark"] .os-cx-btn-back { background: #e11d48; }
 
+/* List pages: Rates-tab typography + sticky header filters */
+.os-list-suite .os-table-scroll > .os-list-data-table,
+.os-list-suite .os-table-scroll > .os-table.os-list-data-table {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+.os-list-suite .os-list-data-table thead th {
+  font-size: .75rem !important;
+  font-weight: 600 !important;
+  letter-spacing: .02em !important;
+  text-transform: uppercase;
+  vertical-align: bottom;
+  padding: .35rem .65rem !important;
+  background: var(--os-thead) !important;
+  box-shadow: 0 1px 0 var(--os-line);
+}
+.os-list-suite .os-list-data-table tbody td {
+  font-size: .8rem;
+  padding: .35rem .65rem !important;
+  vertical-align: middle;
+}
+.os-list-suite .os-list-data-table .os-sort-link {
+  font-weight: 600;
+  font-size: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+}
+.os-list-suite .os-list-data-table thead tr.os-col-filters th {
+  position: sticky;
+  top: 1.85rem;
+  z-index: 3;
+  padding: .28rem .4rem !important;
+  background: var(--os-surface-2) !important;
+  box-shadow: 0 1px 0 var(--os-line);
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 400;
+  vertical-align: middle;
+}
+.os-list-suite .os-list-data-table thead tr.os-col-filters th.os-col-actions {
+  z-index: 5;
+  background: var(--os-surface-2) !important;
+}
+.os-col-filter-input {
+  width: 100%;
+  min-width: 4.25rem;
+  max-width: 12rem;
+  font-size: .72rem !important;
+  padding: .18rem .4rem !important;
+  line-height: 1.25;
+  border-radius: .35rem;
+}
+.os-list-suite .os-list-data-table thead tr.os-col-filters .form-select.os-col-filter-input {
+  padding-right: 1.5rem !important;
+}
+/* CDR table: match Rates compact font */
+.os-cdr-table thead th {
+  font-size: .75rem !important;
+  font-weight: 600 !important;
+  letter-spacing: .02em !important;
+  text-transform: uppercase;
+  padding: .35rem .55rem !important;
+  vertical-align: bottom;
+  background: var(--os-thead);
+}
+.os-cdr-table tbody td {
+  font-size: .8rem;
+  padding: .35rem .55rem !important;
+  vertical-align: middle;
+}
+.os-cdr-table .os-sort-link {
+  font-weight: 600;
+  font-size: inherit;
+}
+.os-cdr-table thead tr.os-col-filters th {
+  padding: .28rem .35rem !important;
+  background: var(--os-surface-2);
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 400;
+  vertical-align: middle;
+}
+
 /* Calls Online KPIs — compact mini boxes on phone (avoid tall 1-col scroll). */
 @media (max-width: 699.98px) {
   .os-calls-kpis {

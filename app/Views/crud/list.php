@@ -287,7 +287,7 @@ $bulkPrefixUpdate = !empty($bulkPrefixUpdate);
 $showBulk = ($bulkDelete || $bulkRateUpdate || $bulkPrefixUpdate) && $canWrite;
 $ownerFilter = $ownerFilter ?? null;
 ?>
-<form method="get" class="os-toolbar os-list-toolbar row g-2 align-items-end" action="<?= e(url($base)) ?>">
+<form method="get" class="os-toolbar os-list-toolbar row g-2 align-items-end" action="<?= e(url($base)) ?>" id="os-list-filters">
     <input type="hidden" name="sort" value="<?= e($sort) ?>">
     <input type="hidden" name="dir" value="<?= e($dir) ?>">
     <div class="col-12 col-md-4">
@@ -366,8 +366,18 @@ $ownerFilter = $ownerFilter ?? null;
         $sipLivePollUrl = is_string($sipLivePollUrl ?? null) ? (string) $sipLivePollUrl : '';
         $sipLiveEnabled = $sipLivePollUrl !== '' && ($base ?? '') === '/sip-users';
         ?>
+        <?php
+        $virtualListColumns = is_array($virtualListColumns ?? null) ? $virtualListColumns : ['presence', 'latency_ms', 'reg_status', 'trunks', 'shared_ips'];
+        $headerFilterCols = is_array($headerFilterCols ?? null) ? $headerFilterCols : [];
+        $headerFilterSet = array_fill_keys($headerFilterCols, true);
+        // Avoid duplicate names with toolbar selects (same GET form).
+        $toolbarFilterNames = ['status'];
+        if (is_array($ownerFilter) && !empty($ownerFilter['name'])) {
+            $toolbarFilterNames[] = (string) $ownerFilter['name'];
+        }
+        ?>
         <div class="os-table-scroll"<?= $sipLiveEnabled ? ' data-os-sip-live data-url="' . e($sipLivePollUrl) . '" data-interval="10000"' : '' ?>>
-            <table class="os-table">
+            <table class="os-table os-list-data-table">
                 <colgroup>
                     <?php if ($showBulk): ?><col style="width:2.25rem"><?php endif; ?>
                     <?php if (!$hideIdColumn): ?><col class="os-col-id"><?php endif; ?>
@@ -380,8 +390,47 @@ $ownerFilter = $ownerFilter ?? null;
                             <th scope="col"><input type="checkbox" class="form-check-input" id="os-bulk-all" aria-label="Select all"></th>
                         <?php endif; ?>
                         <?php if (!$hideIdColumn): ?><th scope="col" class="os-col-id"><?= sort_link($base, $query, 'id', 'ID', $sort, $dir) ?></th><?php endif; ?>
-                        <?php foreach ($cols as $c): ?><th scope="col"><?= sort_link($base, $query, (string) $c['name'], (string) $c['label'], $sort, $dir) ?></th><?php endforeach; ?>
+                        <?php foreach ($cols as $c):
+                            $cname = (string) ($c['name'] ?? '');
+                            $clabel = (string) ($c['label'] ?? $cname);
+                            if ($cname !== '' && !in_array($cname, $virtualListColumns, true) && empty($c['no_sort'])) {
+                                echo '<th scope="col">' . sort_link($base, $query, $cname, $clabel, $sort, $dir) . '</th>';
+                            } else {
+                                echo '<th scope="col">' . e($clabel) . '</th>';
+                            }
+                        endforeach; ?>
                         <th scope="col" class="os-col-actions">Actions</th>
+                    </tr>
+                    <tr class="os-col-filters">
+                        <?php if ($showBulk): ?><th class="os-col-filter" aria-hidden="true"></th><?php endif; ?>
+                        <?php if (!$hideIdColumn): ?>
+                            <th class="os-col-filter os-col-id">
+                                <?php if (!empty($headerFilterSet['id'])): ?>
+                                    <input type="search" class="form-control form-control-sm os-col-filter-input os-mono" name="id" form="os-list-filters" value="<?= e((string) ($filters['id'] ?? '')) ?>" placeholder="Filter" maxlength="20" data-os-col-filter aria-label="Filter ID">
+                                <?php endif; ?>
+                            </th>
+                        <?php endif; ?>
+                        <?php foreach ($cols as $c):
+                            $cname = (string) ($c['name'] ?? '');
+                            $clabel = (string) ($c['label'] ?? $cname);
+                            $canFilter = $cname !== '' && !empty($headerFilterSet[$cname]) && !in_array($cname, $toolbarFilterNames, true);
+                            ?>
+                            <th class="os-col-filter">
+                                <?php if ($canFilter): ?>
+                                    <?php if (($c['type'] ?? '') === 'select' && is_array($c['options'] ?? null)): ?>
+                                        <select class="form-select form-select-sm os-col-filter-input" name="<?= e($cname) ?>" form="os-list-filters" data-os-col-filter data-autosubmit aria-label="Filter <?= e($clabel) ?>">
+                                            <option value="">All</option>
+                                            <?php foreach ($c['options'] as $ok => $olabel): ?>
+                                                <option value="<?= e((string) $ok) ?>"<?= ((string) ($filters[$cname] ?? '') === (string) $ok) ? ' selected' : '' ?>><?= e((string) $olabel) ?></option>
+                                            <?php endforeach; ?>
+                                        </select>
+                                    <?php else: ?>
+                                        <input type="search" class="form-control form-control-sm os-col-filter-input" name="<?= e($cname) ?>" form="os-list-filters" value="<?= e((string) ($filters[$cname] ?? '')) ?>" placeholder="Filter" maxlength="100" data-os-col-filter aria-label="Filter <?= e($clabel) ?>">
+                                    <?php endif; ?>
+                                <?php endif; ?>
+                            </th>
+                        <?php endforeach; ?>
+                        <th class="os-col-filter os-col-actions" aria-hidden="true"></th>
                     </tr>
                 </thead>
                 <tbody>

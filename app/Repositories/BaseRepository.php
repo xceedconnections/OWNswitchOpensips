@@ -179,9 +179,15 @@ class BaseRepository
             if ($val === null || $val === '' || !in_array($col, $this->columns, true)) {
                 continue;
             }
-            $parts[] = "`{$col}` = ?";
             $isId = $col === 'id' || str_ends_with($col, '_id');
-            $params[] = $isId && ctype_digit((string) $val) ? (int) $val : (string) $val;
+            if ($isId) {
+                $parts[] = "`{$col}` = ?";
+                $params[] = ctype_digit((string) $val) ? (int) $val : (string) $val;
+                continue;
+            }
+            // Header / toolbar text filters: partial match (status & enums still work).
+            $parts[] = "CAST(`{$col}` AS CHAR) LIKE ?";
+            $params[] = '%' . \Ownswitch\Support\Sql::likeEscape((string) $val) . '%';
         }
         if ($search !== null && $search !== '' && $this->searchColumns !== []) {
             $like = '%' . \Ownswitch\Support\Sql::likeEscape($search) . '%';

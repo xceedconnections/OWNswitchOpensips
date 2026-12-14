@@ -164,7 +164,7 @@ if ($laterCdr && $periodLabel === '') {
             <?php if ($canDelete): ?><th style="width:2rem"><input type="checkbox" id="cdr-check-all" aria-label="Select all"></th><?php endif; ?>
             <th class="text-center" style="width:3rem" title="SIP trace">Trace</th>
             <th><?= sort_link($listBase, $sortQuery, 'setup_at', 'Time (' . user_timezone() . ')', $sort, $dir) ?></th>
-            <?php if ($customers): ?><th>Customer</th><?php endif; ?>
+            <?php if ($customers): ?><th><?= sort_link($listBase, $sortQuery, 'customer_id', 'Customer', $sort, $dir) ?></th><?php endif; ?>
             <th>SIP</th><?php if ($staff): ?><th>Dir</th><?php endif; ?>
             <th><?= sort_link($listBase, $sortQuery, 'src', 'CallerID', $sort, $dir) ?></th>
             <th>PP</th>

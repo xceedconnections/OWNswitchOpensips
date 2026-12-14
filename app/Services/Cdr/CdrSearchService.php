@@ -15,7 +15,7 @@ use PDO;
 /** Tenant-scoped, injection-safe CDR search with CSV export. */
 final class CdrSearchService
 {
-    public const SORTABLE = ['id', 'setup_at', 'duration_actual', 'customer_charge', 'carrier_cost', 'disposition', 'dst_normalized', 'src'];
+    public const SORTABLE = ['id', 'setup_at', 'duration_actual', 'customer_charge', 'carrier_cost', 'disposition', 'dst_normalized', 'src', 'customer_id'];
     /** Classic ACC dispositions stored on cdrs.disposition. */
     public const DISPOSITIONS = ['ANSWERED', 'NO_ANSWER', 'BUSY', 'FAILED', 'CANCELLED'];
     /**

@@ -68,20 +68,43 @@ abstract class CrudController extends BaseController
         return ['hideIdColumn' => true];
     }
 
+    /** Virtual / enriched list columns that are not DB-filterable or sortable. */
+    protected function virtualListColumns(): array
+    {
+        return ['presence', 'latency_ms', 'reg_status', 'trunks', 'shared_ips'];
+    }
+
     public function index(Request $r, array $p = []): Response
     {
-        $filters = [];
-        foreach ($this->filterColumns() as $c) {
-            $v = $r->query($c);
-            if (is_string($v) && $v !== '') {
-                $filters[$c] = $v;
-            }
-        }
         $q = is_string($r->query('q')) ? trim((string) $r->query('q')) : '';
         $sort = is_string($r->query('sort')) ? (string) $r->query('sort') : $this->defaultSort;
         $dir = is_string($r->query('dir')) ? (string) $r->query('dir') : 'desc';
         try {
             $fields = $this->fields($r);
+            $virtual = $this->virtualListColumns();
+            $headerFilterCols = ['id'];
+            foreach ($fields as $f) {
+                if (empty($f['list'])) {
+                    continue;
+                }
+                $name = (string) ($f['name'] ?? '');
+                if ($name === '' || in_array($name, $virtual, true) || !empty($f['no_filter'])) {
+                    continue;
+                }
+                $headerFilterCols[] = $name;
+            }
+            $allowedFilters = array_values(array_unique(array_merge($this->filterColumns(), $headerFilterCols)));
+            $filters = [];
+            foreach ($allowedFilters as $c) {
+                $v = $r->query($c);
+                if (is_string($v) && trim($v) !== '') {
+                    $filters[$c] = trim($v);
+                }
+            }
+            // Sorting virtual columns falls back to id in the repository whitelist.
+            if (in_array($sort, $virtual, true)) {
+                $sort = $this->defaultSort;
+            }
             $res = $this->repo()->paginate(
                 $this->scope($r), $filters, (int) $r->query('page', 1), 25,
                 $sort, $dir, $q
@@ -105,6 +128,8 @@ abstract class CrudController extends BaseController
             'title' => $this->plural, 'base' => $this->base, 'singular' => $this->singular, 'plural' => $this->plural,
             'fields' => $fields, 'result' => $res, 'q' => $q, 'filters' => $filters, 'canWrite' => $this->canWrite($r),
             'emptyHint' => $this->emptyHint, 'query' => $query, 'sort' => $query['sort'], 'dir' => $query['dir'],
+            'headerFilterCols' => $headerFilterCols,
+            'virtualListColumns' => $virtual,
         ] + $extra);
     }
 
