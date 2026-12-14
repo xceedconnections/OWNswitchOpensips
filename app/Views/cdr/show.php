@@ -66,7 +66,9 @@ if ($showCost) {
         'Connection fee' => $cdr['customer_connect_fee'], 'Charge (total)' => $cdr['customer_charge'] . ' ' . $cdr['currency'],
         'Rate plan version' => $cdr['customer_rate_plan_version_id'], 'Rating source' => $cdr['rating_source'], 'Settlement' => $cdr['settlement_status'],
         'Media policy (requested / actual)' => ($cdr['media_policy_requested'] ?? '-') . ' / ' . ($cdr['media_policy_actual'] ?? '-'),
-        'Codec' => trim((string) ($cdr['codec'] ?? '')) !== '' ? (string) $cdr['codec'] : '—',
+        'Codec' => trim((string) ($cdr['codec'] ?? '')) !== ''
+            ? \Ownswitch\Support\SipCodecs::displayShort((string) $cdr['codec'])
+            : '—',
         'Recording' => $cdr['recording_status'],
     ];
 } else {
@@ -90,7 +92,9 @@ if ($showCost) {
         'Additional time (sec)' => $cdr['customer_additional_time'] ?? '0',
         'Connection fee' => $cdr['customer_connect_fee'], 'Charge (total)' => $cdr['customer_charge'] . ' ' . $cdr['currency'],
         'Rate plan version' => $cdr['customer_rate_plan_version_id'], 'Rating source' => $cdr['rating_source'], 'Settlement' => $cdr['settlement_status'],
-        'Codec' => trim((string) ($cdr['codec'] ?? '')) !== '' ? (string) $cdr['codec'] : '—',
+        'Codec' => trim((string) ($cdr['codec'] ?? '')) !== ''
+            ? \Ownswitch\Support\SipCodecs::displayShort((string) $cdr['codec'])
+            : '—',
         'Recording' => $cdr['recording_status'],
     ];
 }
@@ -165,8 +169,13 @@ if (($usedCodec === null || $usedCodec === '') && !empty($sipTraceView['codec'])
     $usedCodec = $sipTraceView['codec'];
 }
 $usedCodecLabel = '';
+$usedCodecDisplay = '';
 if ($usedCodec !== null && $usedCodec !== '') {
     $usedCodecLabel = (string) ($sipTraceView['codec_label'] ?? $usedCodec);
+    $usedCodecDisplay = \Ownswitch\Support\SipCodecs::displayShort((string) $usedCodec);
+    if ($usedCodecDisplay === '') {
+        $usedCodecDisplay = (string) $usedCodec;
+    }
 }
 if ($sipTrace !== '' || $legs !== [] || $showDelayMetrics || $usedCodec || $vendorDial !== ''):
 ?>
@@ -176,11 +185,13 @@ if ($sipTrace !== '' || $legs !== [] || $showDelayMetrics || $usedCodec || $vend
             <div class="os-siptrace-title"><i class="bi bi-diagram-3" aria-hidden="true"></i> SIP trace</div>
             <p class="os-siptrace-sub mb-0">Call signalling summary, codec, and trunk attempts</p>
         </div>
-        <div class="os-siptrace-codec" title="Negotiated audio codec">
+        <div class="os-siptrace-codec" title="Negotiated audio codec from answer SDP (PCMU=ulaw, PCMA=alaw)">
             <span class="os-siptrace-codec-lbl">Codec used</span>
-            <strong class="os-siptrace-codec-val os-mono"><?= e($usedCodec !== null && $usedCodec !== '' ? (string) $usedCodec : '—') ?></strong>
-            <?php if ($usedCodec !== null && $usedCodec !== '' && $usedCodecLabel !== '' && $usedCodecLabel !== $usedCodec): ?>
+            <strong class="os-siptrace-codec-val os-mono"><?= e($usedCodecDisplay !== '' ? $usedCodecDisplay : '—') ?></strong>
+            <?php if ($usedCodecDisplay !== '' && $usedCodecLabel !== '' && $usedCodecLabel !== $usedCodecDisplay && $usedCodecLabel !== $usedCodec): ?>
                 <span class="os-siptrace-codec-desc"><?= e($usedCodecLabel) ?></span>
+            <?php elseif ($usedCodecDisplay !== '' && strcasecmp($usedCodecDisplay, (string) $usedCodec) !== 0): ?>
+                <span class="os-siptrace-codec-desc"><?= e((string) $usedCodec) ?></span>
             <?php endif; ?>
         </div>
     </div>
@@ -199,9 +210,9 @@ if ($sipTrace !== '' || $legs !== [] || $showDelayMetrics || $usedCodec || $vend
             <span class="k">Sent to vendor</span>
             <span class="v os-mono"><?= e($vendorDial !== '' ? $vendorDial : '—') ?></span>
         </div>
-        <div class="os-siptrace-chip">
+        <div class="os-siptrace-chip" title="Negotiated from answer SDP — PCMU=ulaw, PCMA=alaw">
             <span class="k">Codec used</span>
-            <span class="v os-mono"><?= e($usedCodec !== null && $usedCodec !== '' ? (string) $usedCodec : '—') ?></span>
+            <span class="v os-mono"><?= e($usedCodecDisplay !== '' ? $usedCodecDisplay : '—') ?></span>
         </div>
         <div class="os-siptrace-chip">
             <span class="k">Dialled</span>
