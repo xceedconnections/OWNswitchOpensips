@@ -92,7 +92,9 @@ if ($showCost) {
         'Additional time (sec)' => $cdr['customer_additional_time'] ?? '0',
         'Connection fee' => $cdr['customer_connect_fee'], 'Charge (total)' => $cdr['customer_charge'] . ' ' . $cdr['currency'],
         'Rate plan version' => $cdr['customer_rate_plan_version_id'], 'Rating source' => $cdr['rating_source'], 'Settlement' => $cdr['settlement_status'],
-        'Codec' => trim((string) ($cdr['codec'] ?? '')) !== '' ? (string) $cdr['codec'] : '—',
+        'Codec' => trim((string) ($cdr['codec'] ?? '')) !== ''
+            ? \Ownswitch\Support\SipCodecs::displayShort((string) $cdr['codec'])
+            : '—',
         'Recording' => $cdr['recording_status'],
     ];
 }
