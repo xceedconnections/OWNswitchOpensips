@@ -3784,6 +3784,28 @@ html[data-theme="dark"] .os-user-stats-calls .os-table thead th {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* Linked trunk group on Rates tab — green cue that it opens the TG editor */
+.os-cx-rates-tg-link {
+  color: #147a52;
+  font-weight: 600;
+  text-decoration: none;
+  border-bottom: 1px solid color-mix(in srgb, #19a463 55%, transparent);
+}
+.os-cx-rates-tg-link:hover,
+.os-cx-rates-tg-link:focus {
+  color: #0f5c3d;
+  border-bottom-color: #147a52;
+  text-decoration: none;
+}
+html[data-theme="dark"] .os-cx-rates-tg-link {
+  color: #4ade80;
+  border-bottom-color: color-mix(in srgb, #4ade80 50%, transparent);
+}
+html[data-theme="dark"] .os-cx-rates-tg-link:hover,
+html[data-theme="dark"] .os-cx-rates-tg-link:focus {
+  color: #86efac;
+  border-bottom-color: #4ade80;
+}
 .os-cx-table-foot {
   padding: .45rem .85rem;
   font-size: .78rem;

@@ -250,7 +250,7 @@ if ($tabQ !== '' && in_array($tabQ, $tabIds, true)) {
                                                     $tgEditUrl = url('/trunk-groups/' . $tgId . '/edit?' . http_build_query([
                                                         'return_to' => '/users/' . $cid . '/edit?tab=rates',
                                                     ]));
-                                                    echo '<a href="' . e($tgEditUrl) . '" title="Edit trunk group">' . e($tg) . '</a>';
+                                                    echo '<a class="os-cx-rates-tg-link" href="' . e($tgEditUrl) . '" title="Open trunk group (linked)">' . e($tg) . '</a>';
                                                 } elseif ($tg !== '') {
                                                     echo e($tg);
                                                 } else {
