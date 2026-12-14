@@ -23,7 +23,7 @@ final class CdrRepository extends BaseRepository
         'customer_rate_plan_version_id', 'carrier_tariff_version_id', 'sip_response', 'disposition',
         'direction', 'hangup_initiator', 'hangup_cause', 'failure_reason', 'sip_trace',
         'source_ip', 'media_ip',
-        'media_policy_requested', 'media_policy_actual', 'recording_status', 'fraud_status', 'fraud_event_id',
+        'media_policy_requested', 'media_policy_actual', 'codec', 'recording_status', 'fraud_status', 'fraud_event_id',
         'settlement_status', 'rating_source', 'rated_at', 'rating_discrepancy', 'cgrates_cost', 'currency', 'is_demo',
     ];
 
@@ -34,6 +34,24 @@ final class CdrRepository extends BaseRepository
         $this->ensurePlanPrefixColumn();
         $this->ensureIntraInterColumns();
         $this->ensureDurationMsColumns();
+        $this->ensureCodecColumn();
+    }
+
+    private function ensureCodecColumn(): void
+    {
+        static $done = false;
+        if ($done) {
+            return;
+        }
+        $done = true;
+        try {
+            $this->pdo->query('SELECT codec FROM cdrs LIMIT 0');
+        } catch (\Throwable) {
+            try {
+                $this->pdo->exec('ALTER TABLE cdrs ADD COLUMN codec VARCHAR(64) NULL AFTER media_policy_actual');
+            } catch (\Throwable) {
+            }
+        }
     }
 
     private function ensureDurationMsColumns(): void

@@ -95,6 +95,7 @@ final class CdrIngestService
             'source_ip' => $d['source_ip'] ?? null,
             'media_ip' => $this->resolveMediaIp($d),
             'media_policy_requested' => $d['media_policy_requested'], 'media_policy_actual' => $d['media_policy_actual'],
+            'codec' => $d['codec'] ?? null,
             'recording_status' => $d['recording_status'], 'settlement_status' => $customer === null ? 'unattributed' : 'no_charge',
             'currency' => $customer['currency'] ?? null, 'is_demo' => 0,
         ];
@@ -196,11 +197,12 @@ final class CdrIngestService
             $row['carrier_id'] = $this->carrierOfTrunk($d['carrier_trunk_id']);
         }
 
-        // Always stamp Delay BYE / MCD / hold on sip_trace (including 0s → not applied).
+        // Always stamp Delay BYE / MCD / Codec on sip_trace (including 0s → not applied).
         $row['sip_trace'] = $this->annotateSipTrace(
             isset($row['sip_trace']) ? (string) $row['sip_trace'] : ($d['sip_trace'] ?? null),
             $duration,
-            $d['carrier_trunk_id'] ?? null
+            $d['carrier_trunk_id'] ?? null,
+            isset($row['codec']) ? (string) $row['codec'] : ($d['codec'] ?? null)
         );
 
         // Persist CDR + ledger atomically so a crash can never leave a charge without a CDR (or vice versa).
@@ -335,6 +337,7 @@ final class CdrIngestService
             'cgrates_cost' => ($cg === null || $cg === '') ? null : RatingService::round((string) $cg, 6),
             'media_policy_requested' => $str($raw['media_policy_requested'] ?? null, 16),
             'media_policy_actual' => $str($raw['media_policy_actual'] ?? null, 16),
+            'codec' => self::normalizeCodecField($raw['codec'] ?? null),
             'recording_status' => $str($raw['recording_status'] ?? null, 16),
             'direction' => $str($raw['direction'] ?? null, 16),
             'hangup_initiator' => $str($raw['hangup_initiator'] ?? null, 32),
@@ -343,6 +346,12 @@ final class CdrIngestService
             'plan_prefix' => (($pp = preg_replace('/\D+/', '', (string) ($raw['plan_prefix'] ?? ''))) !== null && $pp !== '')
                 ? mb_substr($pp, 0, 32) : '',
         ], []];
+    }
+
+    private static function normalizeCodecField(mixed $raw): ?string
+    {
+        $c = \Ownswitch\Support\SipTracePresenter::normalizeCodec(is_scalar($raw) ? (string) $raw : null);
+        return $c !== null && $c !== '' ? mb_substr($c, 0, 64) : null;
     }
 
     /**
@@ -482,38 +491,46 @@ final class CdrIngestService
         return DelayedBye::carrierDuration($actual, $mcd, $extra, true);
     }
 
-    /** Merge Delay BYE / MCD annotation into sip_trace for CDR detail. */
-    private function annotateSipTrace(?string $trace, int $actual, ?int $trunkId): ?string
+    /** Merge Delay BYE / MCD / Codec annotation into sip_trace for CDR detail. */
+    private function annotateSipTrace(?string $trace, int $actual, ?int $trunkId, ?string $codec = null): ?string
     {
         $base = trim((string) $trace);
-        if ($trunkId === null || $trunkId <= 0) {
-            return $base !== '' ? $base : null;
-        }
-        // Drop prior delay annotation lines so corrected gate (feature off → not applied) wins.
+        // Drop prior annotation lines so corrected values win.
         $base = trim((string) preg_replace(
-            '/(?:^|\n)(?:Delay BYE|Delay MCD|Hold added|Delay applied|Buy uses hold):[^\n]*/i',
+            '/(?:^|\n)(?:Delay BYE|Delay MCD|Hold added|Delay applied|Buy uses hold|Codec|Vendor dial):[^\n]*/i',
             '',
             $base
         ));
-        try {
-            DelayedBye::ensureColumns($this->pdo);
-            $st = $this->pdo->prepare(
-                'SELECT delayed_bye, delayed_bye_mcd, delayed_bye_count_buying
-                 FROM carrier_trunks WHERE id = ? LIMIT 1'
-            );
-            $st->execute([$trunkId]);
-            $row = $st->fetch(PDO::FETCH_ASSOC);
-        } catch (\Throwable) {
+        $notes = [];
+        $codecNorm = self::normalizeCodecField($codec);
+        if ($codecNorm === null && $base !== '') {
+            $codecNorm = \Ownswitch\Support\SipTracePresenter::codecFromSdp($base);
+        }
+        if ($codecNorm !== null) {
+            $notes[] = 'Codec: ' . $codecNorm;
+        }
+        if ($trunkId !== null && $trunkId > 0) {
+            try {
+                DelayedBye::ensureColumns($this->pdo);
+                $st = $this->pdo->prepare(
+                    'SELECT delayed_bye, delayed_bye_mcd, delayed_bye_count_buying
+                     FROM carrier_trunks WHERE id = ? LIMIT 1'
+                );
+                $st->execute([$trunkId]);
+                $trow = $st->fetch(PDO::FETCH_ASSOC);
+                if (is_array($trow)) {
+                    $extra = DelayedBye::clampSeconds($trow['delayed_bye'] ?? 0);
+                    $mcd = DelayedBye::clampSeconds($trow['delayed_bye_mcd'] ?? 0);
+                    $countBuying = (int) ($trow['delayed_bye_count_buying'] ?? 0) === 1;
+                    $notes[] = DelayedBye::traceAnnotation($actual, $mcd, $extra, $countBuying);
+                }
+            } catch (\Throwable) {
+            }
+        }
+        if ($notes === []) {
             return $base !== '' ? $base : null;
         }
-        if (!is_array($row)) {
-            return $base !== '' ? $base : null;
-        }
-        $extra = DelayedBye::clampSeconds($row['delayed_bye'] ?? 0);
-        $mcd = DelayedBye::clampSeconds($row['delayed_bye_mcd'] ?? 0);
-        $countBuying = (int) ($row['delayed_bye_count_buying'] ?? 0) === 1;
-        // Always annotate (including 0s) so SIP trace shows applied or not.
-        $note = DelayedBye::traceAnnotation($actual, $mcd, $extra, $countBuying);
+        $note = implode("\n", $notes);
         if ($base === '') {
             return $note;
         }

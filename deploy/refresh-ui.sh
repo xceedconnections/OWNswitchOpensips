@@ -28,7 +28,11 @@ if [[ ! -d "$SRC/.git" ]]; then
 else
   echo "Pulling $BRANCH…"
   git -C "$SRC" fetch origin "$BRANCH"
-  git -C "$SRC" checkout "$BRANCH"
+  # Hot-patches / interrupted edits must not block Version → Update now.
+  # Discard local tracked + untracked files, then force onto origin/$BRANCH.
+  git -C "$SRC" reset --hard HEAD >/dev/null 2>&1 || true
+  git -C "$SRC" clean -fd
+  git -C "$SRC" checkout -f -B "$BRANCH" "origin/$BRANCH"
   git -C "$SRC" reset --hard "origin/$BRANCH"
 fi
 

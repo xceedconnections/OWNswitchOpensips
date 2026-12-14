@@ -35,12 +35,41 @@ final class LiveDialogStatsService
                 if ($n['callid'] === '') {
                     continue;
                 }
+                // ViciDial / IP AUTH: From/os_src is often CallerID digits — map signalling IP → SIP user
+                $sip = trim((string) ($n['sip_user'] ?? ''));
+                if ($sip === '' || preg_match('/^[+]?[0-9]{8,30}$/', $sip)) {
+                    $ip = self::callerSignallingIp($d);
+                    if ($ip !== null) {
+                        $byIp = $prov->usernameBySourceIp($ip);
+                        if ($byIp !== null && $byIp !== '') {
+                            $n['sip_user'] = $byIp;
+                        }
+                    }
+                }
                 $out[] = $n;
             }
             return ['dialogs' => $out, 'error' => null];
         } catch (\Throwable $e) {
             return ['dialogs' => [], 'error' => 'Failed to query live dialogs: ' . $e->getMessage()];
         }
+    }
+
+    /** @param array<string,mixed> $d */
+    private static function callerSignallingIp(array $d): ?string
+    {
+        foreach ([
+            'caller_contact', 'caller_bind_addr', 'contact', 'from_contact',
+            'leg1_contact', 'caller_socket', 'from_sock', 'bind_addr',
+        ] as $k) {
+            $v = $d[$k] ?? null;
+            if (!is_string($v) || $v === '') {
+                continue;
+            }
+            if (preg_match('#(\d{1,3}(?:\.\d{1,3}){3})#', $v, $m) && filter_var($m[1], FILTER_VALIDATE_IP)) {
+                return $m[1];
+            }
+        }
+        return null;
     }
 
     /**

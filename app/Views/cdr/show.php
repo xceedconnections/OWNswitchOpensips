@@ -65,7 +65,9 @@ if ($showCost) {
         'Additional time (sec)' => $cdr['customer_additional_time'] ?? '0',
         'Connection fee' => $cdr['customer_connect_fee'], 'Charge (total)' => $cdr['customer_charge'] . ' ' . $cdr['currency'],
         'Rate plan version' => $cdr['customer_rate_plan_version_id'], 'Rating source' => $cdr['rating_source'], 'Settlement' => $cdr['settlement_status'],
-        'Media policy (requested / actual)' => ($cdr['media_policy_requested'] ?? '-') . ' / ' . ($cdr['media_policy_actual'] ?? '-'), 'Recording' => $cdr['recording_status'],
+        'Media policy (requested / actual)' => ($cdr['media_policy_requested'] ?? '-') . ' / ' . ($cdr['media_policy_actual'] ?? '-'),
+        'Codec' => trim((string) ($cdr['codec'] ?? '')) !== '' ? (string) $cdr['codec'] : '—',
+        'Recording' => $cdr['recording_status'],
     ];
 } else {
     $rows = [
@@ -88,6 +90,7 @@ if ($showCost) {
         'Additional time (sec)' => $cdr['customer_additional_time'] ?? '0',
         'Connection fee' => $cdr['customer_connect_fee'], 'Charge (total)' => $cdr['customer_charge'] . ' ' . $cdr['currency'],
         'Rate plan version' => $cdr['customer_rate_plan_version_id'], 'Rating source' => $cdr['rating_source'], 'Settlement' => $cdr['settlement_status'],
+        'Codec' => trim((string) ($cdr['codec'] ?? '')) !== '' ? (string) $cdr['codec'] : '—',
         'Recording' => $cdr['recording_status'],
     ];
 }
@@ -152,100 +155,200 @@ if ($showCost) {
 } else {
     $showDelayMetrics = false;
 }
-if ($sipTrace !== '' || $legs !== [] || $showDelayMetrics):
+$sipTraceView = is_array($sipTraceView ?? null) ? $sipTraceView : \Ownswitch\Support\SipTracePresenter::present($sipTrace, isset($cdr['codec']) ? (string) $cdr['codec'] : null);
+$vendorDial = trim((string) ($vendorDial ?? ''));
+$usedCodec = isset($usedCodec) ? $usedCodec : ($sipTraceView['codec'] ?? null);
+if (($usedCodec === null || $usedCodec === '') && trim((string) ($cdr['codec'] ?? '')) !== '') {
+    $usedCodec = \Ownswitch\Support\SipTracePresenter::normalizeCodec((string) $cdr['codec']);
+}
+if (($usedCodec === null || $usedCodec === '') && !empty($sipTraceView['codec'])) {
+    $usedCodec = $sipTraceView['codec'];
+}
+$usedCodecLabel = '';
+if ($usedCodec !== null && $usedCodec !== '') {
+    $usedCodecLabel = (string) ($sipTraceView['codec_label'] ?? $usedCodec);
+}
+if ($sipTrace !== '' || $legs !== [] || $showDelayMetrics || $usedCodec || $vendorDial !== ''):
 ?>
-<div class="os-panel col-12 overflow-hidden mt-3" id="sip-trace">
-    <div class="px-3 py-2 border-bottom fw-semibold"><i class="bi bi-diagram-3 me-1"></i>SIP trace</div>
+<div class="os-panel os-siptrace col-12 overflow-hidden mt-3" id="sip-trace">
+    <div class="os-siptrace-head">
+        <div class="os-siptrace-head-main">
+            <div class="os-siptrace-title"><i class="bi bi-diagram-3" aria-hidden="true"></i> SIP trace</div>
+            <p class="os-siptrace-sub mb-0">Call signalling summary, codec, and trunk attempts</p>
+        </div>
+        <div class="os-siptrace-codec" title="Negotiated audio codec">
+            <span class="os-siptrace-codec-lbl">Codec used</span>
+            <strong class="os-siptrace-codec-val os-mono"><?= e($usedCodec !== null && $usedCodec !== '' ? (string) $usedCodec : '—') ?></strong>
+            <?php if ($usedCodec !== null && $usedCodec !== '' && $usedCodecLabel !== '' && $usedCodecLabel !== $usedCodec): ?>
+                <span class="os-siptrace-codec-desc"><?= e($usedCodecLabel) ?></span>
+            <?php endif; ?>
+        </div>
+    </div>
+
     <?php
     $capWhy = trim((string) ($cdr['failure_reason'] ?? ''));
     if (\Ownswitch\Support\CapBlockNote::isTrunk($capWhy)):
     ?>
-        <div class="px-3 py-2 border-bottom text-danger fw-semibold">Vendor error: <?= e($capWhy) ?></div>
+        <div class="os-siptrace-alert is-danger">Vendor error: <?= e($capWhy) ?></div>
     <?php elseif (\Ownswitch\Support\CapBlockNote::isUser($capWhy)): ?>
-        <div class="px-3 py-2 border-bottom text-danger fw-semibold"><?= e($capWhy) ?></div>
+        <div class="os-siptrace-alert is-danger"><?= e($capWhy) ?></div>
     <?php endif; ?>
-    <?php if ($showDelayMetrics && is_array($delaySummary)): ?>
-        <div class="px-3 py-2 border-bottom small">
-            <div class="d-flex flex-wrap gap-3 align-items-baseline mb-1">
-                <span><span class="text-muted">Delay BYE</span> <span class="os-mono"><?= e((string) $delaySummary['delay_bye']) ?>s</span></span>
-                <span><span class="text-muted">Delay MCD</span> <span class="os-mono"><?= e((string) $delaySummary['delay_mcd']) ?>s</span></span>
-                <span><span class="text-muted">Applied</span> <span class="os-mono"><?= $delaySummary['applied'] ? 'yes' : 'no' ?></span></span>
+
+    <div class="os-siptrace-chips">
+        <div class="os-siptrace-chip os-siptrace-chip--wide" title="Request-URI user sent to the carrier trunk (after strip/add prefix)">
+            <span class="k">Sent to vendor</span>
+            <span class="v os-mono"><?= e($vendorDial !== '' ? $vendorDial : '—') ?></span>
+        </div>
+        <div class="os-siptrace-chip">
+            <span class="k">Codec used</span>
+            <span class="v os-mono"><?= e($usedCodec !== null && $usedCodec !== '' ? (string) $usedCodec : '—') ?></span>
+        </div>
+        <div class="os-siptrace-chip">
+            <span class="k">Dialled</span>
+            <span class="v os-mono"><?= e(trim((string) ($cdr['dst_normalized'] ?? $cdr['dst_raw'] ?? '')) !== '' ? (string) ($cdr['dst_normalized'] ?? $cdr['dst_raw']) : '—') ?></span>
+        </div>
+        <div class="os-siptrace-chip">
+            <span class="k">Media</span>
+            <span class="v"><?= e($mediaPolicy !== '' ? $mediaPolicy : '—') ?></span>
+        </div>
+        <div class="os-siptrace-chip">
+            <span class="k">Media IP</span>
+            <span class="v os-mono"><?= e($mediaIp !== '' ? $mediaIp : '—') ?></span>
+        </div>
+        <?php if ($showDelayMetrics && is_array($delaySummary)): ?>
+            <div class="os-siptrace-chip">
+                <span class="k">Delay BYE</span>
+                <span class="v os-mono"><?= e((string) $delaySummary['delay_bye']) ?>s</span>
             </div>
-            <div class="d-flex flex-wrap gap-3 align-items-baseline text-muted">
-                <span>Actual talk <span class="os-mono text-body"><?= e((string) $delaySummary['actual']) ?>s</span></span>
-                <span>Hold added <span class="os-mono text-body"><?= e((string) $delaySummary['hold']) ?>s</span><?php
-                    if ($delaySummary['hold'] > 0):
+            <div class="os-siptrace-chip">
+                <span class="k">Delay MCD</span>
+                <span class="v os-mono"><?= e((string) $delaySummary['delay_mcd']) ?>s</span>
+            </div>
+            <div class="os-siptrace-chip">
+                <span class="k">Hold applied</span>
+                <span class="v os-mono"><?= !empty($delaySummary['applied']) ? 'yes' : 'no' ?></span>
+            </div>
+        <?php endif; ?>
+    </div>
+
+    <?php if ($showDelayMetrics && is_array($delaySummary)): ?>
+        <div class="os-siptrace-delay">
+            <div class="os-siptrace-delay-row">
+                <span>Actual talk <strong class="os-mono"><?= e((string) $delaySummary['actual']) ?>s</strong></span>
+                <span>Hold added <strong class="os-mono"><?= e((string) $delaySummary['hold']) ?>s</strong><?php
+                    if ((int) $delaySummary['hold'] > 0):
                         $parts = [];
-                        if ($delaySummary['mcd_hold'] > 0) {
-                            $parts[] = 'MCD ' . $delaySummary['mcd_hold'] . 's';
+                        if ((int) ($delaySummary['mcd_hold'] ?? 0) > 0) {
+                            $parts[] = 'MCD ' . (int) $delaySummary['mcd_hold'] . 's';
                         }
-                        if ($delaySummary['bye_hold'] > 0) {
-                            $parts[] = 'BYE ' . $delaySummary['bye_hold'] . 's';
+                        if ((int) ($delaySummary['bye_hold'] ?? 0) > 0) {
+                            $parts[] = 'BYE ' . (int) $delaySummary['bye_hold'] . 's';
                         }
                         if ($parts !== []):
-                            ?> <span class="os-mono">(<?= e(implode(' + ', $parts)) ?>)</span><?php
+                            ?> <span class="os-mono text-muted">(<?= e(implode(' + ', $parts)) ?>)</span><?php
                         endif;
                     endif;
                 ?></span>
-                <span>Carrier (delay) <span class="os-mono text-body"><?= e((string) $delaySummary['carrier_seconds']) ?>s</span></span>
-                <?php
-                    $buyConnected = !empty($delaySummary['buy_uses_hold'])
-                        ? (int) $delaySummary['carrier_seconds']
-                        : (int) $delaySummary['actual'];
-                    $buyBillable = isset($cdr['duration_billable_carrier']) ? (int) $cdr['duration_billable_carrier'] : null;
-                    $buyI = isset($cdr['carrier_initial']) ? (int) $cdr['carrier_initial'] : 0;
-                    $buyS = isset($cdr['carrier_subsequent']) ? (int) $cdr['carrier_subsequent'] : 0;
-                    $buyIs = ($buyI > 0 && $buyS > 0) ? ($buyI . '/' . $buyS) : '';
-                ?>
+                <span>Carrier (delay) <strong class="os-mono"><?= e((string) $delaySummary['carrier_seconds']) ?>s</strong></span>
+            </div>
+            <?php
+                $buyConnected = !empty($delaySummary['buy_uses_hold'])
+                    ? (int) $delaySummary['carrier_seconds']
+                    : (int) $delaySummary['actual'];
+                $buyBillable = isset($cdr['duration_billable_carrier']) ? (int) $cdr['duration_billable_carrier'] : null;
+                $buyI = isset($cdr['carrier_initial']) ? (int) $cdr['carrier_initial'] : 0;
+                $buyS = isset($cdr['carrier_subsequent']) ? (int) $cdr['carrier_subsequent'] : 0;
+                $buyIs = ($buyI > 0 && $buyS > 0) ? ($buyI . '/' . $buyS) : '';
+            ?>
+            <div class="os-siptrace-delay-note">
                 <?php if (!empty($delaySummary['buy_uses_hold'])): ?>
-                    <span class="text-body">Buy connected <span class="os-mono"><?= e((string) $buyConnected) ?>s</span><?php
-                        if ($buyBillable !== null):
-                            ?> → billable <span class="os-mono"><?= e((string) $buyBillable) ?>s</span><?php
-                        endif;
-                        if ($buyIs !== ''):
-                            ?> at <span class="os-mono"><?= e($buyIs) ?></span><?php
-                        endif;
-                    ?></span>
-                <?php elseif ($delaySummary['applied'] && empty($delaySummary['count_buying'])): ?>
-                    <span>Hold on SIP; buy uses actual (Count in Buying off)<?php
-                        if ($buyBillable !== null && $buyIs !== ''):
-                            ?> — billable <span class="os-mono"><?= e((string) $buyBillable) ?>s</span> at <span class="os-mono"><?= e($buyIs) ?></span><?php
-                        endif;
-                    ?></span>
+                    Buy connected <span class="os-mono"><?= e((string) $buyConnected) ?>s</span><?php
+                        if ($buyBillable !== null): ?> → billable <span class="os-mono"><?= e((string) $buyBillable) ?>s</span><?php endif;
+                        if ($buyIs !== ''): ?> at <span class="os-mono"><?= e($buyIs) ?></span><?php endif; ?>
+                <?php elseif (!empty($delaySummary['applied']) && empty($delaySummary['count_buying'])): ?>
+                    Hold on SIP; buy uses actual (Count in Buying off)<?php
+                        if ($buyBillable !== null && $buyIs !== ''): ?> — billable <span class="os-mono"><?= e((string) $buyBillable) ?>s</span> at <span class="os-mono"><?= e($buyIs) ?></span><?php endif; ?>
                 <?php else: ?>
-                    <span>Buy uses actual talk<?php
-                        if ($buyBillable !== null && $buyIs !== ''):
-                            ?> — billable <span class="os-mono"><?= e((string) $buyBillable) ?>s</span> at <span class="os-mono"><?= e($buyIs) ?></span><?php
-                        endif;
-                    ?></span>
+                    Buy uses actual talk<?php
+                        if ($buyBillable !== null && $buyIs !== ''): ?> — billable <span class="os-mono"><?= e((string) $buyBillable) ?>s</span> at <span class="os-mono"><?= e($buyIs) ?></span><?php endif; ?>
                 <?php endif; ?>
             </div>
         </div>
     <?php endif; ?>
-    <?php if ($sipTrace !== ''): ?>
-        <pre class="mb-0 px-3 py-2 small os-mono" style="white-space:pre-wrap;max-height:28rem;overflow:auto"><?= e($sipTrace) ?></pre>
-    <?php endif; ?>
+
     <?php if ($legs !== []): ?>
-    <table class="table table-sm mb-0 os-table">
-        <thead><tr><th>#</th><th>Trunk</th><?php if ($showCost): ?><th>Code</th><?php endif; ?><th>Disposition</th><th>Reason</th><?php if ($showCost): ?><th>Media</th><?php endif; ?></tr></thead>
-        <tbody>
-        <?php foreach ($legs as $leg): ?>
-            <tr>
-                <td class="os-mono"><?= e((string) ($leg['attempt_no'] ?? '')) ?></td>
-                <td><?= e($leg['trunk_name'] ?? ('#' . ($leg['carrier_trunk_id'] ?? '—'))) ?></td>
-                <?php
+        <div class="os-siptrace-section">
+            <div class="os-siptrace-section-title">Trunk attempts</div>
+            <div class="os-siptrace-legs">
+                <?php foreach ($legs as $leg):
                     $legWhy = trim((string) ($leg['sip_reason'] ?? ''));
                     $legCap = \Ownswitch\Support\CapBlockNote::code($legWhy);
                     $legIsCap = ($leg['disposition'] ?? '') === 'CAP' || $legCap !== null;
-                ?>
-                <?php if ($showCost): ?><td><?= e($legIsCap ? ($legCap ?? 'TCAP') : ($leg['sip_code_label'] ?? (string) ($leg['sip_code'] ?? '—'))) ?></td><?php endif; ?>
-                <td><?= e($legIsCap ? 'CAP' : (string) ($leg['disposition'] ?? '—')) ?></td>
-                <td class="small text-muted"><?= e((string) ($leg['sip_reason'] ?? '')) ?></td>
-                <?php if ($showCost): ?><td class="os-mono small"><?= e($mediaIp) ?></td><?php endif; ?>
-            </tr>
-        <?php endforeach; ?>
-        </tbody>
-    </table>
+                    $disp = $legIsCap ? 'CAP' : (string) ($leg['disposition'] ?? '—');
+                    $codeShow = $legIsCap ? ($legCap ?? 'TCAP') : ($leg['sip_code_label'] ?? (string) ($leg['sip_code'] ?? '—'));
+                    $dispClass = match (strtoupper($disp)) {
+                        'ANSWERED' => 'is-ok',
+                        'BUSY', 'NO_ANSWER', 'CANCELLED' => 'is-warn',
+                        'CAP', 'FAILED' => 'is-bad',
+                        default => '',
+                    };
+                    ?>
+                    <div class="os-siptrace-leg <?= e($dispClass) ?>">
+                        <div class="os-siptrace-leg-num os-mono">#<?= e((string) ($leg['attempt_no'] ?? '')) ?></div>
+                        <div class="os-siptrace-leg-body">
+                            <div class="os-siptrace-leg-top">
+                                <strong><?= e($leg['trunk_name'] ?? ('#' . ($leg['carrier_trunk_id'] ?? '—'))) ?></strong>
+                                <span class="os-siptrace-pill"><?= e($disp) ?></span>
+                                <?php if ($showCost): ?><span class="os-siptrace-pill is-muted"><?= e((string) $codeShow) ?></span><?php endif; ?>
+                            </div>
+                            <?php if ($legWhy !== ''): ?>
+                                <div class="os-siptrace-leg-reason"><?= e($legWhy) ?></div>
+                            <?php endif; ?>
+                            <?php if ($showCost): ?>
+                                <div class="os-siptrace-leg-meta os-mono">media <?= e($mediaIp !== '' ? $mediaIp : '—') ?></div>
+                            <?php endif; ?>
+                        </div>
+                    </div>
+                <?php endforeach; ?>
+            </div>
+        </div>
+    <?php endif; ?>
+
+    <?php
+    $frames = $sipTraceView['frames'] ?? [];
+    $showRaw = $sipTrace !== '';
+    ?>
+    <?php if ($showRaw): ?>
+        <div class="os-siptrace-section">
+            <div class="os-siptrace-section-title">
+                <?= !empty($sipTraceView['has_sdp']) || count($frames) > 1 ? 'Signalling frames' : 'Trace log' ?>
+            </div>
+            <?php if ($frames !== []): ?>
+                <div class="os-siptrace-frames">
+                    <?php foreach ($frames as $i => $fr):
+                        $dir = (string) ($fr['dir'] ?? 'msg');
+                        $cls = match ($dir) {
+                            'invite' => 'is-invite',
+                            'reply-final' => 'is-ok',
+                            'reply-provisional' => 'is-warn',
+                            'request' => 'is-req',
+                            'log' => 'is-log',
+                            default => '',
+                        };
+                        ?>
+                        <details class="os-siptrace-frame <?= e($cls) ?>" <?= $i === 0 ? 'open' : '' ?>>
+                            <summary>
+                                <span class="os-siptrace-frame-badge"><?= e(strtoupper($dir === 'reply-final' ? '200+' : ($dir === 'reply-provisional' ? '1xx' : $dir))) ?></span>
+                                <span class="os-mono"><?= e((string) ($fr['start'] ?? '')) ?></span>
+                            </summary>
+                            <pre class="os-siptrace-pre os-mono"><?= e((string) ($fr['body'] ?? '')) ?></pre>
+                        </details>
+                    <?php endforeach; ?>
+                </div>
+            <?php else: ?>
+                <pre class="os-siptrace-pre os-mono"><?= e($sipTrace) ?></pre>
+            <?php endif; ?>
+        </div>
     <?php endif; ?>
 </div>
 <?php endif; ?>

@@ -4,12 +4,12 @@ declare(strict_types=1);
 
 namespace Ownswitch\Services\Reports;
 
-use Ownswitch\Integrations\OpenSIPS\OpensipsProvisioner;
+use Ownswitch\Services\Dial\CallLimitService;
 use Ownswitch\Services\Dial\LabDialogService;
 use Ownswitch\Support\TenantScope;
 use PDO;
 
-/** Allowed vs live concurrent calls for a customer (ConnexCS-style CC badge). */
+/** Allowed vs live concurrent calls + CPS for a customer (ConnexCS-style CC/CPS badges). */
 final class ConcurrentCallsService
 {
     public function __construct(private PDO $pdo)
@@ -17,7 +17,16 @@ final class ConcurrentCallsService
     }
 
     /**
-     * @return array{allowed:int,using:int,label:string,unlimited:bool}
+     * @return array{
+     *   allowed:int,
+     *   using:int,
+     *   label:string,
+     *   unlimited:bool,
+     *   cps_using:int,
+     *   cps_allowed:int,
+     *   cps_unlimited:bool,
+     *   cps_label:string
+     * }
      */
     public function forCustomer(int $customerId): array
     {
@@ -29,93 +38,145 @@ final class ConcurrentCallsService
         } catch (\Throwable) {
             $allowed = 0;
         }
-        // Also honour the highest SIP user call limit when customer limit is -1 / unset
+
+        $sipUsers = [];
+        $cpsAllowed = 0;
+        $cpsUnlimited = false;
         try {
             $st = $this->pdo->prepare(
-                "SELECT MAX(max_channels) FROM sip_accounts WHERE customer_id = ? AND status = 'active'"
+                "SELECT LOWER(username) AS u, max_cps
+                 FROM sip_accounts WHERE customer_id = ? AND status = 'active'"
             );
             $st->execute([$customerId]);
-            $sipMax = $st->fetchColumn();
-            if ($sipMax !== false && $sipMax !== null && $allowed > 0 && (int) $sipMax > 0) {
-                // display customer account limit as the contract; SIP limits are enforced separately
+            foreach ($st->fetchAll(PDO::FETCH_ASSOC) ?: [] as $row) {
+                $u = strtolower(trim((string) ($row['u'] ?? '')));
+                if ($u !== '') {
+                    $sipUsers[] = $u;
+                }
+                $cps = (int) ($row['max_cps'] ?? 0);
+                if ($cps < 0) {
+                    $cpsUnlimited = true;
+                } elseif ($cps === 0) {
+                    $cps = 1;
+                    if ($cps > $cpsAllowed) {
+                        $cpsAllowed = $cps;
+                    }
+                } elseif ($cps > $cpsAllowed) {
+                    $cpsAllowed = $cps;
+                }
             }
         } catch (\Throwable) {
+            $sipUsers = [];
         }
 
-        $using = $this->countLive($customerId);
+        $using = $this->countLive($sipUsers);
         $unlimited = $allowed < 0;
         $label = ($unlimited ? '∞' : (string) $allowed) . ' / ' . $using;
+
+        $cpsUsing = $this->sumLiveCps($sipUsers);
+        $cpsLabel = ($cpsUnlimited ? '∞' : (string) $cpsAllowed) . ' / ' . $cpsUsing;
+
         return [
             'allowed' => $allowed,
             'using' => $using,
             'label' => $label,
             'unlimited' => $unlimited,
+            'cps_using' => $cpsUsing,
+            'cps_allowed' => $cpsAllowed,
+            'cps_unlimited' => $cpsUnlimited,
+            'cps_label' => $cpsLabel,
+            // Aliases used by live poll / ConnexCS-style UI
+            'cps' => $cpsUsing,
+            'cpsUsing' => $cpsUsing,
+            'cpsAllowed' => $cpsAllowed,
+            'cpsUnlimited' => $cpsUnlimited,
         ];
     }
 
     public function forScope(TenantScope $scope): array
     {
         if ($scope->customerId === null) {
-            return ['allowed' => 0, 'using' => 0, 'label' => '0 / 0', 'unlimited' => false];
+            return [
+                'allowed' => 0,
+                'using' => 0,
+                'label' => '0 / 0',
+                'unlimited' => false,
+                'cps_using' => 0,
+                'cps_allowed' => 0,
+                'cps_unlimited' => false,
+                'cps_label' => '0 / 0',
+                'cps' => 0,
+                'cpsUsing' => 0,
+                'cpsAllowed' => 0,
+                'cpsUnlimited' => false,
+            ];
         }
         return $this->forCustomer($scope->customerId);
     }
 
-    private function countLive(int $customerId): int
+    /** @param list<string> $sipUsers lowercase usernames */
+    private function countLive(array $sipUsers): int
     {
-        $users = [];
-        try {
-            $st = $this->pdo->prepare(
-                "SELECT LOWER(username) FROM sip_accounts WHERE customer_id = ? AND status = 'active'"
-            );
-            $st->execute([$customerId]);
-            $users = $st->fetchAll(PDO::FETCH_COLUMN) ?: [];
-        } catch (\Throwable) {
+        if ($sipUsers === []) {
             return 0;
         }
-        if ($users === []) {
-            return 0;
-        }
-        $set = array_fill_keys(array_map('strval', $users), true);
+        $set = array_fill_keys($sipUsers, true);
         $n = 0;
-        $prov = OpensipsProvisioner::fromConfig();
-        if ($prov->enabled() && $prov->hasMi()) {
-            try {
-                foreach ($prov->listDialogs() as $d) {
-                    if (!is_array($d)) {
-                        continue;
-                    }
-                    $from = strtolower((string) ($d['from_uri'] ?? $d['caller'] ?? $d['From'] ?? $d['from'] ?? ''));
-                    $to = strtolower((string) ($d['to_uri'] ?? $d['callee'] ?? $d['To'] ?? $d['to'] ?? ''));
-                    $fu = self::userOfUri($from);
-                    $tu = self::userOfUri($to);
-                    if (($fu !== '' && isset($set[$fu])) || ($tu !== '' && isset($set[$tu]))) {
-                        $n++;
-                    }
+        $seen = [];
+
+        // Same attribution as Dialogs tab / Calls Online (os_src + IP→user remap)
+        try {
+            $all = (new LiveDialogStatsService($this->pdo))->dialogs();
+            foreach ($all['dialogs'] as $d) {
+                if (!is_array($d)) {
+                    continue;
                 }
-            } catch (\Throwable) {
+                $u = strtolower(trim((string) ($d['sip_user'] ?? $d['from_user'] ?? '')));
+                if ($u === '' || !isset($set[$u])) {
+                    continue;
+                }
+                $cid = (string) ($d['callid'] ?? '');
+                $key = $cid !== '' ? $cid : ('row:' . $n);
+                if (isset($seen[$key])) {
+                    continue;
+                }
+                $seen[$key] = true;
+                $n++;
             }
+        } catch (\Throwable) {
         }
+
         try {
             foreach ((new LabDialogService($this->pdo))->listNormalized() as $lab) {
                 $u = strtolower((string) ($lab['sip_user'] ?? ''));
-                if ($u !== '' && isset($set[$u])) {
-                    $n++;
+                if ($u === '' || !isset($set[$u])) {
+                    continue;
                 }
+                $cid = (string) ($lab['callid'] ?? '');
+                $key = $cid !== '' ? ('lab:' . $cid) : ('lab:' . $n);
+                if (isset($seen[$key])) {
+                    continue;
+                }
+                $seen[$key] = true;
+                $n++;
             }
         } catch (\Throwable) {
         }
+
         return $n;
     }
 
-    private static function userOfUri(string $uri): string
+    /** @param list<string> $sipUsers */
+    private function sumLiveCps(array $sipUsers): int
     {
-        if (preg_match('/sip:([^@;>\s]+)/i', $uri, $m)) {
-            return strtolower($m[1]);
+        if ($sipUsers === []) {
+            return 0;
         }
-        if (preg_match('/^([^@;>\s]+)/', $uri, $m)) {
-            return strtolower($m[1]);
+        $limits = new CallLimitService($this->pdo);
+        $total = 0;
+        foreach ($sipUsers as $u) {
+            $total += $limits->peekCpsLive('sip:' . $u);
         }
-        return '';
+        return $total;
     }
 }

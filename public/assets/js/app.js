@@ -2390,17 +2390,28 @@
 
         var liveUrl = root.getAttribute('data-live-url') || '';
         var usingEl = root.querySelector('[data-os-cx-cc-using]');
+        var cpsUsingEl = root.querySelector('[data-os-cx-cps-using]');
         function pollCc() {
-            if (!liveUrl || !usingEl) { return; }
+            if (!liveUrl || (!usingEl && !cpsUsingEl)) { return; }
             fetch(liveUrl, { credentials: 'same-origin', headers: { 'Accept': 'application/json' } })
                 .then(function (r) { return r.ok ? r.json() : null; })
                 .then(function (data) {
-                    if (!data || typeof data.using === 'undefined') { return; }
-                    usingEl.textContent = String(data.using);
+                    if (!data) { return; }
+                    if (usingEl && typeof data.using !== 'undefined') {
+                        usingEl.textContent = String(data.using);
+                    }
+                    if (cpsUsingEl) {
+                        var cps = data.cps_using;
+                        if (typeof cps === 'undefined') { cps = data.cpsUsing; }
+                        if (typeof cps === 'undefined') { cps = data.cps; }
+                        if (typeof cps !== 'undefined') {
+                            cpsUsingEl.textContent = String(cps);
+                        }
+                    }
                 })
                 .catch(function () { /* ignore */ });
         }
         pollCc();
-        setInterval(pollCc, 10000);
+        setInterval(pollCc, 5000);
     })();
 })();

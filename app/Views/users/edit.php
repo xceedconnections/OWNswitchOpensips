@@ -5,7 +5,7 @@
  * @var string $title @var string $base @var string $singular @var list<array<string,mixed>> $fields
  * @var array $values @var array<string,string> $errors @var array $existing @var bool $canWrite
  * @var string $customerBalance @var string $customerReserved @var string $customerCurrency
- * @var array{allowed:int,using:int,label:string,unlimited:bool} $customerConcurrent
+ * @var array{allowed:int,using:int,label:string,unlimited:bool,cps_using?:int,cps_allowed?:int,cps_unlimited?:bool} $customerConcurrent
  * @var string $customerLiveUrl
  * @var list<array<string,mixed>> $sipUsers @var list<array<string,mixed>> $ipEndpoints
  * @var list<array<string,mixed>> $customerPayments @var list<array<string,mixed>> $customerCdrs
@@ -27,7 +27,15 @@ $statusClass = $status === 'active' ? 'ok' : ($status === 'suspended' ? 'warn' :
 $currency = (string) ($customerCurrency ?? $existing['currency'] ?? 'USD');
 $balance = (string) ($customerBalance ?? '0');
 $reserved = (string) ($customerReserved ?? '0');
-$cc = is_array($customerConcurrent ?? null) ? $customerConcurrent : ['using' => 0, 'allowed' => 0, 'label' => '0 / 0', 'unlimited' => false];
+$cc = is_array($customerConcurrent ?? null) ? $customerConcurrent : [
+    'using' => 0,
+    'allowed' => 0,
+    'label' => '0 / 0',
+    'unlimited' => false,
+    'cps_using' => 0,
+    'cps_allowed' => 0,
+    'cps_unlimited' => false,
+];
 $liveUrl = (string) ($customerLiveUrl ?? '');
 $sipUsers = is_array($sipUsers ?? null) ? $sipUsers : [];
 $sipLivePollUrl = is_string($sipLivePollUrl ?? null) ? (string) $sipLivePollUrl : '';
@@ -104,6 +112,10 @@ if ($tabQ !== '' && in_array($tabQ, $tabIds, true)) {
                 <span class="os-cx-pill os-cx-pill--cc" data-os-cx-cc title="Live concurrent / account call limit">
                     Concurrent calls: <strong data-os-cx-cc-using><?= e((string) (int) ($cc['using'] ?? 0)) ?></strong>
                     / <?= !empty($cc['unlimited']) ? '∞' : e((string) (int) ($cc['allowed'] ?? 0)) ?>
+                </span>
+                <span class="os-cx-pill os-cx-pill--cps" data-os-cx-cps title="Live CPS / highest SIP CPS limit">
+                    CPS: <strong data-os-cx-cps-using><?= e((string) (int) ($cc['cps_using'] ?? $cc['cps'] ?? 0)) ?></strong>
+                    / <?= !empty($cc['cps_unlimited']) ? '∞' : e((string) (int) ($cc['cps_allowed'] ?? 0)) ?>
                 </span>
             </div>
         </div>
