@@ -156,12 +156,16 @@ if ($showCost) {
     $showDelayMetrics = false;
 }
 $sipTraceView = is_array($sipTraceView ?? null) ? $sipTraceView : \Ownswitch\Support\SipTracePresenter::present($sipTrace, isset($cdr['codec']) ? (string) $cdr['codec'] : null);
-$allowedCodecs = trim((string) ($allowedCodecs ?? ''));
+$vendorDial = trim((string) ($vendorDial ?? ''));
 $usedCodec = $sipTraceView['codec'] ?? null;
 if (($usedCodec === null || $usedCodec === '') && trim((string) ($cdr['codec'] ?? '')) !== '') {
     $usedCodec = \Ownswitch\Support\SipTracePresenter::normalizeCodec((string) $cdr['codec']);
 }
-if ($sipTrace !== '' || $legs !== [] || $showDelayMetrics || $usedCodec):
+$usedCodecLabel = '';
+if ($usedCodec !== null && $usedCodec !== '') {
+    $usedCodecLabel = (string) ($sipTraceView['codec_label'] ?? $usedCodec);
+}
+if ($sipTrace !== '' || $legs !== [] || $showDelayMetrics || $usedCodec || $vendorDial !== ''):
 ?>
 <div class="os-panel os-siptrace col-12 overflow-hidden mt-3" id="sip-trace">
     <div class="os-siptrace-head">
@@ -170,10 +174,10 @@ if ($sipTrace !== '' || $legs !== [] || $showDelayMetrics || $usedCodec):
             <p class="os-siptrace-sub mb-0">Call signalling summary, codec, and trunk attempts</p>
         </div>
         <div class="os-siptrace-codec" title="Negotiated audio codec">
-            <span class="os-siptrace-codec-lbl">Codec</span>
+            <span class="os-siptrace-codec-lbl">Codec used</span>
             <strong class="os-siptrace-codec-val os-mono"><?= e($usedCodec !== null && $usedCodec !== '' ? (string) $usedCodec : '—') ?></strong>
-            <?php if ($usedCodec !== null && $usedCodec !== '' && ($sipTraceView['codec_label'] ?? '') !== '' && ($sipTraceView['codec_label'] ?? '') !== $usedCodec): ?>
-                <span class="os-siptrace-codec-desc"><?= e((string) $sipTraceView['codec_label']) ?></span>
+            <?php if ($usedCodec !== null && $usedCodec !== '' && $usedCodecLabel !== '' && $usedCodecLabel !== $usedCodec): ?>
+                <span class="os-siptrace-codec-desc"><?= e($usedCodecLabel) ?></span>
             <?php endif; ?>
         </div>
     </div>
@@ -188,16 +192,18 @@ if ($sipTrace !== '' || $legs !== [] || $showDelayMetrics || $usedCodec):
     <?php endif; ?>
 
     <div class="os-siptrace-chips">
+        <div class="os-siptrace-chip os-siptrace-chip--wide" title="Request-URI user sent to the carrier trunk (after strip/add prefix)">
+            <span class="k">Sent to vendor</span>
+            <span class="v os-mono"><?= e($vendorDial !== '' ? $vendorDial : '—') ?></span>
+        </div>
         <div class="os-siptrace-chip">
             <span class="k">Codec used</span>
             <span class="v os-mono"><?= e($usedCodec !== null && $usedCodec !== '' ? (string) $usedCodec : '—') ?></span>
         </div>
-        <?php if ($allowedCodecs !== ''): ?>
-            <div class="os-siptrace-chip os-siptrace-chip--wide">
-                <span class="k">Allowed codecs</span>
-                <span class="v os-mono"><?= e($allowedCodecs) ?></span>
-            </div>
-        <?php endif; ?>
+        <div class="os-siptrace-chip">
+            <span class="k">Dialled</span>
+            <span class="v os-mono"><?= e(trim((string) ($cdr['dst_normalized'] ?? $cdr['dst_raw'] ?? '')) !== '' ? (string) ($cdr['dst_normalized'] ?? $cdr['dst_raw']) : '—') ?></span>
+        </div>
         <div class="os-siptrace-chip">
             <span class="k">Media</span>
             <span class="v"><?= e($mediaPolicy !== '' ? $mediaPolicy : '—') ?></span>

@@ -136,24 +136,38 @@ final class CdrController extends BaseController
                 $webClientIp = '';
             }
         }
-        $allowedCodecs = '';
-        $sipAccountId = (int) ($row['sip_account_id'] ?? 0);
-        if ($sipAccountId > 0) {
-            try {
-                $stCodec = $this->db()->prepare('SELECT codecs FROM sip_accounts WHERE id = ? LIMIT 1');
-                $stCodec->execute([$sipAccountId]);
-                $allowedCodecs = \Ownswitch\Support\SipCodecs::resolve(
-                    ($v = $stCodec->fetchColumn()) !== false ? (string) $v : null,
-                    $this->db()
-                );
-            } catch (\Throwable) {
-                $allowedCodecs = '';
-            }
-        }
         $sipTraceView = \Ownswitch\Support\SipTracePresenter::present(
             trim((string) ($row['sip_trace'] ?? '')),
             isset($row['codec']) ? (string) $row['codec'] : null
         );
+
+        $vendorDial = '';
+        $trunkId = (int) ($row['carrier_trunk_id'] ?? 0);
+        if ($trunkId > 0) {
+            try {
+                $stTrunk = $this->db()->prepare(
+                    'SELECT id, name, host, add_prefix, remove_prefix, dst_format FROM carrier_trunks WHERE id = ? LIMIT 1'
+                );
+                $stTrunk->execute([$trunkId]);
+                $trunk = $stTrunk->fetch(\PDO::FETCH_ASSOC);
+                if (is_array($trunk)) {
+                    $baseDst = trim((string) ($row['dst_normalized'] ?? ''));
+                    if ($baseDst === '') {
+                        $baseDst = trim((string) ($row['dst_raw'] ?? ''));
+                    }
+                    $vendorDial = \Ownswitch\Support\TrunkDial::toVendor($baseDst, $trunk);
+                }
+            } catch (\Throwable) {
+                $vendorDial = '';
+            }
+        }
+        // Prefer explicit annotation if present in sip_trace
+        if (preg_match('/(?:^|\n)\s*Vendor dial\s*:\s*([^\r\n]+)/i', (string) ($row['sip_trace'] ?? ''), $vm)) {
+            $annotated = trim($vm[1]);
+            if ($annotated !== '') {
+                $vendorDial = $annotated;
+            }
+        }
 
         return $this->view('cdr/show', [
             'title' => 'CDR #' . $row['id'],
@@ -163,7 +177,7 @@ final class CdrController extends BaseController
             'backUrl' => $this->safeCdrBackUrl($r),
             'webClientIp' => $webClientIp,
             'sipTraceView' => $sipTraceView,
-            'allowedCodecs' => $allowedCodecs,
+            'vendorDial' => $vendorDial,
         ]);
     }
 

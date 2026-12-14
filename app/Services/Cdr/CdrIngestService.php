@@ -497,7 +497,7 @@ final class CdrIngestService
         $base = trim((string) $trace);
         // Drop prior annotation lines so corrected values win.
         $base = trim((string) preg_replace(
-            '/(?:^|\n)(?:Delay BYE|Delay MCD|Hold added|Delay applied|Buy uses hold|Codec):[^\n]*/i',
+            '/(?:^|\n)(?:Delay BYE|Delay MCD|Hold added|Delay applied|Buy uses hold|Codec|Vendor dial):[^\n]*/i',
             '',
             $base
         ));
@@ -517,11 +517,11 @@ final class CdrIngestService
                      FROM carrier_trunks WHERE id = ? LIMIT 1'
                 );
                 $st->execute([$trunkId]);
-                $row = $st->fetch(PDO::FETCH_ASSOC);
-                if (is_array($row)) {
-                    $extra = DelayedBye::clampSeconds($row['delayed_bye'] ?? 0);
-                    $mcd = DelayedBye::clampSeconds($row['delayed_bye_mcd'] ?? 0);
-                    $countBuying = (int) ($row['delayed_bye_count_buying'] ?? 0) === 1;
+                $trow = $st->fetch(PDO::FETCH_ASSOC);
+                if (is_array($trow)) {
+                    $extra = DelayedBye::clampSeconds($trow['delayed_bye'] ?? 0);
+                    $mcd = DelayedBye::clampSeconds($trow['delayed_bye_mcd'] ?? 0);
+                    $countBuying = (int) ($trow['delayed_bye_count_buying'] ?? 0) === 1;
                     $notes[] = DelayedBye::traceAnnotation($actual, $mcd, $extra, $countBuying);
                 }
             } catch (\Throwable) {
