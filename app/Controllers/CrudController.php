@@ -278,7 +278,7 @@ abstract class CrudController extends BaseController
         $title = $existing
             ? (($canWrite ? 'Edit ' : 'View ') . $this->singular)
             : ('New ' . $this->singular);
-        return $this->view('crud/form', [
+        return $this->view($this->formView($r, $existing), [
             'title' => $title,
             'base' => $this->base,
             'singular' => $this->singular,
@@ -288,6 +288,12 @@ abstract class CrudController extends BaseController
             'existing' => $existing,
             'canWrite' => $canWrite,
         ] + $this->extra($r) + $this->formExtra($r, $existing), $status);
+    }
+
+    /** View name for create/edit forms (override for entity-specific layouts). */
+    protected function formView(Request $r, ?array $existing): string
+    {
+        return 'crud/form';
     }
 
     /**

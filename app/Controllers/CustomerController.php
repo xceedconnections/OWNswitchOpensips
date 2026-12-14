@@ -12,6 +12,8 @@ use Ownswitch\Repositories\BaseRepository;
 use Ownswitch\Repositories\CustomerRepository;
 use Ownswitch\Repositories\UserRepository;
 use Ownswitch\Services\Customers\UserSipStatsService;
+use Ownswitch\Services\Reports\ConcurrentCallsService;
+use Ownswitch\Services\Reports\LiveDialogStatsService;
 use Ownswitch\Support\Crypto;
 use Ownswitch\Support\SipCodecs;
 use Ownswitch\Support\TenantScope;
@@ -87,6 +89,12 @@ final class CustomerController extends CrudController
      * @param array<string,mixed> $values
      * @return array<string,mixed>
      */
+    protected function formView(Request $r, ?array $existing): string
+    {
+        // ConnexCS-style tabbed customer page on edit only (create keeps standard CRUD form).
+        return $existing !== null ? 'users/edit' : 'crud/form';
+    }
+
     protected function formValues(Request $r, ?array $existing, array $values): array
     {
         $values = parent::formValues($r, $existing, $values);
@@ -108,6 +116,187 @@ final class CustomerController extends CrudController
             $values['portal_password'] = $plain;
         }
         return $values;
+    }
+
+    /**
+     * Related panels for ConnexCS-style user edit (existing portal data only).
+     *
+     * @return array<string,mixed>
+     */
+    protected function formExtra(Request $r, ?array $existing): array
+    {
+        if ($existing === null) {
+            return [];
+        }
+        $cid = (int) ($existing['id'] ?? 0);
+        if ($cid <= 0) {
+            return [];
+        }
+        $pdo = $this->db();
+        $currency = (string) ($existing['currency'] ?? 'USD');
+        if ($currency === '') {
+            $currency = 'USD';
+        }
+
+        $balance = '0.000000';
+        $reserved = '0.000000';
+        try {
+            $st = $pdo->prepare('SELECT balance, reserved FROM balances WHERE customer_id = ? LIMIT 1');
+            $st->execute([$cid]);
+            $bal = $st->fetch(\PDO::FETCH_ASSOC);
+            if (is_array($bal)) {
+                $balance = (string) ($bal['balance'] ?? '0');
+                $reserved = (string) ($bal['reserved'] ?? '0');
+            }
+        } catch (\Throwable) {
+        }
+
+        $cc = (new ConcurrentCallsService($pdo))->forCustomer($cid);
+
+        $sipUsers = [];
+        try {
+            $st = $pdo->prepare(
+                "SELECT id, username, domain, connection_mode, sip_host, sip_port, status,
+                        max_channels, max_cps, caller_id, caller_id_mode, dst_format,
+                        media_policy, qualify, routing_plan_id, codecs
+                 FROM sip_accounts WHERE customer_id = ? ORDER BY username ASC LIMIT 200"
+            );
+            $st->execute([$cid]);
+            $sipUsers = $st->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+        } catch (\Throwable) {
+        }
+
+        $routeNames = [];
+        try {
+            foreach ($pdo->query('SELECT id, name FROM routing_plans')->fetchAll(\PDO::FETCH_ASSOC) ?: [] as $rp) {
+                $routeNames[(int) $rp['id']] = (string) $rp['name'];
+            }
+        } catch (\Throwable) {
+        }
+        foreach ($sipUsers as &$su) {
+            $rid = isset($su['routing_plan_id']) ? (int) $su['routing_plan_id'] : 0;
+            $su['_trunk_group'] = $rid > 0 ? ($routeNames[$rid] ?? ('#' . $rid)) : '— tariff default —';
+        }
+        unset($su);
+
+        $ipEndpoints = [];
+        try {
+            $st = $pdo->prepare(
+                'SELECT id, label, ip_address, mask, port, proto, status
+                 FROM ip_endpoints WHERE customer_id = ? ORDER BY id DESC LIMIT 200'
+            );
+            $st->execute([$cid]);
+            $ipEndpoints = $st->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+        } catch (\Throwable) {
+        }
+
+        $payments = [];
+        try {
+            $st = $pdo->prepare(
+                "SELECT le.id, le.created_at, le.entry_type, le.amount, le.currency, le.description,
+                        p.method AS payment_method, p.reference AS payment_reference
+                 FROM ledger_entries le
+                 LEFT JOIN payments p ON p.ledger_entry_id = le.id
+                 WHERE le.customer_id = ?
+                   AND le.affects_balance = 1
+                   AND le.amount > 0
+                   AND le.entry_type IN ('topup','invoice_payment','initial_credit','adjustment','refund')
+                 ORDER BY le.created_at DESC, le.id DESC
+                 LIMIT 40"
+            );
+            $st->execute([$cid]);
+            $payments = $st->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+        } catch (\Throwable) {
+        }
+
+        $cdrs = [];
+        try {
+            $st = $pdo->prepare(
+                'SELECT id, setup_at, src, dst_raw, dst_normalized, disposition,
+                        duration_billable_customer, duration_actual, sip_response, customer_charge, currency
+                 FROM cdrs WHERE customer_id = ?
+                 ORDER BY setup_at DESC, id DESC LIMIT 40'
+            );
+            $st->execute([$cid]);
+            $cdrs = $st->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+        } catch (\Throwable) {
+        }
+
+        $dids = [];
+        try {
+            $st = $pdo->prepare(
+                "SELECT a.id, a.status, a.sip_account_id,
+                        COALESCE(NULLIF(d.number_e164, ''), d.number_norm) AS did_number,
+                        d.country, s.username AS sip_username
+                 FROM did_assignments a
+                 JOIN dids d ON d.id = a.did_id
+                 LEFT JOIN sip_accounts s ON s.id = a.sip_account_id
+                 WHERE a.customer_id = ?
+                 ORDER BY a.id DESC LIMIT 100"
+            );
+            $st->execute([$cid]);
+            $dids = $st->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+        } catch (\Throwable) {
+        }
+
+        $dialogs = [];
+        $dialogsError = null;
+        try {
+            $live = new LiveDialogStatsService($pdo);
+            $all = $live->dialogs();
+            $dialogsError = $all['error'];
+            $sipSet = [];
+            foreach ($sipUsers as $su) {
+                $sipSet[strtolower((string) ($su['username'] ?? ''))] = true;
+            }
+            foreach ($all['dialogs'] as $d) {
+                $u = strtolower(trim((string) ($d['sip_user'] ?? $d['from_user'] ?? '')));
+                if ($u !== '' && isset($sipSet[$u])) {
+                    $dialogs[] = $d;
+                }
+            }
+        } catch (\Throwable $e) {
+            $dialogsError = $e->getMessage();
+        }
+
+        // Existing ConnexCS-style per-SIP Stats tab (main) — keep alongside page chrome.
+        $svc = new UserSipStatsService($pdo);
+        $sips = $svc->sipAccounts($cid, $this->scope($r));
+        $activeSip = (int) ($r->query('sip') ?? 0);
+        if ($activeSip <= 0 && $sips !== []) {
+            $activeSip = (int) $sips[0]['id'];
+        }
+        $window = UserSipStatsService::normalizeMinutes((int) ($r->query('window') ?? 5));
+        $filters = [
+            'disposition' => (string) ($r->query('disposition') ?? ''),
+            'trunk_id' => (int) ($r->query('trunk_id') ?? 0),
+        ];
+        $pack = $activeSip > 0
+            ? $svc->forSip($cid, $activeSip, $this->scope($r), $window, 100, $filters)
+            : null;
+
+        return [
+            'customerPage' => true,
+            'customerBalance' => $balance,
+            'customerReserved' => $reserved,
+            'customerCurrency' => $currency,
+            'customerConcurrent' => $cc,
+            'customerLiveUrl' => url('/api/live/concurrent?customer_id=' . $cid),
+            'sipUsers' => $sipUsers,
+            'ipEndpoints' => $ipEndpoints,
+            'customerPayments' => $payments,
+            'customerCdrs' => $cdrs,
+            'customerDids' => $dids,
+            'customerDialogs' => $dialogs,
+            'customerDialogsError' => $dialogsError,
+            'showUserStats' => true,
+            'userStatsCustomerId' => $cid,
+            'userStatsSips' => $sips,
+            'userStatsActiveSip' => $activeSip,
+            'userStatsWindow' => $window,
+            'userStatsPack' => $pack,
+            'userStatsApiUrl' => '/users/' . $cid . '/sip-stats',
+        ];
     }
 
     /** Best-effort plaintext from Dynamic SIP password_enc (same password at create). */
@@ -563,46 +752,6 @@ final class CustomerController extends CrudController
         } catch (\Throwable $e) {
             error_log('[ownswitch] balance archive insert: ' . $e->getMessage());
         }
-    }
-
-    /**
-     * Edit form: ConnexCS-style Stats tab data (SIP list + first SIP pack).
-     *
-     * @param array<string,mixed>|null $existing
-     * @return array<string,mixed>
-     */
-    protected function formExtra(Request $r, ?array $existing): array
-    {
-        if ($existing === null) {
-            return [];
-        }
-        $cid = (int) ($existing['id'] ?? 0);
-        if ($cid <= 0) {
-            return [];
-        }
-        $svc = new UserSipStatsService($this->db());
-        $sips = $svc->sipAccounts($cid, $this->scope($r));
-        $activeSip = (int) ($r->query('sip') ?? 0);
-        if ($activeSip <= 0 && $sips !== []) {
-            $activeSip = (int) $sips[0]['id'];
-        }
-        $window = UserSipStatsService::normalizeMinutes((int) ($r->query('window') ?? 5));
-        $filters = [
-            'disposition' => (string) ($r->query('disposition') ?? ''),
-            'trunk_id' => (int) ($r->query('trunk_id') ?? 0),
-        ];
-        $pack = $activeSip > 0
-            ? $svc->forSip($cid, $activeSip, $this->scope($r), $window, 100, $filters)
-            : null;
-        return [
-            'showUserStats' => true,
-            'userStatsCustomerId' => $cid,
-            'userStatsSips' => $sips,
-            'userStatsActiveSip' => $activeSip,
-            'userStatsWindow' => $window,
-            'userStatsPack' => $pack,
-            'userStatsApiUrl' => '/users/' . $cid . '/sip-stats',
-        ];
     }
 
     /** JSON: window ASR/ACD + filtered CDRs for one SIP of this user. */
