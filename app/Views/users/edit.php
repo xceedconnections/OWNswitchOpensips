@@ -30,6 +30,7 @@ $reserved = (string) ($customerReserved ?? '0');
 $cc = is_array($customerConcurrent ?? null) ? $customerConcurrent : ['using' => 0, 'allowed' => 0, 'label' => '0 / 0', 'unlimited' => false];
 $liveUrl = (string) ($customerLiveUrl ?? '');
 $sipUsers = is_array($sipUsers ?? null) ? $sipUsers : [];
+$sipLivePollUrl = is_string($sipLivePollUrl ?? null) ? (string) $sipLivePollUrl : '';
 $ipEndpoints = is_array($ipEndpoints ?? null) ? $ipEndpoints : [];
 $payments = is_array($customerPayments ?? null) ? $customerPayments : [];
 $ratePlan = is_array($customerRatePlan ?? null) ? $customerRatePlan : null;
@@ -291,7 +292,7 @@ if ($tabQ !== '' && in_array($tabQ, $tabIds, true)) {
 
             <!-- Auth: IP-based SIP vs username/password SIP -->
             <section class="os-cx-panel" data-os-cx-panel="auth" role="tabpanel" hidden>
-                <div class="os-cx-auth-grid">
+                <div class="os-cx-auth-grid"<?= $sipLivePollUrl !== '' ? ' data-os-sip-live data-url="' . e($sipLivePollUrl) . '" data-interval="10000"' : '' ?>>
                     <div class="os-cx-card">
                         <div class="os-cx-card-head">
                             <h2 class="os-cx-card-title">IP Authentication</h2>
@@ -307,21 +308,26 @@ if ($tabQ !== '' && in_array($tabQ, $tabIds, true)) {
                         <div class="os-cx-card-body p-0">
                             <div class="table-responsive">
                                 <table class="table table-sm os-cx-table mb-0">
-                                    <thead><tr><th>SIP user</th><th>Allowed IP(s)</th><th>Port</th><th>Channels</th><th>Status</th><th></th></tr></thead>
+                                    <thead><tr><th>SIP user</th><th>Allowed IP(s)</th><th>Port</th><th>Channels</th><th>Live</th><th>Status</th><th></th></tr></thead>
                                     <tbody>
                                     <?php if ($sipIpUsers === []): ?>
-                                        <tr><td colspan="6" class="text-muted text-center py-4">No Rows To Show</td></tr>
+                                        <tr><td colspan="7" class="text-muted text-center py-4">No Rows To Show</td></tr>
                                     <?php else: foreach ($sipIpUsers as $su):
                                         $sid = (int) $su['id'];
                                         $editUrl = url('/sip-users/' . $sid . '/edit');
+                                        $hostDisp = (string) ($su['_sip_host_display'] ?? $su['sip_host'] ?? '');
+                                        $presence = is_array($su['_presence'] ?? null) ? $su['_presence'] : [];
                                         ?>
-                                        <tr>
+                                        <tr data-os-sip-live-row data-id="<?= e((string) $sid) ?>">
                                             <td><a class="os-mono" href="<?= e($editUrl) ?>"><?= e((string) ($su['username'] ?? '')) ?></a></td>
-                                            <td class="os-mono small"><?= e((string) ($su['sip_host'] ?? '')) ?></td>
+                                            <td class="os-mono small"><?= e($hostDisp) ?></td>
                                             <td><?= e((string) ($su['sip_port'] ?? '')) ?></td>
                                             <td><?= e((string) ($su['max_channels'] ?? '')) ?></td>
+                                            <td><?php require __DIR__ . '/../partials/sip_live_cell.php'; ?></td>
                                             <td><span class="os-cx-chip"><?= e((string) ($su['status'] ?? '')) ?></span></td>
-                                            <td class="text-end"><a class="btn btn-outline-secondary btn-sm" href="<?= e($editUrl) ?>">Edit</a></td>
+                                            <td class="text-end">
+                                                <a class="btn btn-outline-secondary btn-sm py-0 px-1" href="<?= e($editUrl) ?>" title="Edit"><i class="bi bi-pencil" aria-hidden="true"></i></a>
+                                            </td>
                                         </tr>
                                     <?php endforeach; endif; ?>
                                     </tbody>
@@ -340,20 +346,24 @@ if ($tabQ !== '' && in_array($tabQ, $tabIds, true)) {
                         <div class="os-cx-card-body p-0">
                             <div class="table-responsive">
                                 <table class="table table-sm os-cx-table mb-0">
-                                    <thead><tr><th>Username</th><th>Channels</th><th>CPS</th><th>Status</th><th></th></tr></thead>
+                                    <thead><tr><th>Username</th><th>Channels</th><th>CPS</th><th>Live</th><th>Status</th><th></th></tr></thead>
                                     <tbody>
                                     <?php if ($sipDynamicUsers === []): ?>
-                                        <tr><td colspan="5" class="text-muted text-center py-4">No Rows To Show</td></tr>
+                                        <tr><td colspan="6" class="text-muted text-center py-4">No Rows To Show</td></tr>
                                     <?php else: foreach ($sipDynamicUsers as $su):
                                         $sid = (int) $su['id'];
                                         $editUrl = url('/sip-users/' . $sid . '/edit');
+                                        $presence = is_array($su['_presence'] ?? null) ? $su['_presence'] : [];
                                         ?>
-                                        <tr>
+                                        <tr data-os-sip-live-row data-id="<?= e((string) $sid) ?>">
                                             <td><a class="os-mono" href="<?= e($editUrl) ?>"><?= e((string) ($su['username'] ?? '')) ?></a></td>
                                             <td><?= e((string) ($su['max_channels'] ?? '')) ?></td>
                                             <td><?= e((string) ($su['max_cps'] ?? '')) ?></td>
+                                            <td><?php require __DIR__ . '/../partials/sip_live_cell.php'; ?></td>
                                             <td><span class="os-cx-chip"><?= e((string) ($su['status'] ?? '')) ?></span></td>
-                                            <td class="text-end"><a class="btn btn-outline-secondary btn-sm" href="<?= e($editUrl) ?>">Edit</a></td>
+                                            <td class="text-end">
+                                                <a class="btn btn-outline-secondary btn-sm py-0 px-1" href="<?= e($editUrl) ?>" title="Edit"><i class="bi bi-pencil" aria-hidden="true"></i></a>
+                                            </td>
                                         </tr>
                                     <?php endforeach; endif; ?>
                                     </tbody>

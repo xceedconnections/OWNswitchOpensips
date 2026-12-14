@@ -14,8 +14,10 @@ use Ownswitch\Repositories\UserRepository;
 use Ownswitch\Services\Customers\UserSipStatsService;
 use Ownswitch\Services\Reports\ConcurrentCallsService;
 use Ownswitch\Services\Reports\LiveDialogStatsService;
+use Ownswitch\Services\Sip\SipPresenceService;
 use Ownswitch\Support\Crypto;
 use Ownswitch\Support\SipCodecs;
+use Ownswitch\Support\SipHosts;
 use Ownswitch\Support\TenantScope;
 
 /** Magnus Clients → Users — core fields + portal login (email/password). */
@@ -176,8 +178,34 @@ final class CustomerController extends CrudController
         foreach ($sipUsers as &$su) {
             $rid = isset($su['routing_plan_id']) ? (int) $su['routing_plan_id'] : 0;
             $su['_trunk_group'] = $rid > 0 ? ($routeNames[$rid] ?? ('#' . $rid)) : '— tariff default —';
+            $su['_presence'] = ['online' => false, 'ms' => null, 'state' => '…', 'peers' => []];
+            $su['_sip_host_display'] = (string) ($su['sip_host'] ?? '');
         }
         unset($su);
+        // Live latency for Auth tab (same as SIP Users list). No OPTIONS during HTML render.
+        try {
+            $prov = OpensipsProvisioner::fromConfig();
+            $regs = $prov->enabled() ? $prov->registeredContacts() : [];
+            $presenceSvc = new SipPresenceService();
+            foreach ($sipUsers as &$su) {
+                $ips = SipHosts::parse((string) ($su['sip_host'] ?? ''));
+                if ($ips !== []) {
+                    $su['_sip_host_display'] = $ips[0] . (count($ips) > 1 ? ' +' . (count($ips) - 1) : '');
+                }
+                $probeRow = $su;
+                $probeRow['qualify'] = 'no';
+                $info = $presenceSvc->forAccount($probeRow, $regs);
+                $su['_presence'] = [
+                    'online' => !empty($info['online']),
+                    'ms' => $info['ms'] ?? null,
+                    'state' => (string) ($info['state'] ?? ''),
+                    'peers' => is_array($info['peers'] ?? null) ? $info['peers'] : [],
+                ];
+            }
+            unset($su);
+        } catch (\Throwable $e) {
+            error_log('[ownswitch] user auth presence: ' . $e->getMessage());
+        }
 
         $ipEndpoints = [];
         try {
@@ -341,6 +369,7 @@ final class CustomerController extends CrudController
             'customerConcurrent' => $cc,
             'customerLiveUrl' => url('/api/live/concurrent?customer_id=' . $cid),
             'sipUsers' => $sipUsers,
+            'sipLivePollUrl' => url('/api/live/sip-presence'),
             'ipEndpoints' => $ipEndpoints,
             'customerPayments' => $payments,
             'customerRatePlan' => $ratePlanMeta,
