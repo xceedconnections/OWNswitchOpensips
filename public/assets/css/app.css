@@ -48,6 +48,11 @@ html[data-theme="light"] {
   --os-radius: 10px;
   --os-header-h: 56px;
   --os-sidebar-w: 248px;
+  /* Slim scrollbars — blue thumb (light), white thumb (dark) */
+  --os-scroll-size: 8px;
+  --os-scroll-thumb: #1a73e8;
+  --os-scroll-thumb-hover: #1557b0;
+  --os-scroll-track: transparent;
   --os-font: "DM Sans", "Segoe UI", system-ui, sans-serif;
   --os-mono: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
   --bs-body-font-family: var(--os-font);
@@ -106,6 +111,9 @@ html[data-theme="dark"] {
   --os-danger-bg: rgba(220, 38, 38, .16);
   --os-meter-track: #1c2a40;
   --os-bar-idle: #2a3a52;
+  --os-scroll-thumb: rgba(255, 255, 255, .72);
+  --os-scroll-thumb-hover: #ffffff;
+  --os-scroll-track: transparent;
   --bs-body-color: var(--os-ink);
   --bs-body-bg: var(--os-bg);
   --bs-primary: var(--os-teal);
@@ -120,6 +128,35 @@ html[data-theme="dark"] {
   --bs-body-color-rgb: 245, 248, 252;
   --bs-emphasis-color: #fff;
   --bs-emphasis-color-rgb: 255, 255, 255;
+}
+
+/* Global slim scrollbars (page + any overflow panel, now and later) */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--os-scroll-thumb) var(--os-scroll-track);
+}
+*::-webkit-scrollbar {
+  width: var(--os-scroll-size);
+  height: var(--os-scroll-size);
+}
+*::-webkit-scrollbar-track {
+  background: var(--os-scroll-track);
+  border-radius: 999px;
+}
+*::-webkit-scrollbar-thumb {
+  background: var(--os-scroll-thumb);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+  min-height: 2rem;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--os-scroll-thumb-hover);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+*::-webkit-scrollbar-corner {
+  background: transparent;
 }
 
 /* Font size: small = default compact; large ≈ previous portal scale */
