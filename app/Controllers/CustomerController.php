@@ -212,13 +212,23 @@ final class CustomerController extends CrudController
         $cdrs = [];
         try {
             $st = $pdo->prepare(
-                'SELECT id, setup_at, src, dst_raw, dst_normalized, disposition,
-                        duration_billable_customer, duration_actual, sip_response, customer_charge, currency
-                 FROM cdrs WHERE customer_id = ?
-                 ORDER BY setup_at DESC, id DESC LIMIT 40'
+                "SELECT c.id, c.setup_at, c.src, c.dst_raw, c.dst_normalized, c.disposition,
+                        c.duration_billable_customer, c.duration_actual, c.sip_response,
+                        c.customer_charge, c.currency, c.sip_trace, c.carrier_trunk_id,
+                        COALESCE(NULLIF(t.name, ''), '') AS trunk_name
+                 FROM cdrs c
+                 LEFT JOIN carrier_trunks t ON t.id = c.carrier_trunk_id
+                 WHERE c.customer_id = ?
+                 ORDER BY c.setup_at DESC, c.id DESC
+                 LIMIT 40"
             );
             $st->execute([$cid]);
-            $cdrs = $st->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+            $cdrs = [];
+            foreach ($st->fetchAll(\PDO::FETCH_ASSOC) ?: [] as $row) {
+                $trace = trim((string) ($row['sip_trace'] ?? ''));
+                $row['has_sip_trace'] = $trace !== '';
+                $cdrs[] = $row;
+            }
         } catch (\Throwable) {
         }
 

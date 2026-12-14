@@ -953,6 +953,18 @@ final class SipUserController extends CrudController
 
     protected function formValues(Request $r, ?array $existing, array $values): array
     {
+        if ($existing === null) {
+            $qCid = $r->query('customer_id');
+            if ((!isset($values['customer_id']) || (string) $values['customer_id'] === '')
+                && is_string($qCid) && ctype_digit($qCid)) {
+                $values['customer_id'] = $qCid;
+            }
+            $qMode = strtolower(trim((string) $r->query('connection_mode', '')));
+            if ((!isset($values['connection_mode']) || (string) $values['connection_mode'] === '')
+                && in_array($qMode, ['dynamic', 'ip'], true)) {
+                $values['connection_mode'] = $qMode;
+            }
+        }
         if (MediaPolicy::isDefault(isset($values['media_policy']) ? (string) $values['media_policy'] : null)) {
             $values['media_policy'] = '';
         }
