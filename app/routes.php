@@ -29,6 +29,7 @@ use Ownswitch\Controllers\MyRatesController;
 use Ownswitch\Controllers\OnlinePaymentController;
 use Ownswitch\Controllers\PaymentController;
 use Ownswitch\Controllers\PaymentSettingsController;
+use Ownswitch\Controllers\ChatboxSettingsController;
 use Ownswitch\Controllers\PaymentWebhookController;
 use Ownswitch\Controllers\PlanPrefixController;
 use Ownswitch\Controllers\AreaCodeController;
@@ -477,6 +478,10 @@ $router->group('', ['auth', 'tenant', 'features', 'csrf'], function (Router $r) 
     $r->post('/settings/payments/banks', [$paySettings, 'storeBank'], [$STAFF]);
     $r->post('/settings/payments/banks/{id}', [$paySettings, 'updateBank'], [$STAFF]);
     $r->post('/settings/payments/banks/{id}/delete', [$paySettings, 'destroyBank'], [$STAFF]);
+
+    $chatboxSettings = new ChatboxSettingsController();
+    $r->get('/settings/chatbox', [$chatboxSettings, 'edit'], [$STAFF]);
+    $r->post('/settings/chatbox', [$chatboxSettings, 'update'], [$STAFF]);
 
     // Magnus scaffold modules (every remaining menu item)
     $r->get('/modules/{slug}', [new ModuleScaffoldController(), 'show'], [$STAFF]);

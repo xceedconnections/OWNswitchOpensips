@@ -107,6 +107,7 @@ final class Menu
                 ['System Tools', '/settings/system-tools', self::STAFF],
                 ['Backup/Restore', '/settings/backup', self::STAFF],
                 ['Payments', '/settings/payments', self::STAFF],
+                ['Chatbox', '/settings/chatbox', self::STAFF],
                 ['Update', '/settings/version', self::STAFF],
                 ['System Status', '/system/status', self::STAFF],
                 ['User Access', '/settings/user-access', self::RESELLER_UP],
@@ -387,6 +388,14 @@ final class Menu
                 'type' => 'page',
                 'keywords' => ['bank', 'wire', 'transfer', 'payment', 'account'],
                 'blurb' => 'Payments → Bank',
+            ],
+            [
+                'title' => 'Chatbox · Tawk.to',
+                'path' => '/settings/chatbox?tab=tawk',
+                'section' => 'Settings',
+                'type' => 'page',
+                'keywords' => ['chatbox', 'tawk', 'tawk.to', 'chat', 'live chat', 'widget', 'support'],
+                'blurb' => 'Chatbox → Tawk.to',
             ],
             // Access matrix (vendor)
             [

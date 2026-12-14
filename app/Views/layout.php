@@ -178,6 +178,7 @@ if ($user && in_array($user['role'] ?? '', ['customer_owner', 'customer_tech'], 
         '/settings/system-tools' => 'bi-tools',
         '/settings/backup' => 'bi-cloud-arrow-down',
         '/settings/payments' => 'bi-credit-card-2-front',
+        '/settings/chatbox' => 'bi-chat-dots',
         '/settings/version' => 'bi-arrow-repeat',
         '/system/status' => 'bi-heart-pulse',
         '/settings/user-access' => 'bi-person-lock',
@@ -366,5 +367,38 @@ if ($user && in_array($user['role'] ?? '', ['customer_owner', 'customer_tech'], 
 <?php foreach (($pageScripts ?? []) as $src): ?>
 <script src="<?= e(asset((string) $src)) ?>"></script>
 <?php endforeach; ?>
+<?php
+// Tawk.to chat widget — only when Settings → Chatbox is ON and both IDs are set.
+$tawkPropertyId = '';
+$tawkWidgetId = '';
+$tawkEnabled = false;
+try {
+    $tawkSettings = new \Ownswitch\Services\Settings\SettingsService(\Ownswitch\App::db());
+    $tawkEnabled = $tawkSettings->bool('tawk_enabled');
+    $tawkPropertyId = trim((string) ($tawkSettings->get('tawk_property_id', '') ?? ''));
+    $tawkWidgetId = trim((string) ($tawkSettings->get('tawk_widget_id', '') ?? ''));
+} catch (\Throwable) {
+    $tawkEnabled = false;
+}
+if ($tawkEnabled
+    && $tawkPropertyId !== ''
+    && $tawkWidgetId !== ''
+    && preg_match('/^[A-Za-z0-9_-]+$/', $tawkPropertyId)
+    && preg_match('/^[A-Za-z0-9_-]+$/', $tawkWidgetId)
+):
+    $tawkSrc = 'https://embed.tawk.to/' . rawurlencode($tawkPropertyId) . '/' . rawurlencode($tawkWidgetId);
+    ?>
+<script>
+var Tawk_API = Tawk_API || {}, Tawk_LoadStart = new Date();
+(function () {
+    var s1 = document.createElement('script'), s0 = document.getElementsByTagName('script')[0];
+    s1.async = true;
+    s1.src = <?= json_encode($tawkSrc, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES) ?>;
+    s1.charset = 'UTF-8';
+    s1.setAttribute('crossorigin', '*');
+    s0.parentNode.insertBefore(s1, s0);
+})();
+</script>
+<?php endif; ?>
 </body>
 </html>

@@ -77,6 +77,10 @@ final class SettingsService
         'stripe_secret_key'           => ['Stripe secret key', 'secret', 'sk_test_… or sk_live_…. Leave blank on save to keep the current key', 'payments'],
         'stripe_webhook_secret'       => ['Stripe webhook secret', 'secret', 'whsec_… from the Stripe webhook endpoint. Leave blank to keep', 'payments'],
         'bank_transfer_enabled'       => ['Enable bank transfer', 'bool', 'Show International/Local bank details on Add funds when accounts are configured', 'payments'],
+        // Chatbox — edited on Settings → Chatbox (not the main Settings tabs).
+        'tawk_enabled'                => ['Enable Tawk.to', 'bool', 'When on, inject the Tawk.to chat widget on the portal (requires Property ID + Widget ID)', 'chatbox'],
+        'tawk_property_id'            => ['Tawk.to Property ID', 'text', 'From tawk.to → Administration → Chat Widget (embed URL …/PROPERTY_ID/WIDGET_ID)', 'chatbox'],
+        'tawk_widget_id'              => ['Tawk.to Widget ID', 'text', 'Usually “default” or the widget key from the embed URL', 'chatbox'],
     ];
 
     /** @return array<string,string> */
@@ -94,6 +98,7 @@ final class SettingsService
     {
         return [
             'payments' => 'Payments',
+            'chatbox' => 'Chatbox',
         ];
     }
 
@@ -248,6 +253,12 @@ final class SettingsService
                 if ($key === 'smtp_host' || $key === 'smtp_username' || $key === 'smtp_from_name'
                     || $key === 'paypal_client_id' || $key === 'stripe_publishable_key') {
                     $maxLen = 190;
+                }
+                if ($key === 'tawk_property_id' || $key === 'tawk_widget_id') {
+                    $maxLen = 64;
+                    if ($v !== '' && !preg_match('/^[A-Za-z0-9_-]+$/', $v)) {
+                        return [null, "{$label} may only contain letters, numbers, _ and -."];
+                    }
                 }
                 if (mb_strlen($v) > $maxLen) {
                     return [null, "{$label} must be at most {$maxLen} characters."];
