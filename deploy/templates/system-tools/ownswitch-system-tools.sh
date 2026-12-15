@@ -95,7 +95,16 @@ disk_clean() {
   fi
   [[ "$ret_days" =~ ^[0-9]+$ ]] || ret_days=7
   if [[ -d "$REC_DIR" && "$ret_days" -gt 0 ]]; then
-    find "$REC_DIR" -type f \( -name '*.wav' -o -name '*.mp3' -o -name '*.ogg' \) -mtime +"$ret_days" -delete 2>/dev/null || true
+    find "$REC_DIR" -type f \( -name '*.wav' -o -name '*.mp3' -o -name '*.ogg' -o -name '*.bak' -o -name '*.tmp' -o -name '*.rebuild' -o -name '*.new' \) -mtime +"$ret_days" -delete 2>/dev/null || true
+    # Sidecar leftovers from failed converts / debug rebuilds
+    find "$REC_DIR" -type f \( -name '*.wav.*' -o -name '*.badmix.bak' \) -mtime +0 -delete 2>/dev/null || true
+  fi
+  # Raw rtpengine pcap/metadata spool — only needed until WAV convert; drop finished leftovers.
+  local spool="${RTPENGINE_SPOOL_DIR:-/var/spool/rtpengine}"
+  if [[ -d "$spool" ]]; then
+    # Keep in-progress tmp briefly; purge closed pcaps/metadata older than 1 day (WAV already built or abandoned).
+    find "$spool/pcaps" "$spool/metadata" -type f -mtime +1 -delete 2>/dev/null || true
+    find "$spool/tmp" -type f -mtime +1 -delete 2>/dev/null || true
   fi
 
   journalctl --vacuum-time=7d --vacuum-size=500M >/dev/null 2>&1 || true

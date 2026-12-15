@@ -43,6 +43,13 @@ export RTPENGINE_SPOOL_DIR="/var/spool/rtpengine"
 export RECORDINGS_DIR="${OWN_VAR}/recordings"
 rt_user="root"; getent passwd rtpengine >/dev/null && rt_user="rtpengine"
 install -d -m 0750 -o "$rt_user" -g "$rt_user" "${RTPENGINE_SPOOL_DIR}"
+# pcaps/metadata/tmp: group-writable so portal (ownswitch in rtpengine group) can purge on delete.
+for _sub in pcaps metadata tmp; do
+  install -d -m 2770 -o "$rt_user" -g "$rt_user" "${RTPENGINE_SPOOL_DIR}/${_sub}"
+done
+if getent passwd ownswitch >/dev/null && getent group rtpengine >/dev/null; then
+  usermod -a -G rtpengine ownswitch 2>/dev/null || true
+fi
 # RTPengine writes recordings; portal (ownswitch) must be able to read them.
 chmod 751 "$(dirname "${RECORDINGS_DIR}")" 2>/dev/null || true
 rec_owner="$rt_user"

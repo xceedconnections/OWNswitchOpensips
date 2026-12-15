@@ -34,8 +34,8 @@ PrivateDevices=true
 ProtectKernelTunables=true
 ProtectControlGroups=true
 RestrictSUIDSGID=true
-ReadWritePaths=@@OWN_VAR@@ @@OWN_LOG@@
-ReadOnlyPaths=/var/spool/rtpengine
+# Recordings dir + rtpengine spool (convert WAV, then purge raw pcap/metadata).
+ReadWritePaths=@@OWN_VAR@@ @@OWN_LOG@@ /var/spool/rtpengine
 
 [Install]
 WantedBy=multi-user.target

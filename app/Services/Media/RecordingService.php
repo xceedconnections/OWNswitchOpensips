@@ -114,23 +114,125 @@ final class RecordingService
         ];
     }
 
-    /** Remove the database row and the wav. Returns false when the row is outside this tenant. */
+    /** Remove the database row, WAV (and sidecars), and matching rtpengine raw spool files. */
     public function delete(int $id, TenantScope $scope): bool
     {
         $row = $this->findAuthorized($id, $scope);
         if ($row === null) {
             return false;
         }
-        $abs = $this->resolvePath((string) ($row['file_path'] ?? ''));
-        if ($abs !== null && is_file($abs)) {
-            @unlink($abs);
-        }
         $cdrId = (int) ($row['cdr_id'] ?? 0);
+        $rel = (string) ($row['file_path'] ?? '');
+        $this->deleteRecordingFiles($rel);
+        if ($cdrId > 0) {
+            $st = $this->pdo->prepare('SELECT sip_call_id, uuid FROM cdrs WHERE id = ? LIMIT 1');
+            $st->execute([$cdrId]);
+            $cdr = $st->fetch(PDO::FETCH_ASSOC) ?: [];
+            $this->deleteSpoolForCall((string) ($cdr['sip_call_id'] ?? ''));
+            // UUID-named leftovers / failed convert temps.
+            $uuid = trim((string) ($cdr['uuid'] ?? ''));
+            if ($uuid !== '') {
+                $this->deleteRecordingFiles($uuid . '.wav');
+            }
+        }
+        $this->pdo->prepare('DELETE FROM recording_access_logs WHERE recording_id = ?')->execute([$id]);
         $this->pdo->prepare('DELETE FROM recordings WHERE id = ?')->execute([$id]);
         if ($cdrId > 0) {
             $this->pdo->prepare("UPDATE cdrs SET recording_status = 'deleted' WHERE id = ?")->execute([$cdrId]);
         }
         return true;
+    }
+
+    /** Delete WAV + common sidecar suffixes under the recordings directory. */
+    public function deleteRecordingFiles(string $relative): void
+    {
+        $relative = str_replace('\\', '/', $relative);
+        $relative = ltrim($relative, '/');
+        if ($relative === '' || str_contains($relative, '..') || str_contains($relative, "\0")) {
+            return;
+        }
+        $abs = $this->resolvePath($relative);
+        $candidates = [];
+        if ($abs !== null) {
+            $candidates[] = $abs;
+            foreach (['.bak', '.badmix.bak', '.tmp', '.new', '.rebuild'] as $suf) {
+                $candidates[] = $abs . $suf;
+            }
+            // Also uuid.wav.badmix.bak style already covered by abs+suf.
+            $dir = dirname($abs);
+            $base = basename($abs);
+            foreach (glob($dir . DIRECTORY_SEPARATOR . $base . '.*') ?: [] as $extra) {
+                $candidates[] = $extra;
+            }
+        } elseif ($this->baseDir !== null && $this->baseDir !== '' && is_dir($this->baseDir)) {
+            $base = rtrim($this->baseDir, '\\/') . DIRECTORY_SEPARATOR . $relative;
+            $candidates[] = $base;
+            foreach (glob($base . '.*') ?: [] as $extra) {
+                $candidates[] = $extra;
+            }
+        }
+        $recRoot = $this->baseDir !== null && $this->baseDir !== '' ? realpath($this->baseDir) : false;
+        if ($recRoot === false) {
+            return;
+        }
+        $rootSep = rtrim($recRoot, '\\/') . DIRECTORY_SEPARATOR;
+        foreach (array_unique($candidates) as $path) {
+            $real = realpath($path);
+            if ($real === false || !is_file($real) || !str_starts_with($real, $rootSep)) {
+                // Unresolved path (already gone) — try unlink of literal if still under base.
+                if (is_file($path) && str_starts_with($path, $rootSep)) {
+                    @unlink($path);
+                }
+                continue;
+            }
+            @unlink($real);
+        }
+    }
+
+    /** Remove rtpengine pcap + metadata leftovers for a SIP Call-ID. */
+    public function deleteSpoolForCall(string $callId): int
+    {
+        $callId = trim($callId);
+        if ($callId === '' || $this->spoolDir === null || $this->spoolDir === '') {
+            return 0;
+        }
+        $spool = realpath($this->spoolDir);
+        if ($spool === false || !is_dir($spool)) {
+            return 0;
+        }
+        $encoded = $this->encodeCallId($callId);
+        $prefix = explode('@', $callId, 2)[0];
+        if ($prefix === '' || strlen($prefix) < 8) {
+            return 0; // refuse overly broad globs
+        }
+        $removed = 0;
+        $dirs = [
+            $spool . DIRECTORY_SEPARATOR . 'pcaps',
+            $spool . DIRECTORY_SEPARATOR . 'metadata',
+            $spool . DIRECTORY_SEPARATOR . 'tmp',
+        ];
+        $patterns = [];
+        foreach ($dirs as $dir) {
+            if (!is_dir($dir)) {
+                continue;
+            }
+            $patterns[] = $dir . DIRECTORY_SEPARATOR . $encoded . '*';
+            $patterns[] = $dir . DIRECTORY_SEPARATOR . $prefix . '*';
+            $patterns[] = $dir . DIRECTORY_SEPARATOR . 'rtpengine-meta-' . $encoded . '*';
+            $patterns[] = $dir . DIRECTORY_SEPARATOR . 'rtpengine-meta-' . $prefix . '*';
+        }
+        foreach ($patterns as $pattern) {
+            foreach (glob($pattern) ?: [] as $path) {
+                $real = realpath($path);
+                if ($real === false || !is_file($real) || !str_starts_with($real, $spool . DIRECTORY_SEPARATOR)) {
+                    continue;
+                }
+                if (@unlink($real)) {
+                    $removed++;
+                }
+            }
+        }
+        return $removed;
     }
 
     /** @param list<int> $ids @return int rows removed */
@@ -288,6 +390,8 @@ final class RecordingService
             return false;
         }
         @chmod($out, 0660);
+        // Raw pcap/metadata are only needed until the WAV exists — free disk immediately.
+        $this->deleteSpoolForCall((string) ($row['sip_call_id'] ?? ''));
         return is_file($out);
     }
 
