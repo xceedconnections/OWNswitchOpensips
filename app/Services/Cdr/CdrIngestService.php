@@ -264,6 +264,24 @@ final class CdrIngestService
             }
         }
 
+        // Attach failover attempt legs (UNO 401 → Peer 200, etc.) to this CDR by Call-ID.
+        try {
+            $cid = trim((string) ($row['sip_call_id'] ?? $callId ?? ''));
+            if ($cid !== '') {
+                if ($answered) {
+                    // Winning (answered) CDR owns the full attempt path for this Call-ID.
+                    $this->pdo->prepare('UPDATE cdr_attempt_legs SET cdr_id = ? WHERE sip_call_id = ?')
+                        ->execute([$id, $cid]);
+                } else {
+                    $this->pdo->prepare(
+                        'UPDATE cdr_attempt_legs SET cdr_id = ? WHERE sip_call_id = ? AND cdr_id IS NULL'
+                    )->execute([$id, $cid]);
+                }
+            }
+        } catch (\Throwable $e) {
+            error_log('[ownswitch] attempt leg attach: ' . $e->getMessage());
+        }
+
         // Immediate report apply so Summary/PDD/SIP never miss a call (even if CDR is deleted before cron).
         try {
             (new \Ownswitch\Services\Reports\CallSummaryRollupService($this->pdo))->applyCdrId($id);

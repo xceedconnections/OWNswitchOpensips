@@ -25,8 +25,9 @@ final class SipCallPathSummary
 
         $out = [];
         if ($legs !== []) {
-            foreach ($legs as $i => $leg) {
-                $n = (int) ($leg['attempt_no'] ?? ($i + 1));
+            // Legs must already be chronological (failed trunk first, then answer).
+            foreach (array_values($legs) as $i => $leg) {
+                $n = $i + 1;
                 $role = $n <= 1 ? 'Primary' : ('Failover #' . ($n - 1));
                 $trunk = trim((string) ($leg['trunk_name'] ?? ''));
                 if ($trunk === '') {

@@ -461,7 +461,8 @@ final class CdrSearchService
     }
 
     /**
-     * Attempt legs keyed by tenant-scoped CDR id (never by Call-ID alone).
+     * Attempt legs keyed by tenant-scoped CDR id.
+     * Also resolves Call-ID matches so failover attempts (UNO then Peer) show on the answered CDR.
      *
      * @param list<int> $cdrIds
      * @return array<int,list<array<string,mixed>>>
@@ -474,17 +475,81 @@ final class CdrSearchService
         }
         try {
             $ph = implode(',', array_fill(0, count($cdrIds), '?'));
+            $meta = $this->pdo->prepare(
+                "SELECT id, sip_call_id, disposition FROM cdrs WHERE id IN ({$ph})"
+            );
+            $meta->execute($cdrIds);
+            $byId = [];
+            $callIds = [];
+            foreach ($meta->fetchAll(PDO::FETCH_ASSOC) ?: [] as $c) {
+                $id = (int) ($c['id'] ?? 0);
+                $cid = trim((string) ($c['sip_call_id'] ?? ''));
+                $byId[$id] = ['sip_call_id' => $cid, 'disposition' => (string) ($c['disposition'] ?? '')];
+                if ($cid !== '') {
+                    $callIds[$cid] = true;
+                }
+            }
+            $legs = [];
             $st = $this->pdo->prepare(
-                "SELECT * FROM cdr_attempt_legs WHERE cdr_id IN ({$ph}) ORDER BY attempt_no ASC, id ASC"
+                "SELECT * FROM cdr_attempt_legs WHERE cdr_id IN ({$ph})
+                 ORDER BY COALESCE(occurred_at, created_at) ASC,
+                   CASE
+                     WHEN IFNULL(sip_code,0) >= 400 THEN 0
+                     WHEN UPPER(IFNULL(disposition,'')) IN ('FAILED','NO_ANSWER','BUSY','CANCELLED','CAP') THEN 0
+                     WHEN IFNULL(sip_code,0) = 200 OR UPPER(IFNULL(disposition,'')) = 'ANSWERED' THEN 2
+                     ELSE 1 END ASC, id ASC"
             );
             $st->execute($cdrIds);
-            $out = [];
             foreach ($st->fetchAll(PDO::FETCH_ASSOC) ?: [] as $leg) {
-                $id = (int) ($leg['cdr_id'] ?? 0);
+                $legs[] = $leg;
+            }
+            if ($callIds !== []) {
+                $cph = implode(',', array_fill(0, count($callIds), '?'));
+                $st2 = $this->pdo->prepare(
+                    "SELECT * FROM cdr_attempt_legs WHERE sip_call_id IN ({$cph})
+                     ORDER BY COALESCE(occurred_at, created_at) ASC,
+                       CASE
+                         WHEN IFNULL(sip_code,0) >= 400 THEN 0
+                         WHEN UPPER(IFNULL(disposition,'')) IN ('FAILED','NO_ANSWER','BUSY','CANCELLED','CAP') THEN 0
+                         WHEN IFNULL(sip_code,0) = 200 OR UPPER(IFNULL(disposition,'')) = 'ANSWERED' THEN 2
+                         ELSE 1 END ASC, id ASC"
+                );
+                $st2->execute(array_keys($callIds));
+                foreach ($st2->fetchAll(PDO::FETCH_ASSOC) ?: [] as $leg) {
+                    $legs[] = $leg;
+                }
+            }
+            $out = [];
+            $seenByCdr = [];
+            foreach ($legs as $leg) {
                 $cap = CapBlockNote::code(trim((string) ($leg['sip_reason'] ?? '')));
                 $legCode = (int) ($leg['sip_code'] ?? 0);
                 $leg['sip_code_label'] = $cap ?? SipCode::label($legCode);
-                $out[$id][] = $leg;
+                $legCid = trim((string) ($leg['sip_call_id'] ?? ''));
+                $legCdr = (int) ($leg['cdr_id'] ?? 0);
+                foreach ($byId as $cdrId => $info) {
+                    $match = ($legCdr === $cdrId)
+                        || ($legCid !== '' && $legCid === $info['sip_call_id']);
+                    if (!$match) {
+                        continue;
+                    }
+                    $lid = (int) ($leg['id'] ?? 0);
+                    $key = $lid > 0
+                        ? ('id:' . $lid)
+                        : ('k:' . $legCid . ':' . (int) ($leg['carrier_trunk_id'] ?? 0) . ':' . $legCode);
+                    if (isset($seenByCdr[$cdrId][$key])) {
+                        continue;
+                    }
+                    $seenByCdr[$cdrId][$key] = true;
+                    $out[$cdrId][] = $leg;
+                }
+            }
+            foreach ($out as $cdrId => $list) {
+                $n = 0;
+                foreach ($list as $i => $leg) {
+                    $n++;
+                    $out[$cdrId][$i]['attempt_no'] = $n;
+                }
             }
             return $out;
         } catch (\Throwable) {

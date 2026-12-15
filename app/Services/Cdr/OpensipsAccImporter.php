@@ -465,11 +465,17 @@ final class OpensipsAccImporter
                     sip_code SMALLINT UNSIGNED NULL,
                     sip_reason VARCHAR(190) NULL,
                     disposition VARCHAR(32) NULL,
+                    occurred_at DATETIME(3) NULL,
                     created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
                     KEY ix_leg_callid (sip_call_id),
                     KEY ix_leg_cdr (cdr_id)
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4'
             );
+            try {
+                $this->portalDb->exec('ALTER TABLE cdr_attempt_legs ADD COLUMN occurred_at DATETIME(3) NULL AFTER disposition');
+            } catch (\Throwable) {
+                // column already exists
+            }
             $trunkId = isset($payload['carrier_trunk_id']) ? (int) $payload['carrier_trunk_id'] : null;
             $trunkName = null;
             if ($trunkId !== null) {
@@ -477,23 +483,84 @@ final class OpensipsAccImporter
                 $st->execute([$trunkId]);
                 $trunkName = ($v = $st->fetchColumn()) !== false ? (string) $v : null;
             }
-            $cnt = $this->portalDb->prepare('SELECT COUNT(*) FROM cdr_attempt_legs WHERE sip_call_id = ?');
-            $cnt->execute([$callid]);
+            $sipCode = isset($payload['sip_response']) ? (int) $payload['sip_response'] : null;
+            $reason = isset($payload['failure_reason']) ? mb_substr((string) $payload['failure_reason'], 0, 190) : null;
+            $disp = (string) ($payload['disposition'] ?? '');
+            $occurred = (string) ($payload['setup_at'] ?? '');
+            if ($occurred === '' || !preg_match('/^\d{4}-\d{2}-\d{2}/', $occurred)) {
+                $occurred = gmdate('Y-m-d H:i:s');
+            }
+            // Skip exact duplicates (ACC + missed can re-queue the same attempt).
+            $dup = $this->portalDb->prepare(
+                'SELECT id FROM cdr_attempt_legs
+                 WHERE sip_call_id = ? AND IFNULL(carrier_trunk_id,0) = ? AND IFNULL(sip_code,0) = ?
+                   AND IFNULL(disposition,\'\') = ?
+                 LIMIT 1'
+            );
+            $dup->execute([mb_substr($callid, 0, 190), (int) ($trunkId ?? 0), (int) ($sipCode ?? 0), $disp]);
+            if ($dup->fetchColumn()) {
+                return;
+            }
+            // Prefer binding to the answered CDR for this Call-ID when it already exists.
+            $cdrId = null;
+            $find = $this->portalDb->prepare(
+                "SELECT id FROM cdrs WHERE sip_call_id = ? AND disposition = 'ANSWERED' ORDER BY id DESC LIMIT 1"
+            );
+            $find->execute([mb_substr($callid, 0, 190)]);
+            $found = $find->fetchColumn();
+            if ($found !== false) {
+                $cdrId = (int) $found;
+            }
+            // Chronological attempt number from SIP time (not import order).
+            $cnt = $this->portalDb->prepare(
+                'SELECT COUNT(*) FROM cdr_attempt_legs
+                 WHERE sip_call_id = ? AND COALESCE(occurred_at, created_at) <= ?'
+            );
+            $cnt->execute([mb_substr($callid, 0, 190), $occurred]);
             $attemptNo = (int) $cnt->fetchColumn() + 1;
             $this->portalDb->prepare(
-                'INSERT INTO cdr_attempt_legs (sip_call_id, attempt_no, carrier_trunk_id, trunk_name, sip_code, sip_reason, disposition)
-                 VALUES (?,?,?,?,?,?,?)'
+                'INSERT INTO cdr_attempt_legs
+                    (sip_call_id, cdr_id, attempt_no, carrier_trunk_id, trunk_name, sip_code, sip_reason, disposition, occurred_at)
+                 VALUES (?,?,?,?,?,?,?,?,?)'
             )->execute([
                 mb_substr($callid, 0, 190),
+                $cdrId,
                 $attemptNo,
                 $trunkId,
                 $trunkName,
-                isset($payload['sip_response']) ? (int) $payload['sip_response'] : null,
-                isset($payload['failure_reason']) ? mb_substr((string) $payload['failure_reason'], 0, 190) : null,
-                (string) ($payload['disposition'] ?? ''),
+                $sipCode,
+                $reason,
+                $disp,
+                $occurred,
             ]);
+            // Keep attempt_no ordered after late inserts.
+            $this->renumberAttemptLegs(mb_substr($callid, 0, 190));
         } catch (\Throwable $e) {
             error_log('[ownswitch] attempt leg: ' . $e->getMessage());
+        }
+    }
+
+    private function renumberAttemptLegs(string $callid): void
+    {
+        try {
+            $st = $this->portalDb->prepare(
+                'SELECT id FROM cdr_attempt_legs WHERE sip_call_id = ?
+                 ORDER BY COALESCE(occurred_at, created_at) ASC,
+                   CASE
+                     WHEN IFNULL(sip_code,0) >= 400 THEN 0
+                     WHEN UPPER(IFNULL(disposition,\'\')) IN (\'FAILED\',\'NO_ANSWER\',\'BUSY\',\'CANCELLED\',\'CAP\') THEN 0
+                     WHEN IFNULL(sip_code,0) = 200 OR UPPER(IFNULL(disposition,\'\')) = \'ANSWERED\' THEN 2
+                     ELSE 1 END ASC,
+                   id ASC'
+            );
+            $st->execute([$callid]);
+            $n = 0;
+            $upd = $this->portalDb->prepare('UPDATE cdr_attempt_legs SET attempt_no = ? WHERE id = ?');
+            foreach ($st->fetchAll(PDO::FETCH_COLUMN) ?: [] as $id) {
+                $n++;
+                $upd->execute([$n, (int) $id]);
+            }
+        } catch (\Throwable) {
         }
     }
 

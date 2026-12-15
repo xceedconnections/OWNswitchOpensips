@@ -111,13 +111,9 @@ final class CdrController extends BaseController
         }
         $legs = [];
         try {
-            // Bind by tenant-scoped CDR id only (never by Call-ID alone — prevents cross-tenant leg leak).
-            $st = $this->db()->prepare(
-                'SELECT * FROM cdr_attempt_legs WHERE cdr_id = ? ORDER BY attempt_no ASC, id ASC'
-            );
-            $st->execute([(int) $row['id']]);
-            $legs = $st->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+            $legs = $this->loadAttemptLegs($row);
         } catch (\Throwable) {
+            $legs = [];
         }
         $webClientIp = '';
         $sipUser = trim((string) ($row['sip_username'] ?? ''));
@@ -256,6 +252,78 @@ final class CdrController extends BaseController
     }
 
     /** First non-DTMF codec token from a stored codecs list. */
+    /**
+     * Failover legs for SIP call path. Prefer cdr_id; also match Call-ID from this
+     * tenant-scoped CDR so UNO→Peer attempts appear even when legs were stored first.
+     *
+     * @param array<string,mixed> $row
+     * @return list<array<string,mixed>>
+     */
+    private function loadAttemptLegs(array $row): array
+    {
+        $cdrId = (int) ($row['id'] ?? 0);
+        $callId = trim((string) ($row['sip_call_id'] ?? ''));
+        if ($cdrId <= 0 && $callId === '') {
+            return [];
+        }
+        $sql = 'SELECT * FROM cdr_attempt_legs WHERE ';
+        $params = [];
+        if ($cdrId > 0 && $callId !== '') {
+            $sql .= 'cdr_id = ? OR sip_call_id = ?';
+            $params = [$cdrId, $callId];
+        } elseif ($cdrId > 0) {
+            $sql .= 'cdr_id = ?';
+            $params = [$cdrId];
+        } else {
+            $sql .= 'sip_call_id = ?';
+            $params = [$callId];
+        }
+        // Chronological first; on ties put failures before the answered winner
+        // so UNO 401 → Peer 200 shows as Primary / Failover.
+        $sql .= ' ORDER BY COALESCE(occurred_at, created_at) ASC,'
+            . ' CASE'
+            . '   WHEN IFNULL(sip_code,0) >= 400 THEN 0'
+            . "   WHEN UPPER(IFNULL(disposition,'')) IN ('FAILED','NO_ANSWER','BUSY','CANCELLED','CAP') THEN 0"
+            . "   WHEN IFNULL(sip_code,0) = 200 OR UPPER(IFNULL(disposition,'')) = 'ANSWERED' THEN 2"
+            . '   ELSE 1 END ASC, id ASC';
+        $st = $this->db()->prepare($sql);
+        $st->execute($params);
+        $legs = $st->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+        if ($legs === []) {
+            return [];
+        }
+        // Deduplicate by id, renumber attempts chronologically for display.
+        $seen = [];
+        $out = [];
+        $n = 0;
+        foreach ($legs as $leg) {
+            $id = (int) ($leg['id'] ?? 0);
+            if ($id > 0 && isset($seen[$id])) {
+                continue;
+            }
+            if ($id > 0) {
+                $seen[$id] = true;
+            }
+            $n++;
+            $leg['attempt_no'] = $n;
+            $out[] = $leg;
+        }
+        // Bind orphan legs to the answered CDR so list views see them too.
+        if ($cdrId > 0 && $callId !== '' && strtoupper((string) ($row['disposition'] ?? '')) === 'ANSWERED') {
+            try {
+                $this->db()->prepare(
+                    'UPDATE cdr_attempt_legs SET cdr_id = ? WHERE sip_call_id = ? AND (cdr_id IS NULL OR cdr_id = 0)'
+                )->execute([$cdrId, $callId]);
+                if ($out !== []) {
+                    $this->db()->prepare('UPDATE cdr_attempt_legs SET cdr_id = ? WHERE sip_call_id = ?')
+                        ->execute([$cdrId, $callId]);
+                }
+            } catch (\Throwable) {
+            }
+        }
+        return $out;
+    }
+
     private function firstAudioCodec(string $raw): ?string
     {
         foreach (\Ownswitch\Support\SipCodecs::normalizeList($raw) as $code) {
