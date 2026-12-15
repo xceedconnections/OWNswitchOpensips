@@ -14,6 +14,8 @@
  * @var list<array<string,mixed>> $providerTrunkStats
  * @var int $providerStatsWindow
  * @var int $providerLiveCalls
+ * @var bool $providerCapActive @var string $providerCapLabel
+ * @var bool $providerAddPrefix @var string $providerAddPrefixLabel
  */
 $action = $base . '/' . (int) $existing['id'];
 $canWrite = $canWrite ?? true;
@@ -31,6 +33,10 @@ $cdrs = is_array($providerCdrs ?? null) ? $providerCdrs : [];
 $dialogs = is_array($providerDialogs ?? null) ? $providerDialogs : [];
 $dialogsError = isset($providerDialogsError) ? (string) $providerDialogsError : null;
 $liveCalls = (int) ($providerLiveCalls ?? 0);
+$capActive = !empty($providerCapActive);
+$capLabel = trim((string) ($providerCapLabel ?? ''));
+$addPrefixOn = !empty($providerAddPrefix);
+$addPrefixLabel = trim((string) ($providerAddPrefixLabel ?? ''));
 $pid = (int) $existing['id'];
 $returnTo = '/providers/' . $pid . '/edit';
 
@@ -38,7 +44,7 @@ $ipTrunks = [];
 $authTrunks = [];
 foreach ($trunks as $tr) {
     $mode = strtolower(trim((string) ($tr['auth_mode'] ?? 'ip')));
-    if ($mode === 'ip') {
+    if ($mode === 'ip' || $mode === '') {
         $ipTrunks[] = $tr;
     } else {
         $authTrunks[] = $tr;
@@ -80,14 +86,28 @@ $presenceHtml = static function (array $tr): string {
         return '<span class="text-muted">—</span>';
     }
     $online = !empty($lat['online']);
-    $ms = $lat['ms'] ?? null;
-    $state = (string) ($lat['state'] ?? '');
-    $cls = $online ? 'text-success' : 'text-muted';
-    $label = $online ? 'Online' : ($state !== '' ? $state : 'Offline');
-    if ($ms !== null && (int) $ms > 0) {
-        $label .= ' · ' . (int) $ms . ' ms';
+    $ms = isset($lat['ms']) && is_numeric($lat['ms']) ? (int) $lat['ms'] : null;
+    $state = trim((string) ($lat['state'] ?? ''));
+    $dot = $online
+        ? '<span class="os-presence-dot os-presence-dot--on" title="' . e($state !== '' ? $state : 'Online') . '"></span>'
+        : '<span class="os-presence-dot os-presence-dot--off" title="' . e($state !== '' ? $state : 'Offline') . '"></span>';
+    if ($online && $ms !== null && $ms > 0) {
+        $cls = $ms < 80 ? 'success' : ($ms < 200 ? 'warning' : 'danger');
+        return '<span class="os-presence">' . $dot . ' <span class="os-mono text-' . e($cls) . '">' . e((string) $ms) . ' ms</span></span>';
     }
-    return '<span class="' . e($cls) . ' small fw-semibold">' . e($label) . '</span>';
+    if ($online) {
+        $lbl = $state !== '' ? $state : 'online';
+        return '<span class="os-presence">' . $dot . ' <span class="small text-muted">' . e($lbl) . '</span></span>';
+    }
+    return '<span class="os-presence">' . $dot . ' <span class="small text-muted">offline</span></span>';
+};
+$capCell = static function (array $tr): string {
+    $cap = trim((string) ($tr['rate_cap'] ?? ''));
+    if ($cap === '' || !is_numeric($cap) || (float) $cap <= 0) {
+        return '<span class="text-muted">—</span>';
+    }
+    $fmt = rtrim(rtrim(number_format((float) $cap, 8, '.', ''), '0'), '.');
+    return '<span class="badge text-bg-warning text-dark" title="Trunk CAP active">CAP ' . e($fmt) . '</span>';
 };
 ?>
 <div class="os-cx" data-os-cx-provider data-os-cx-initial-tab="<?= e($initialTab) ?>">
@@ -103,6 +123,16 @@ $presenceHtml = static function (array $tr): string {
                 <span class="os-cx-pill os-cx-pill--cps" title="Live dialogs on this provider’s trunks">
                     Live calls: <strong><?= e((string) $liveCalls) ?></strong>
                 </span>
+                <?php if ($capActive): ?>
+                    <span class="os-cx-pill os-cx-pill--warn" title="<?= e($capLabel) ?>">CAP: on<?= $capLabel !== '' ? ' · ' . e($capLabel) : '' ?></span>
+                <?php else: ?>
+                    <span class="os-cx-pill os-cx-pill--muted" title="No active trunk CAP">CAP: off</span>
+                <?php endif; ?>
+                <?php if ($addPrefixOn): ?>
+                    <span class="os-cx-pill os-cx-pill--warn" title="<?= e($addPrefixLabel) ?>">Add prefix: <?= e($addPrefixLabel) ?></span>
+                <?php else: ?>
+                    <span class="os-cx-pill os-cx-pill--muted" title="No trunk add-prefix">Add prefix: none</span>
+                <?php endif; ?>
             </div>
         </div>
         <div class="os-cx-head-actions">
@@ -185,19 +215,22 @@ $presenceHtml = static function (array $tr): string {
                         <div class="os-cx-card-body p-0">
                             <div class="table-responsive">
                                 <table class="table table-sm os-cx-table mb-0">
-                                    <thead><tr><th>Name</th><th>Host</th><th>Port</th><th>Channels</th><th>Live</th><th>Status</th><th></th></tr></thead>
+                                    <thead><tr><th>Name</th><th>Host / IP</th><th>Port</th><th>Channels</th><th>CAP</th><th>Add prefix</th><th>Live</th><th>Status</th><th></th></tr></thead>
                                     <tbody>
                                     <?php if ($ipTrunks === []): ?>
-                                        <tr><td colspan="7" class="text-muted text-center py-4">No Rows To Show</td></tr>
+                                        <tr><td colspan="9" class="text-muted text-center py-4">No IP peer trunks for this provider</td></tr>
                                     <?php else: foreach ($ipTrunks as $tr):
                                         $tid = (int) ($tr['id'] ?? 0);
                                         $editUrl = url('/trunks/' . $tid . '/edit?' . http_build_query(['return_to' => $returnTo . '?tab=auth']));
+                                        $ap = trim((string) ($tr['add_prefix'] ?? ''));
                                         ?>
                                         <tr>
                                             <td><a href="<?= e($editUrl) ?>"><?= e((string) ($tr['name'] ?? '')) ?></a></td>
                                             <td class="os-mono small"><?= e((string) ($tr['host'] ?? '')) ?></td>
                                             <td><?= e((string) ($tr['port'] ?? '')) ?></td>
                                             <td><?= e((string) ($tr['max_channels'] ?? '')) ?></td>
+                                            <td><?= $capCell($tr) ?></td>
+                                            <td class="os-mono small"><?= $ap !== '' ? e($ap) : '<span class="text-muted">—</span>' ?></td>
                                             <td><?= $presenceHtml($tr) ?></td>
                                             <td><span class="os-cx-chip"><?= e((string) ($tr['status'] ?? '')) ?></span></td>
                                             <td class="text-end">
@@ -208,7 +241,7 @@ $presenceHtml = static function (array $tr): string {
                                     </tbody>
                                 </table>
                             </div>
-                            <div class="os-cx-table-foot">Total Rows: <?= count($ipTrunks) ?></div>
+                            <div class="os-cx-table-foot">Total Rows: <?= count($ipTrunks) ?> · IP peer = vendor allowlists this switch</div>
                         </div>
                     </div>
                     <div class="os-cx-card">
@@ -227,20 +260,23 @@ $presenceHtml = static function (array $tr): string {
                         <div class="os-cx-card-body p-0">
                             <div class="table-responsive">
                                 <table class="table table-sm os-cx-table mb-0">
-                                    <thead><tr><th>Name</th><th>Auth</th><th>Username</th><th>Host</th><th>Live</th><th>Status</th><th></th></tr></thead>
+                                    <thead><tr><th>Name</th><th>Auth</th><th>Username</th><th>Host</th><th>CAP</th><th>Add prefix</th><th>Live</th><th>Status</th><th></th></tr></thead>
                                     <tbody>
                                     <?php if ($authTrunks === []): ?>
-                                        <tr><td colspan="7" class="text-muted text-center py-4">No Rows To Show</td></tr>
+                                        <tr><td colspan="9" class="text-muted text-center py-4">No username/password trunks for this provider</td></tr>
                                     <?php else: foreach ($authTrunks as $tr):
                                         $tid = (int) ($tr['id'] ?? 0);
                                         $editUrl = url('/trunks/' . $tid . '/edit?' . http_build_query(['return_to' => $returnTo . '?tab=auth']));
                                         $mode = (string) ($tr['auth_mode'] ?? '');
+                                        $ap = trim((string) ($tr['add_prefix'] ?? ''));
                                         ?>
                                         <tr>
                                             <td><a href="<?= e($editUrl) ?>"><?= e((string) ($tr['name'] ?? '')) ?></a></td>
                                             <td><span class="os-cx-chip"><?= e($authModeLabel($mode)) ?></span></td>
                                             <td class="os-mono"><?= e((string) ($tr['auth_username'] ?? '—')) ?></td>
                                             <td class="os-mono small"><?= e((string) ($tr['host'] ?? '')) ?></td>
+                                            <td><?= $capCell($tr) ?></td>
+                                            <td class="os-mono small"><?= $ap !== '' ? e($ap) : '<span class="text-muted">—</span>' ?></td>
                                             <td><?= $presenceHtml($tr) ?></td>
                                             <td><span class="os-cx-chip"><?= e((string) ($tr['status'] ?? '')) ?></span></td>
                                             <td class="text-end">
@@ -251,7 +287,7 @@ $presenceHtml = static function (array $tr): string {
                                     </tbody>
                                 </table>
                             </div>
-                            <div class="os-cx-table-foot">Total Rows: <?= count($authTrunks) ?></div>
+                            <div class="os-cx-table-foot">Total Rows: <?= count($authTrunks) ?> · REGISTER / Invite digest</div>
                         </div>
                     </div>
                 </div>
@@ -326,18 +362,18 @@ $presenceHtml = static function (array $tr): string {
                 </div>
             </section>
 
-            <!-- Payment -->
+            <!-- Payment: provider refills only -->
             <section class="os-cx-panel" data-os-cx-panel="payment" role="tabpanel" hidden>
                 <div class="os-cx-card">
                     <div class="os-cx-card-head">
-                        <h2 class="os-cx-card-title">Payments / ledger</h2>
+                        <h2 class="os-cx-card-title">Provider refills</h2>
                         <div class="d-flex gap-2">
                             <?php if ($canWrite): ?>
                                 <a class="btn btn-primary btn-sm" href="<?= e(url('/billing/refill?' . http_build_query([
                                     'target' => 'provider',
                                     'carrier_id' => (string) $pid,
                                     'return_to' => $returnTo . '?tab=payment',
-                                ]))) ?>"><i class="bi bi-plus-lg me-1"></i>Refill</a>
+                                ]))) ?>"><i class="bi bi-plus-lg me-1"></i>Add refill</a>
                             <?php endif; ?>
                         </div>
                     </div>
@@ -347,19 +383,27 @@ $presenceHtml = static function (array $tr): string {
                                 <thead><tr><th>Description</th><th>Date</th><th>Amount</th><th>Type</th></tr></thead>
                                 <tbody>
                                 <?php if ($payments === []): ?>
-                                    <tr><td colspan="4" class="text-muted text-center py-4">No Rows To Show</td></tr>
-                                <?php else: foreach ($payments as $p): ?>
+                                    <tr><td colspan="4" class="text-muted text-center py-4">No provider refills yet</td></tr>
+                                <?php else: foreach ($payments as $p):
+                                    $etype = (string) ($p['entry_type'] ?? '');
+                                    $typeLabel = match ($etype) {
+                                        'topup' => 'Refill',
+                                        'adjustment' => 'Adjustment',
+                                        'refund' => 'Refund',
+                                        default => $etype,
+                                    };
+                                    ?>
                                     <tr>
-                                        <td><?= e((string) ($p['description'] ?? $p['external_ref'] ?? '—')) ?></td>
+                                        <td><?= e((string) ($p['description'] ?? $p['external_ref'] ?? 'Provider refill')) ?></td>
                                         <td><?= e(fmt_local(isset($p['created_at']) ? (string) $p['created_at'] : null)) ?></td>
                                         <td><?= e($fmtMoney((string) ($p['amount'] ?? '0'), (string) ($p['currency'] ?? $currency))) ?></td>
-                                        <td><span class="os-cx-chip"><?= e((string) ($p['entry_type'] ?? '')) ?></span></td>
+                                        <td><span class="os-cx-chip"><?= e($typeLabel) ?></span></td>
                                     </tr>
                                 <?php endforeach; endif; ?>
                                 </tbody>
                             </table>
                         </div>
-                        <div class="os-cx-table-foot">Total Rows: <?= count($payments) ?> · Balance is bookkeeping only (does not block trunks)</div>
+                        <div class="os-cx-table-foot">Total Rows: <?= count($payments) ?> · Refills / adjustments / refunds only (call buy charges excluded)</div>
                     </div>
                 </div>
             </section>

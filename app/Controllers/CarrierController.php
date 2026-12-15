@@ -713,9 +713,10 @@ final class CarrierController extends CrudController
 
         $trunks = [];
         try {
+            // `qualify` is a MySQL reserved word — must be quoted.
             $st = $pdo->prepare(
                 "SELECT id, name, host, port, transport, status, auth_mode, auth_username,
-                        max_channels, max_cps, qualify
+                        max_channels, max_cps, `qualify`, rate_cap, add_prefix, remove_prefix
                  FROM carrier_trunks WHERE carrier_id = ? ORDER BY name ASC LIMIT 200"
             );
             $st->execute([$cid]);
@@ -725,6 +726,21 @@ final class CarrierController extends CrudController
             }
         } catch (\Throwable $e) {
             error_log('[ownswitch] provider trunks: ' . $e->getMessage());
+            // Fallback without optional columns if schema is older.
+            try {
+                $st = $pdo->prepare(
+                    "SELECT id, name, host, port, transport, status, auth_mode, auth_username,
+                            max_channels, max_cps, `qualify`
+                     FROM carrier_trunks WHERE carrier_id = ? ORDER BY name ASC LIMIT 200"
+                );
+                $st->execute([$cid]);
+                $trunks = $st->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+                if ($trunks !== []) {
+                    $trunks = $this->enrichTrunkPresence($trunks);
+                }
+            } catch (\Throwable $e2) {
+                error_log('[ownswitch] provider trunks fallback: ' . $e2->getMessage());
+            }
         }
 
         $trunkNameById = [];
@@ -753,12 +769,14 @@ final class CarrierController extends CrudController
             error_log('[ownswitch] provider rates: ' . $e->getMessage());
         }
 
+        // Provider refills only (not per-call buy charges).
         $payments = [];
         try {
             $st = $pdo->prepare(
                 "SELECT id, created_at, entry_type, amount, currency, description, external_ref
                  FROM carrier_ledger_entries
                  WHERE carrier_id = ?
+                   AND entry_type IN ('topup','adjustment','refund')
                  ORDER BY created_at DESC, id DESC
                  LIMIT 40"
             );
@@ -766,6 +784,8 @@ final class CarrierController extends CrudController
             $payments = $st->fetchAll(\PDO::FETCH_ASSOC) ?: [];
         } catch (\Throwable) {
         }
+
+        $capSummary = $this->providerCapPrefixSummary($trunks);
 
         $cdrs = [];
         try {
@@ -827,6 +847,45 @@ final class CarrierController extends CrudController
             'providerLiveCalls' => $liveCalls,
             'providerTrunkStats' => $trunkStats,
             'providerStatsWindow' => $window,
+            'providerCapActive' => $capSummary['cap_active'],
+            'providerCapLabel' => $capSummary['cap_label'],
+            'providerAddPrefix' => $capSummary['add_prefix'],
+            'providerAddPrefixLabel' => $capSummary['add_prefix_label'],
+        ];
+    }
+
+    /**
+     * Header pills: whether any active trunk has CAP / add-prefix applied.
+     *
+     * @param list<array<string,mixed>> $trunks
+     * @return array{cap_active:bool,cap_label:string,add_prefix:bool,add_prefix_label:string}
+     */
+    private function providerCapPrefixSummary(array $trunks): array
+    {
+        $caps = [];
+        $prefixes = [];
+        foreach ($trunks as $tr) {
+            if (($tr['status'] ?? '') !== 'active') {
+                continue;
+            }
+            $cap = trim((string) ($tr['rate_cap'] ?? ''));
+            if ($cap !== '' && is_numeric($cap) && (float) $cap > 0) {
+                $name = (string) ($tr['name'] ?? 'trunk');
+                $caps[] = $name . ' @ ' . rtrim(rtrim(number_format((float) $cap, 8, '.', ''), '0'), '.');
+            }
+            $ap = trim((string) ($tr['add_prefix'] ?? ''));
+            if ($ap !== '') {
+                $name = (string) ($tr['name'] ?? 'trunk');
+                $prefixes[] = $name . ' +' . $ap;
+            }
+        }
+        return [
+            'cap_active' => $caps !== [],
+            'cap_label' => $caps === [] ? '' : implode(' · ', array_slice($caps, 0, 3))
+                . (count($caps) > 3 ? ' +' . (count($caps) - 3) : ''),
+            'add_prefix' => $prefixes !== [],
+            'add_prefix_label' => $prefixes === [] ? '' : implode(' · ', array_slice($prefixes, 0, 3))
+                . (count($prefixes) > 3 ? ' +' . (count($prefixes) - 3) : ''),
         ];
     }
 
