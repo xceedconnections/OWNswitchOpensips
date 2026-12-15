@@ -180,6 +180,17 @@ final class DialInviteService
             }
         }
 
+        // Low ASR cool-down on single-trunk groups (settings → System Tools → ASR Cool-down).
+        try {
+            $sipId = (int) ($acct['id'] ?? 0);
+            $cool = new AsrCooldownService($this->pdo);
+            if ($cool->shouldDeny($user, $sipId, $rplan)) {
+                return ['ok' => false, 'deny' => 'asr_cooldown', 'fields' => $fields];
+            }
+        } catch (\Throwable) {
+            // never block dial path on cool-down errors
+        }
+
         return ['ok' => true, 'deny' => null, 'fields' => $fields];
     }
 

@@ -84,6 +84,12 @@ if [[ -z "${OPENSIPS_PREPARE_DIAL_ROUTE:-}" ]]; then
 			send_reply(503, "Congestion");
 			exit;
 		}
+		if ($var(prep_out) =~ "asr_cooldown") {
+			# No ACC — cool-down must not write more CDRs (that would keep ASR low forever).
+			xlog("L_WARN", "ASR Cooldown user=$var(prep_user) from=$si\n");
+			send_reply(503, "ASR Cooldown");
+			exit;
+		}
 		if ($var(prep_out) =~ "no_customer" || $var(prep_out) =~ "no_user") {
 			xlog("L_WARN", "Account Unavailable user=$var(prep_user) out=$var(prep_out)\n");
 			$acc_extra(talk) = 0;
@@ -130,6 +136,11 @@ if [[ -z "${OPENSIPS_PREPARE_DIAL_ROUTE:-}" ]]; then
 			$acc_extra(talk) = 0;
 			acc_db_request("503 Congestion", "acc");
 			send_reply(503, "Congestion");
+			exit;
+		}
+		if ($var(prep_out) =~ "asr_cooldown") {
+			xlog("L_WARN", "ASR Cooldown user=$var(prep_user) from=$si\n");
+			send_reply(503, "ASR Cooldown");
 			exit;
 		}
 		if ($var(prep_out) =~ "no_customer" || $var(prep_out) =~ "no_user") {

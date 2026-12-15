@@ -339,6 +339,14 @@ final class Menu
                 'keywords' => ['wipe', 'reports', 'summary', 'rollup', 'clear summaries'],
                 'blurb' => 'System Tools → Wipe Reports',
             ],
+            [
+                'title' => 'ASR Cool-down',
+                'path' => '/settings/system-tools?tab=asr-cooldown',
+                'section' => 'Settings',
+                'type' => 'page',
+                'keywords' => ['asr', 'cooldown', 'cool-down', 'low asr', 'cpu', 'block', 'sip user'],
+                'blurb' => 'System Tools → ASR Cool-down',
+            ],
             // Main Settings tabs
             [
                 'title' => 'Settings · General',
@@ -505,6 +513,7 @@ final class Menu
             ['title' => 'Dial Lab CPS/CC', 'path' => '/dial-lab', 'page' => 'Dial Lab', 'keywords' => ['cps', 'cc', 'lab', 'test', 'dummy']],
             ['title' => 'Wipe reports', 'path' => '/settings/system-tools?tab=wipe', 'page' => 'System Tools', 'keywords' => ['wipe', 'reports', 'summary', 'rollup']],
             ['title' => 'Admin SIP (spy)', 'path' => '/settings/system-tools?tab=admin-sip', 'page' => 'System Tools', 'keywords' => ['admin sip', 'spy', 'listen', 'monitor']],
+            ['title' => 'ASR Cool-down', 'path' => '/settings/system-tools?tab=asr-cooldown', 'page' => 'System Tools', 'keywords' => ['asr', 'cooldown', 'cool-down', 'low asr', 'cpu']],
             ['title' => 'Restart OpenSIPS', 'path' => '/settings/system-tools?tab=restart', 'page' => 'System Tools', 'keywords' => ['restart', 'reload', 'opensips']],
             ['title' => 'Desktop API gate', 'path' => '/settings/system-tools?tab=api', 'page' => 'System Tools', 'keywords' => ['api', 'desktop', 'softphone']],
             ['title' => 'Refill balance', 'path' => '/billing/refill', 'page' => 'Refills', 'keywords' => ['refill', 'credit', 'balance', 'topup']],

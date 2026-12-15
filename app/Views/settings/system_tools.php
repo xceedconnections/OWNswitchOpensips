@@ -1,8 +1,10 @@
 <?php
 /** @var string $tab @var bool $helper @var array $diskStatus @var bool $diskJustCleaned @var string $diskFreed @var array $cron @var array $restartStatus @var bool $apiEnabled */
-$tab = in_array(($tab ?? 'disk'), ['disk', 'restart', 'api', 'cron', 'firewall', 'wipe', 'admin-sip', 'attention'], true) ? $tab : 'disk';
+$tab = in_array(($tab ?? 'disk'), ['disk', 'restart', 'api', 'cron', 'firewall', 'wipe', 'admin-sip', 'attention', 'asr-cooldown'], true) ? $tab : 'disk';
 $attentionCatalog = is_array($attentionCatalog ?? null) ? $attentionCatalog : [];
 $attentionSaved = !empty($attentionSaved);
+$asrCooldown = is_array($asrCooldown ?? null) ? $asrCooldown : [];
+$asrCooldownSaved = !empty($asrCooldownSaved);
 $firewall = is_array($firewall ?? null) ? $firewall : [];
 $wipeStatus = is_array($wipeStatus ?? null) ? $wipeStatus : [];
 $wipeJustDone = !empty($wipeJustDone);
@@ -46,7 +48,7 @@ if (!isset($reportIntervals[$reportIntervalMin])) {
 <div class="os-page-head">
     <div>
         <h1 class="os-page-title">System Tools</h1>
-        <p class="os-page-sub">Disk cleanup, restarts, API gate, cron, firewall, Admin SIP, attention alerts, and scheduled jobs</p>
+        <p class="os-page-sub">Disk cleanup, restarts, API gate, cron, firewall, Admin SIP, attention alerts, ASR cool-down, and scheduled jobs</p>
     </div>
     <a class="btn btn-outline-secondary btn-sm" href="<?= e(url('/settings')) ?>"><i class="bi bi-gear me-1"></i>Settings</a>
 </div>
@@ -71,6 +73,7 @@ sudo bash /opt/ownswitch-src/deploy/install-disk-clean-helper.sh</pre>
         'wipe' => ['Wipe Reports', 'bi-eraser'],
         'admin-sip' => ['Admin SIP', 'bi-headset'],
         'attention' => ['Attention', 'bi-exclamation-triangle'],
+        'asr-cooldown' => ['ASR Cool-down', 'bi-thermometer-half'],
     ];
     $allowedTabs = is_array($allowedTabs ?? null) ? $allowedTabs : array_keys($tabs);
     foreach ($tabs as $id => [$label, $icon]):
@@ -594,6 +597,74 @@ sudo bash /opt/ownswitch-src/deploy/install-disk-clean-helper.sh</pre>
             <button type="submit" class="btn btn-primary btn-sm" data-once>
                 <i class="bi bi-check2 me-1"></i>Save attention alerts
             </button>
+        </form>
+    </div>
+<?php elseif ($tab === 'asr-cooldown'): ?>
+    <?php if ($asrCooldownSaved): ?>
+        <div class="alert alert-success py-2">ASR Cool-down settings saved.</div>
+    <?php endif; ?>
+    <?php
+        $acEn = !empty($asrCooldown['enabled']);
+        $acWin = (int) ($asrCooldown['window_min'] ?? 5);
+        $acMin = (int) ($asrCooldown['min_attempts'] ?? 20);
+        $acAsr = (int) ($asrCooldown['max_asr_pct'] ?? 20);
+        $acBlock = (int) ($asrCooldown['block_min'] ?? 5);
+        $acSingle = !isset($asrCooldown['single_trunk_only']) || !empty($asrCooldown['single_trunk_only']);
+    ?>
+    <div class="os-panel p-3 p-md-4">
+        <h2 class="h5 mb-1">ASR Cool-down</h2>
+        <p class="text-muted small mb-3">
+            When a SIP user dials a trunk group with <strong>only one trunk</strong> (no failover) and their
+            answer rate stays at or below the threshold, Ownswitch rejects new INVITEs from that user for a cool-down
+            period (no ACC / no CDR flood). After the cool-down, traffic is accepted again and re-evaluated.
+        </p>
+        <form method="post" action="<?= e(url('/settings/system-tools/asr-cooldown')) ?>" class="row g-3">
+            <?= csrf_field() ?>
+            <div class="col-12">
+                <div class="form-check form-switch">
+                    <input class="form-check-input" type="checkbox" role="switch" id="asr_en"
+                           name="asr_cooldown[enabled]" value="1"<?= $acEn ? ' checked' : '' ?>>
+                    <label class="form-check-label fw-semibold" for="asr_en">Enable ASR Cool-down</label>
+                </div>
+            </div>
+            <div class="col-md-4">
+                <label class="form-label" for="asr_win">Lookback window (minutes)</label>
+                <input type="number" min="1" max="60" class="form-control form-control-sm" id="asr_win"
+                       name="asr_cooldown[window_min]" value="<?= e((string) $acWin) ?>">
+                <div class="form-text">How far back to measure ASR (default 5).</div>
+            </div>
+            <div class="col-md-4">
+                <label class="form-label" for="asr_min">Min attempts</label>
+                <input type="number" min="5" max="5000" class="form-control form-control-sm" id="asr_min"
+                       name="asr_cooldown[min_attempts]" value="<?= e((string) $acMin) ?>">
+                <div class="form-text">Ignore quiet users until this many setups.</div>
+            </div>
+            <div class="col-md-4">
+                <label class="form-label" for="asr_pct">Max ASR % (cool-down at or below)</label>
+                <input type="number" min="0" max="100" class="form-control form-control-sm" id="asr_pct"
+                       name="asr_cooldown[max_asr_pct]" value="<?= e((string) $acAsr) ?>">
+                <div class="form-text">e.g. 20 = cool down when ASR ≤ 20% (≈80% failed).</div>
+            </div>
+            <div class="col-md-4">
+                <label class="form-label" for="asr_block">Cool-down duration (minutes)</label>
+                <input type="number" min="1" max="120" class="form-control form-control-sm" id="asr_block"
+                       name="asr_cooldown[block_min]" value="<?= e((string) $acBlock) ?>">
+                <div class="form-text">Refuse INVITEs this long, then re-check.</div>
+            </div>
+            <div class="col-md-8 d-flex align-items-end">
+                <div class="form-check form-switch mb-2">
+                    <input class="form-check-input" type="checkbox" role="switch" id="asr_single"
+                           name="asr_cooldown[single_trunk_only]" value="1"<?= $acSingle ? ' checked' : '' ?>>
+                    <label class="form-check-label" for="asr_single">
+                        Only when trunk group has exactly 1 trunk (no failover)
+                    </label>
+                </div>
+            </div>
+            <div class="col-12">
+                <button type="submit" class="btn btn-primary btn-sm" data-once>
+                    <i class="bi bi-check2 me-1"></i>Save ASR Cool-down
+                </button>
+            </div>
         </form>
     </div>
 <?php endif; ?>

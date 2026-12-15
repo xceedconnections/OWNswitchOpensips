@@ -44,6 +44,7 @@ final class FeatureVisibilityService
         'wipe' => 'menu.settings.system_tools.wipe',
         'admin-sip' => 'menu.settings.system_tools.admin_sip',
         'attention' => 'menu.settings.system_tools.attention',
+        'asr-cooldown' => 'menu.settings.system_tools.asr_cooldown',
     ];
 
     /**
@@ -116,6 +117,7 @@ final class FeatureVisibilityService
             'menu.settings.system_tools.wipe' => ['Wipe Reports', 'admin', '/settings/system-tools?tab=wipe', 'Settings', 'menu.settings.system_tools'],
             'menu.settings.system_tools.admin_sip' => ['Admin SIP', 'admin', '/settings/system-tools?tab=admin-sip', 'Settings', 'menu.settings.system_tools'],
             'menu.settings.system_tools.attention' => ['Attention', 'admin', '/settings/system-tools?tab=attention', 'Settings', 'menu.settings.system_tools'],
+            'menu.settings.system_tools.asr_cooldown' => ['ASR Cool-down', 'admin', '/settings/system-tools?tab=asr-cooldown', 'Settings', 'menu.settings.system_tools'],
             'menu.settings.backup' => ['Backup/Restore', 'admin', '/settings/backup', 'Settings'],
             'menu.settings.version' => ['Update', 'admin', '/settings/version', 'Settings'],
             'menu.settings.system_status' => ['System Status', 'admin', '/system/status', 'Settings'],
@@ -235,6 +237,7 @@ final class FeatureVisibilityService
             '/settings/system-tools/wipe-reports' => 'menu.settings.system_tools.wipe',
             '/settings/system-tools/admin-sip' => 'menu.settings.system_tools.admin_sip',
             '/settings/system-tools/attention' => 'menu.settings.system_tools.attention',
+            '/settings/system-tools/asr-cooldown' => 'menu.settings.system_tools.asr_cooldown',
             '/settings/firewall' => 'menu.settings.system_tools.firewall',
             '/settings/disk-clean' => 'menu.settings.system_tools.disk',
             '/settings/restart' => 'menu.settings.system_tools.restart',

@@ -16,7 +16,7 @@ use Ownswitch\Services\System\SystemToolsService;
 
 final class SystemToolsController extends BaseController
 {
-    private const TABS = ['disk', 'restart', 'api', 'cron', 'firewall', 'wipe', 'admin-sip', 'attention'];
+    private const TABS = ['disk', 'restart', 'api', 'cron', 'firewall', 'wipe', 'admin-sip', 'attention', 'asr-cooldown'];
 
     public function index(Request $r, array $p = []): Response
     {
@@ -82,6 +82,10 @@ final class SystemToolsController extends BaseController
         if ($tab === 'attention') {
             $attentionCatalog = (new \Ownswitch\Services\Dashboard\AttentionAlertService($this->db()))->catalogWithState();
         }
+        $asrCooldown = [];
+        if ($tab === 'asr-cooldown') {
+            $asrCooldown = (new \Ownswitch\Services\Dial\AsrCooldownService($this->db()))->config();
+        }
 
         return $this->view('settings/system_tools', [
             'title' => 'System Tools',
@@ -107,6 +111,8 @@ final class SystemToolsController extends BaseController
             'adminSipHost' => $adminSipHost,
             'attentionCatalog' => $attentionCatalog,
             'attentionSaved' => (string) $r->query('attention', '') === '1',
+            'asrCooldown' => $asrCooldown,
+            'asrCooldownSaved' => (string) $r->query('asr', '') === '1',
         ]);
     }
 
@@ -124,6 +130,20 @@ final class SystemToolsController extends BaseController
             'kinds' => array_keys(\Ownswitch\Services\Dashboard\AttentionAlertService::CATALOG),
         ]);
         return $this->redirect($r, '/settings/system-tools?tab=attention&attention=1', 'Attention alerts saved.');
+    }
+
+    public function saveAsrCooldown(Request $r, array $p = []): Response
+    {
+        $features = new FeatureVisibilityService($this->db());
+        $user = $this->user($r);
+        if (!in_array('asr-cooldown', $features->allowedSystemToolsTabs($user), true)) {
+            return $this->forbidden('403 Forbidden — ASR Cool-down settings are disabled for your account.');
+        }
+        $posted = is_array($r->post['asr_cooldown'] ?? null) ? $r->post['asr_cooldown'] : [];
+        $svc = new \Ownswitch\Services\Dial\AsrCooldownService($this->db());
+        $svc->saveConfig($posted, isset($user['id']) ? (int) $user['id'] : null);
+        $this->audit($r, 'asr_cooldown_settings_update', 'system_settings', 0, null, $svc->config());
+        return $this->redirect($r, '/settings/system-tools?tab=asr-cooldown&asr=1', 'ASR Cool-down settings saved.');
     }
 
     public function adminSipCreate(Request $r, array $p = []): Response
