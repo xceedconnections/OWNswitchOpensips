@@ -197,12 +197,13 @@ final class CdrIngestService
             $row['carrier_id'] = $this->carrierOfTrunk($d['carrier_trunk_id']);
         }
 
-        // Always stamp Delay BYE / MCD / Codec on sip_trace (including 0s → not applied).
+        // Always stamp Delay BYE / MCD / Codec / Hangup on sip_trace (including 0s → not applied).
         $row['sip_trace'] = $this->annotateSipTrace(
             isset($row['sip_trace']) ? (string) $row['sip_trace'] : ($d['sip_trace'] ?? null),
             $duration,
             $d['carrier_trunk_id'] ?? null,
-            isset($row['codec']) ? (string) $row['codec'] : ($d['codec'] ?? null)
+            isset($row['codec']) ? (string) $row['codec'] : ($d['codec'] ?? null),
+            isset($row['hangup_initiator']) ? (string) $row['hangup_initiator'] : ($d['hangup_initiator'] ?? null)
         );
 
         // Persist CDR + ledger atomically so a crash can never leave a charge without a CDR (or vice versa).
@@ -491,13 +492,13 @@ final class CdrIngestService
         return DelayedBye::carrierDuration($actual, $mcd, $extra, true);
     }
 
-    /** Merge Delay BYE / MCD / Codec annotation into sip_trace for CDR detail. */
-    private function annotateSipTrace(?string $trace, int $actual, ?int $trunkId, ?string $codec = null): ?string
+    /** Merge Delay BYE / MCD / Codec / Hangup annotation into sip_trace for CDR detail. */
+    private function annotateSipTrace(?string $trace, int $actual, ?int $trunkId, ?string $codec = null, ?string $hangup = null): ?string
     {
         $base = trim((string) $trace);
         // Drop prior annotation lines so corrected values win.
         $base = trim((string) preg_replace(
-            '/(?:^|\n)(?:Delay BYE|Delay MCD|Hold added|Delay applied|Buy uses hold|Codec|Vendor dial):[^\n]*/i',
+            '/(?:^|\n)(?:Delay BYE|Delay MCD|Hold added|Delay applied|Buy uses hold|Codec|Vendor dial|Hangup):[^\n]*/i',
             '',
             $base
         ));
@@ -508,6 +509,10 @@ final class CdrIngestService
         }
         if ($codecNorm !== null) {
             $notes[] = 'Codec: ' . $codecNorm;
+        }
+        $hangLine = \Ownswitch\Support\HangupSide::traceLine($hangup);
+        if ($hangLine !== null) {
+            $notes[] = $hangLine;
         }
         if ($trunkId !== null && $trunkId > 0) {
             try {

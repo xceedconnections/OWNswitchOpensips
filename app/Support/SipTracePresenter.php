@@ -131,6 +131,7 @@ final class SipTracePresenter
             'Buy uses hold' => 'buy_hold',
             'Codec' => 'codec',
             'Vendor dial' => 'vendor_dial',
+            'Hangup' => 'hangup',
         ];
         $delay = [];
         $facts = [];

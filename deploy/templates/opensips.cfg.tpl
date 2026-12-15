@@ -135,7 +135,8 @@ modparam("acc", "report_cancels", 1)
 # OpenSIPS 3.x: extra_fields + $acc_extra(...) — db_extra was removed
 # src = SIP username (attribution); cli = presented CallerID; gw = drouting gwid (T{trunkId})
 # talk = customer hangup seconds when Delayed Bye holds the carrier BYE (sell uses talk; ACC duration includes hold)
-modparam("acc", "extra_fields", "db: src->src_user; dst->dst_user; ip->src_ip; cli->cli; gw->gw; talk->talk; pp->pp; codec->codec")
+# hang = who ended the call: user (SIP) | trunk (vendor) | timeout | unknown — from $DLG_dir on BYE
+modparam("acc", "extra_fields", "db: src->src_user; dst->dst_user; ip->src_ip; cli->cli; gw->gw; talk->talk; pp->pp; codec->codec; hang->hang")
 
 # dynamic routing (carrier selection / failover) - data loaded from the opensips DB
 loadmodule "drouting.so"
@@ -227,6 +228,7 @@ route {
 		# Zombies still clear via options_ping / reinvite_ping below.
 		if (is_method("BYE")) {
 			route(force_dlg_end_bye);
+			route(mark_hangup_side);
 		}
 		if (loose_route()) {
 			# Delayed Bye: hold customer→carrier BYE so vendor CDR meets MCD + extra
@@ -253,6 +255,7 @@ route {
 			}
 			# BYE without loose_route still ends local dialog tracking
 			if (is_method("BYE")) {
+				route(mark_hangup_side);
 				xlog("L_WARN", "BYE no loose_route ci=$ci from=$si — answered 200, forced dlg end\n");
 				send_reply(200, "OK");
 				exit;
@@ -264,6 +267,7 @@ route {
 
 	# ---- initial requests ----
 	if (is_method("CANCEL")) {
+		route(mark_hangup_side);
 		if (t_check_trans()) {
 			t_relay();
 		}
@@ -492,6 +496,34 @@ route[force_dlg_end_bye] {
 	if ($DLG_timeout != NULL) {
 		$DLG_timeout = 1;
 	}
+}
+
+# Stamp who hung up for ACC/CDR SIP trace: user (SIP) vs trunk (vendor).
+# Outbound dialog: downstream BYE = caller/SIP user; upstream BYE = callee/trunk.
+# CANCEL before answer is always treated as user side.
+route[mark_hangup_side] {
+	if ($dlg_val(os_hang) != NULL && $(dlg_val(os_hang){s.len}) > 0) {
+		$acc_extra(hang) = $dlg_val(os_hang);
+		return;
+	}
+	if (is_method("CANCEL")) {
+		$dlg_val(os_hang) = "user";
+		$acc_extra(hang) = "user";
+		xlog("L_INFO", "hangup side=user reason=CANCEL ci=$ci\n");
+		return;
+	}
+	if (!is_method("BYE")) {
+		return;
+	}
+	if ($DLG_dir == "downstream") {
+		$dlg_val(os_hang) = "user";
+	} else if ($DLG_dir == "upstream") {
+		$dlg_val(os_hang) = "trunk";
+	} else {
+		$dlg_val(os_hang) = "unknown";
+	}
+	$acc_extra(hang) = $dlg_val(os_hang);
+	xlog("L_INFO", "hangup side=$dlg_val(os_hang) dir=$DLG_dir ci=$ci\n");
 }
 
 # Hold BYE toward the carrier so vendor connected time meets MCD + Delayed Bye.
@@ -939,6 +971,9 @@ route[acc_cli_gw] {
 	}
 	if ($dlg_val(os_codec) != NULL && $(dlg_val(os_codec){s.len}) > 0) {
 		$acc_extra(codec) = $dlg_val(os_codec);
+	}
+	if ($dlg_val(os_hang) != NULL && $(dlg_val(os_hang){s.len}) > 0) {
+		$acc_extra(hang) = $dlg_val(os_hang);
 	}
 	# Prefer gw_id_avp (gwid like T12); fall back to attrs tid=
 	$var(gw) = $avp(dr_gw_id);

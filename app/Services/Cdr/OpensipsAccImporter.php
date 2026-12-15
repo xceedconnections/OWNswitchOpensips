@@ -342,9 +342,27 @@ final class OpensipsAccImporter
         $codec = \Ownswitch\Support\SipTracePresenter::normalizeCodec(
             (string) ($row['codec'] ?? $row['os_codec'] ?? '')
         );
+        $hang = \Ownswitch\Support\HangupSide::normalize(
+            (string) ($row['hang'] ?? $row['os_hang'] ?? $row['hangup_initiator'] ?? '')
+        );
+        // Pre-answer CANCEL → user side when ACC hang was not stamped yet.
+        if ($hang === null && $disposition === 'CANCELLED') {
+            $hang = 'user';
+        }
+        if ($hang !== null) {
+            $payload['hangup_initiator'] = $hang;
+        }
+        $traceNotes = [];
         if ($codec !== null && $codec !== '') {
             $payload['codec'] = mb_substr($codec, 0, 64);
-            $payload['sip_trace'] = 'Codec: ' . $codec;
+            $traceNotes[] = 'Codec: ' . $codec;
+        }
+        $hangLine = \Ownswitch\Support\HangupSide::traceLine($hang);
+        if ($hangLine !== null) {
+            $traceNotes[] = $hangLine;
+        }
+        if ($traceNotes !== []) {
+            $payload['sip_trace'] = implode("\n", $traceNotes);
         }
         // When SIP Delayed Bye held the carrier leg, ACC duration > talk — use it for buy rating
         if ($disposition === 'ANSWERED' && $carrierDuration > $duration && $talk > 0) {

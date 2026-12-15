@@ -265,7 +265,7 @@ if ($laterCdr && $periodLabel === '') {
                 <?php else: ?>
                 <td class="os-num os-mono"><?= e(fmt_duration($c['duration_billable_customer'] ?? 0)) ?></td>
                 <?php endif; ?>
-                <td class="small"><?= e($c['hangup_initiator'] ?? '—') ?></td>
+                <td class="small"><?= e(\Ownswitch\Support\HangupSide::label(isset($c['hangup_initiator']) ? (string) $c['hangup_initiator'] : null)) ?></td>
                 <?php if ($staff): ?><td class="os-mono small"><?= e($c['source_ip'] ?? '—') ?></td><?php endif; ?>
                 <td class="os-mono"><?= e($c['customer_initial'] ?? '—') ?>/<?= e($c['customer_subsequent'] ?? '—') ?></td>
                 <td class="os-num os-mono"><?= e($c['customer_charge']) ?></td>

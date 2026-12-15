@@ -109,8 +109,9 @@ $sections[] = [
     'pairs' => $ratePairs,
 ];
 
+$hangupSideLabel = \Ownswitch\Support\HangupSide::label(isset($cdr['hangup_initiator']) ? (string) $cdr['hangup_initiator'] : null);
 $techPairs = [
-    [$cell('Hangup initiator', $cdr['hangup_initiator'] ?? '—'), $cell('Hangup cause', $cdr['hangup_cause'] ?? $cdr['failure_reason'] ?? '—')],
+    [$cell('Hangup initiator', $hangupSideLabel), $cell('Hangup cause', $cdr['hangup_cause'] ?? $cdr['failure_reason'] ?? '—')],
     [$cell('Failure reason', $cdr['failure_reason'] ?? '-'), $showCost ? $cell('SIP code', $sipCodeShow) : $cell('Codec', $codecShow)],
     [$cell('Caller IP', $sigIp !== '' ? $sigIp : '—'), $cell('Signalling IP', $sigIp !== '' ? $sigIp : '—')],
     [$cell('Media IP', $mediaIp), $cell('Codec', $codecShow)],
@@ -216,13 +217,17 @@ if ($usedCodec !== null && $usedCodec !== '') {
         $usedCodecDisplay = (string) $usedCodec;
     }
 }
-if ($sipTrace !== '' || $legs !== [] || $showDelayMetrics || $usedCodec || $vendorDial !== ''):
+$hangupChip = \Ownswitch\Support\HangupSide::label(isset($cdr['hangup_initiator']) ? (string) $cdr['hangup_initiator'] : null);
+if ($hangupChip === '—' && !empty($sipTraceView['delay']['hangup'])) {
+    $hangupChip = \Ownswitch\Support\HangupSide::label((string) $sipTraceView['delay']['hangup']);
+}
+if ($sipTrace !== '' || $legs !== [] || $showDelayMetrics || $usedCodec || $vendorDial !== '' || $hangupChip !== '—'):
 ?>
 <div class="os-panel os-siptrace col-12 overflow-hidden mt-3" id="sip-trace">
     <div class="os-siptrace-head">
         <div class="os-siptrace-head-main">
             <div class="os-siptrace-title"><i class="bi bi-diagram-3" aria-hidden="true"></i> SIP trace</div>
-            <p class="os-siptrace-sub mb-0">Call signalling summary, codec, and trunk attempts</p>
+            <p class="os-siptrace-sub mb-0">Call signalling summary, codec, hangup side, and trunk attempts</p>
         </div>
         <div class="os-siptrace-codec" title="Negotiated audio codec from answer SDP (PCMU=ulaw, PCMA=alaw)">
             <span class="os-siptrace-codec-lbl">Codec used</span>
@@ -264,6 +269,10 @@ if ($sipTrace !== '' || $legs !== [] || $showDelayMetrics || $usedCodec || $vend
         <div class="os-siptrace-chip">
             <span class="k">Media IP</span>
             <span class="v os-mono"><?= e($mediaIp !== '' ? $mediaIp : '—') ?></span>
+        </div>
+        <div class="os-siptrace-chip" title="Who sent BYE/CANCEL: SIP user vs carrier trunk ($DLG_dir)">
+            <span class="k">Hangup</span>
+            <span class="v"><?= e($hangupChip) ?></span>
         </div>
         <?php if ($showDelayMetrics && is_array($delaySummary)): ?>
             <div class="os-siptrace-chip">
