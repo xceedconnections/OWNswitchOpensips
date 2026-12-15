@@ -69,6 +69,15 @@ $capCell = static function (array $su): string {
     $typeLbl = $type === 'inter' ? ' Inter' : ($type === 'intra' ? ' Intra' : '');
     return '<span class="badge text-bg-warning text-dark" title="SIP CAP active">CAP ' . e($fmt) . e($typeLbl) . '</span>';
 };
+$mediaLabel = static function (array $su): string {
+    $raw = isset($su['media_policy']) ? (string) $su['media_policy'] : '';
+    $eff = \Ownswitch\Support\MediaPolicy::resolve($raw !== '' ? $raw : null);
+    return match ($eff) {
+        'direct' => 'Direct',
+        'record' => 'Record',
+        default => 'Relay',
+    };
+};
 
 $sipIpUsers = [];
 $sipDynamicUsers = [];
@@ -193,6 +202,7 @@ if ($tabQ !== '' && in_array($tabQ, $tabIds, true)) {
                     $capType = strtolower(trim((string) ($su['rate_cap_type'] ?? '')));
                     $capTypeLbl = $capType === 'inter' ? ' Inter' : ($capType === 'intra' ? ' Intra' : '');
                     $suStatus = (string) ($su['status'] ?? '');
+                    $mediaLbl = $mediaLabel($su);
                     $editUrl = $sid > 0 ? url('/sip-users/' . $sid . '/edit') : '#';
                     ?>
                     <a class="os-cx-entity-chip<?= $suStatus !== 'active' ? ' is-off' : '' ?>" href="<?= e($editUrl) ?>" title="Open SIP <?= e($uname) ?>">
@@ -208,6 +218,7 @@ if ($tabQ !== '' && in_array($tabQ, $tabIds, true)) {
                             <?php else: ?>
                                 <span class="os-cx-entity-m os-cx-entity-m--off" title="No CAP on this SIP"><em>CAP</em> off</span>
                             <?php endif; ?>
+                            <span class="os-cx-entity-m os-cx-entity-m--media" title="Media policy"><?= e($mediaLbl) ?></span>
                         </span>
                     </a>
                 <?php endforeach; ?>
@@ -419,10 +430,10 @@ if ($tabQ !== '' && in_array($tabQ, $tabIds, true)) {
                         <div class="os-cx-card-body p-0">
                             <div class="table-responsive">
                                 <table class="table table-sm os-cx-table mb-0">
-                                    <thead><tr><th>SIP user</th><th>Allowed IP(s)</th><th>Port</th><th class="os-num" title="Live concurrent / call limit">CC</th><th class="os-num" title="Live CPS / CPS limit">CPS</th><th>CAP</th><th>Live</th><th>Status</th><th></th></tr></thead>
+                                    <thead><tr><th>SIP user</th><th>Allowed IP(s)</th><th>Port</th><th class="os-num" title="Live concurrent / call limit">CC</th><th class="os-num" title="Live CPS / CPS limit">CPS</th><th>CAP</th><th>Media</th><th>Live</th><th>Status</th><th></th></tr></thead>
                                     <tbody>
                                     <?php if ($sipIpUsers === []): ?>
-                                        <tr><td colspan="9" class="text-muted text-center py-4">No Rows To Show</td></tr>
+                                        <tr><td colspan="10" class="text-muted text-center py-4">No Rows To Show</td></tr>
                                     <?php else: foreach ($sipIpUsers as $su):
                                         $sid = (int) $su['id'];
                                         $editUrl = url('/sip-users/' . $sid . '/edit');
@@ -430,6 +441,7 @@ if ($tabQ !== '' && in_array($tabQ, $tabIds, true)) {
                                         $presence = is_array($su['_presence'] ?? null) ? $su['_presence'] : [];
                                         $ccLbl = $fmtLimit((int) ($su['_live_cc'] ?? 0), (int) ($su['max_channels'] ?? 0), !empty($su['_unlimited_cc']));
                                         $cpsLbl = $fmtLimit((int) ($su['_live_cps'] ?? 0), (int) ($su['max_cps'] ?? 0), !empty($su['_unlimited_cps']));
+                                        $mediaLbl = $mediaLabel($su);
                                         ?>
                                         <tr data-os-sip-live-row data-id="<?= e((string) $sid) ?>">
                                             <td><a class="os-mono" href="<?= e($editUrl) ?>"><?= e((string) ($su['username'] ?? '')) ?></a></td>
@@ -438,6 +450,7 @@ if ($tabQ !== '' && in_array($tabQ, $tabIds, true)) {
                                             <td class="os-num os-mono os-cx-limit" title="Concurrent live / max"><?= e($ccLbl) ?></td>
                                             <td class="os-num os-mono os-cx-limit" title="CPS live / max"><?= e($cpsLbl) ?></td>
                                             <td><?= $capCell($su) ?></td>
+                                            <td><span class="os-cx-chip"><?= e($mediaLbl) ?></span></td>
                                             <td><?php require __DIR__ . '/../partials/sip_live_cell.php'; ?></td>
                                             <td><span class="os-cx-chip"><?= e((string) ($su['status'] ?? '')) ?></span></td>
                                             <td class="text-end">
@@ -448,7 +461,7 @@ if ($tabQ !== '' && in_array($tabQ, $tabIds, true)) {
                                     </tbody>
                                 </table>
                             </div>
-                            <div class="os-cx-table-foot">Total Rows: <?= count($sipIpUsers) ?> · CC/CPS = live / limit · CAP per SIP · PP is on the rate plan (header)</div>
+                            <div class="os-cx-table-foot">Total Rows: <?= count($sipIpUsers) ?> · Media = Direct / Relay / Record</div>
                         </div>
                     </div>
                     <div class="os-cx-card">
@@ -461,22 +474,24 @@ if ($tabQ !== '' && in_array($tabQ, $tabIds, true)) {
                         <div class="os-cx-card-body p-0">
                             <div class="table-responsive">
                                 <table class="table table-sm os-cx-table mb-0">
-                                    <thead><tr><th>Username</th><th class="os-num" title="Live concurrent / call limit">CC</th><th class="os-num" title="Live CPS / CPS limit">CPS</th><th>CAP</th><th>Live</th><th>Status</th><th></th></tr></thead>
+                                    <thead><tr><th>Username</th><th class="os-num" title="Live concurrent / call limit">CC</th><th class="os-num" title="Live CPS / CPS limit">CPS</th><th>CAP</th><th>Media</th><th>Live</th><th>Status</th><th></th></tr></thead>
                                     <tbody>
                                     <?php if ($sipDynamicUsers === []): ?>
-                                        <tr><td colspan="7" class="text-muted text-center py-4">No Rows To Show</td></tr>
+                                        <tr><td colspan="8" class="text-muted text-center py-4">No Rows To Show</td></tr>
                                     <?php else: foreach ($sipDynamicUsers as $su):
                                         $sid = (int) $su['id'];
                                         $editUrl = url('/sip-users/' . $sid . '/edit');
                                         $presence = is_array($su['_presence'] ?? null) ? $su['_presence'] : [];
                                         $ccLbl = $fmtLimit((int) ($su['_live_cc'] ?? 0), (int) ($su['max_channels'] ?? 0), !empty($su['_unlimited_cc']));
                                         $cpsLbl = $fmtLimit((int) ($su['_live_cps'] ?? 0), (int) ($su['max_cps'] ?? 0), !empty($su['_unlimited_cps']));
+                                        $mediaLbl = $mediaLabel($su);
                                         ?>
                                         <tr data-os-sip-live-row data-id="<?= e((string) $sid) ?>">
                                             <td><a class="os-mono" href="<?= e($editUrl) ?>"><?= e((string) ($su['username'] ?? '')) ?></a></td>
                                             <td class="os-num os-mono os-cx-limit" title="Concurrent live / max"><?= e($ccLbl) ?></td>
                                             <td class="os-num os-mono os-cx-limit" title="CPS live / max"><?= e($cpsLbl) ?></td>
                                             <td><?= $capCell($su) ?></td>
+                                            <td><span class="os-cx-chip"><?= e($mediaLbl) ?></span></td>
                                             <td><?php require __DIR__ . '/../partials/sip_live_cell.php'; ?></td>
                                             <td><span class="os-cx-chip"><?= e((string) ($su['status'] ?? '')) ?></span></td>
                                             <td class="text-end">
@@ -487,7 +502,7 @@ if ($tabQ !== '' && in_array($tabQ, $tabIds, true)) {
                                     </tbody>
                                 </table>
                             </div>
-                            <div class="os-cx-table-foot">Total Rows: <?= count($sipDynamicUsers) ?> · CC/CPS = live / limit · CAP per SIP · PP is on the rate plan (header)</div>
+                            <div class="os-cx-table-foot">Total Rows: <?= count($sipDynamicUsers) ?> · Media = Direct / Relay / Record</div>
                         </div>
                     </div>
                 </div>
