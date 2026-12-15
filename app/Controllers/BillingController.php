@@ -42,15 +42,18 @@ final class BillingController extends BaseController
     public function topupForm(Request $r, array $p = []): Response
     {
         $mail = new MailService($this->db());
+        $qTarget = (string) ($r->query('target') ?? 'customer') === 'provider' ? 'provider' : 'customer';
+        $qCarrier = trim((string) ($r->query('carrier_id') ?? ''));
+        $qCustomer = trim((string) ($r->query('customer_id') ?? ''));
         return $this->view('billing/topup', [
             'title' => 'Refills',
             'customers' => $this->customerOptions($r),
             'providers' => $this->providerOptions(),
             'bankAccounts' => (new BankAccountService($this->db()))->all(),
             'values' => [
-                'target' => 'customer',
-                'customer_id' => '',
-                'carrier_id' => '',
+                'target' => $qTarget,
+                'customer_id' => $qCustomer,
+                'carrier_id' => $qCarrier,
                 'type' => 'topup',
                 'amount' => '',
                 'method' => 'bank',

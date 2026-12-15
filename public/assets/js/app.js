@@ -2292,9 +2292,9 @@
         }
     })();
 
-/** ConnexCS-style /users/{id}/edit — tabs + concurrent poll (page-local). */
+/** ConnexCS-style /users/{id}/edit and /providers/{id}/edit — tabs + concurrent poll. */
     (function initCxUserPage() {
-        var root = document.querySelector('[data-os-cx-user]');
+        var root = document.querySelector('[data-os-cx-user], [data-os-cx-provider]');
         if (!root) { return; }
 
         var navSelect = root.querySelector('[data-os-cx-nav-select]');

@@ -459,7 +459,7 @@ $ownerFilter = $ownerFilter ?? null;
                         <?php endforeach; ?>
                         <td class="os-col-actions">
                             <div class="os-actions-inner">
-                                <?php if (($base ?? '') === '/users'): ?>
+                                <?php if (($base ?? '') === '/users' || ($base ?? '') === '/providers'): ?>
                                     <a class="btn btn-outline-primary btn-sm" href="<?= e(url($base . '/' . (int) $row['id'] . '/edit?tab=stats')) ?>" title="Stats">
                                         <i class="bi bi-graph-up" aria-hidden="true"></i> Stats
                                     </a>

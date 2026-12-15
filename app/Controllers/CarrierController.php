@@ -59,10 +59,12 @@ final class CarrierController extends CrudController
             'help' => 'Active trunks can be selected by routing. Disabled trunks are skipped for new calls.',
         ];
         if ($this->kind !== 'trunk') {
+            $status['section'] = 'General';
             return [
-                ['name' => 'name', 'label' => 'Name', 'required' => true, 'max' => 120, 'list' => true, 'help' => 'Friendly provider name shown in trunks, CDRs, and reports.'],
+                ['name' => 'name', 'label' => 'Name', 'required' => true, 'max' => 120, 'list' => true, 'help' => 'Friendly provider name shown in trunks, CDRs, and reports.', 'section' => 'General'],
                 ['name' => 'balance', 'label' => 'Balance', 'list' => true, 'list_only' => true, 'help' => 'Provider account balance (refills − buy charges). Empty balance does not stop trunks.'],
-                ['name' => 'notes', 'label' => 'Description', 'type' => 'textarea', 'max' => 2000, 'help' => 'Optional internal notes about this provider (contracts, NOC contacts, etc.).'],
+                ['name' => 'trunks', 'label' => 'Trunks', 'list' => true, 'list_only' => true, 'help' => 'Number of trunks under this provider.'],
+                ['name' => 'notes', 'label' => 'Description', 'type' => 'textarea', 'max' => 2000, 'help' => 'Optional internal notes about this provider (contracts, NOC contacts, etc.).', 'section' => 'General'],
                 $status,
             ];
         }
@@ -215,8 +217,25 @@ final class CarrierController extends CrudController
         if ($this->kind === 'carrier') {
             $ids = array_map(static fn ($row) => (int) $row['id'], $rows);
             $balances = (new CarrierBalanceService($this->db()))->balancesFor($ids);
+            $trunkCounts = [];
+            try {
+                if ($ids !== []) {
+                    $ph = implode(',', array_fill(0, count($ids), '?'));
+                    $st = $this->db()->prepare(
+                        "SELECT carrier_id, COUNT(*) AS n FROM carrier_trunks WHERE carrier_id IN ({$ph}) GROUP BY carrier_id"
+                    );
+                    $st->execute($ids);
+                    foreach ($st->fetchAll(\PDO::FETCH_ASSOC) ?: [] as $tr) {
+                        $trunkCounts[(int) $tr['carrier_id']] = (int) $tr['n'];
+                    }
+                }
+            } catch (\Throwable) {
+            }
             foreach ($rows as &$row) {
-                $row['balance'] = $balances[(int) $row['id']] ?? '0.000000';
+                $cid = (int) $row['id'];
+                $row['balance'] = $balances[$cid] ?? '0.000000';
+                $n = $trunkCounts[$cid] ?? 0;
+                $row['trunks'] = $n > 0 ? (string) $n : '0';
             }
             unset($row);
             return $rows;
@@ -628,5 +647,310 @@ final class CarrierController extends CrudController
         // Longest first so "011" wins over "0" when both listed
         usort($parts, static fn ($a, $b) => strlen($b) <=> strlen($a));
         return implode(',', $parts);
+    }
+
+    protected function formView(Request $r, ?array $existing): string
+    {
+        if ($this->kind === 'carrier' && $existing !== null) {
+            return 'providers/edit';
+        }
+        return parent::formView($r, $existing);
+    }
+
+    /**
+     * Prefill trunk create from ?carrier_id=&auth_mode=.
+     *
+     * @param array<string,mixed>|null $existing
+     * @param array<string,mixed> $values
+     * @return array<string,mixed>
+     */
+    protected function formValues(Request $r, ?array $existing, array $values): array
+    {
+        $values = parent::formValues($r, $existing, $values);
+        if ($this->kind !== 'trunk' || $existing !== null) {
+            return $values;
+        }
+        $qCid = $r->query('carrier_id');
+        if ((!isset($values['carrier_id']) || (string) $values['carrier_id'] === '')
+            && $qCid !== null && (string) $qCid !== '') {
+            $values['carrier_id'] = (string) $qCid;
+        }
+        $qMode = strtolower(trim((string) $r->query('auth_mode', '')));
+        if ((!isset($values['auth_mode']) || (string) $values['auth_mode'] === '')
+            && in_array($qMode, ['ip', 'register', 'invite'], true)) {
+            $values['auth_mode'] = $qMode;
+        }
+        return $values;
+    }
+
+    /**
+     * Related panels for ConnexCS-style provider edit.
+     *
+     * @return array<string,mixed>
+     */
+    protected function formExtra(Request $r, ?array $existing): array
+    {
+        if ($this->kind !== 'carrier' || $existing === null) {
+            return [];
+        }
+        $cid = (int) ($existing['id'] ?? 0);
+        if ($cid <= 0) {
+            return [];
+        }
+        $pdo = $this->db();
+        $balSvc = new CarrierBalanceService($pdo);
+        $balance = $balSvc->balance($cid);
+        $currency = 'USD';
+        try {
+            $st = $pdo->prepare('SELECT currency FROM carrier_balances WHERE carrier_id = ? LIMIT 1');
+            $st->execute([$cid]);
+            $cur = $st->fetchColumn();
+            if (is_string($cur) && $cur !== '') {
+                $currency = $cur;
+            }
+        } catch (\Throwable) {
+        }
+
+        $trunks = [];
+        try {
+            $st = $pdo->prepare(
+                "SELECT id, name, host, port, transport, status, auth_mode, auth_username,
+                        max_channels, max_cps, qualify
+                 FROM carrier_trunks WHERE carrier_id = ? ORDER BY name ASC LIMIT 200"
+            );
+            $st->execute([$cid]);
+            $trunks = $st->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+            if ($trunks !== []) {
+                $trunks = $this->enrichTrunkPresence($trunks);
+            }
+        } catch (\Throwable $e) {
+            error_log('[ownswitch] provider trunks: ' . $e->getMessage());
+        }
+
+        $trunkNameById = [];
+        $trunkIdSet = [];
+        foreach ($trunks as $tr) {
+            $tid = (int) ($tr['id'] ?? 0);
+            if ($tid > 0) {
+                $trunkIdSet[$tid] = true;
+                $trunkNameById[$tid] = (string) ($tr['name'] ?? ('#' . $tid));
+            }
+        }
+
+        $rates = [];
+        try {
+            $st = $pdo->prepare(
+                "SELECT id, prefix, destination, rate, rate_inter,
+                        initial_increment, subsequent_increment, status
+                 FROM carrier_tariffs
+                 WHERE carrier_id = ? AND status = 'active'
+                 ORDER BY LENGTH(prefix) DESC, prefix ASC
+                 LIMIT 5000"
+            );
+            $st->execute([$cid]);
+            $rates = $st->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+        } catch (\Throwable $e) {
+            error_log('[ownswitch] provider rates: ' . $e->getMessage());
+        }
+
+        $payments = [];
+        try {
+            $st = $pdo->prepare(
+                "SELECT id, created_at, entry_type, amount, currency, description, external_ref
+                 FROM carrier_ledger_entries
+                 WHERE carrier_id = ?
+                 ORDER BY created_at DESC, id DESC
+                 LIMIT 40"
+            );
+            $st->execute([$cid]);
+            $payments = $st->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+        } catch (\Throwable) {
+        }
+
+        $cdrs = [];
+        try {
+            $st = $pdo->prepare(
+                "SELECT c.id, c.setup_at, c.src, c.dst_raw, c.dst_normalized, c.disposition,
+                        c.duration_billable_carrier, c.duration_actual, c.carrier_cost, c.currency,
+                        c.sip_trace, c.carrier_trunk_id,
+                        COALESCE(NULLIF(t.name, ''), '') AS trunk_name
+                 FROM cdrs c
+                 LEFT JOIN carrier_trunks t ON t.id = c.carrier_trunk_id
+                 WHERE c.carrier_id = ?
+                 ORDER BY c.setup_at DESC, c.id DESC
+                 LIMIT 40"
+            );
+            $st->execute([$cid]);
+            foreach ($st->fetchAll(\PDO::FETCH_ASSOC) ?: [] as $row) {
+                $trace = trim((string) ($row['sip_trace'] ?? ''));
+                $row['has_sip_trace'] = $trace !== '';
+                $cdrs[] = $row;
+            }
+        } catch (\Throwable) {
+        }
+
+        $dialogs = [];
+        $dialogsError = null;
+        $liveCalls = 0;
+        try {
+            $live = new \Ownswitch\Services\Reports\LiveDialogStatsService($pdo);
+            $all = $live->dialogs();
+            $dialogsError = $all['error'] ?? null;
+            foreach ($all['dialogs'] ?? [] as $d) {
+                $tid = (int) ($d['trunk_id'] ?? 0);
+                if ($tid <= 0 || !isset($trunkIdSet[$tid])) {
+                    continue;
+                }
+                $d['trunk_name'] = $trunkNameById[$tid] ?? ('#' . $tid);
+                $dialogs[] = $d;
+            }
+            $liveCalls = count($dialogs);
+        } catch (\Throwable $e) {
+            $dialogsError = $e->getMessage();
+        }
+
+        $window = (int) ($r->query('window') ?? 60);
+        if (!in_array($window, [5, 15, 30, 60], true)) {
+            $window = 60;
+        }
+        $trunkStats = $this->providerTrunkStats($cid, $window, $trunks);
+
+        return [
+            'providerBalance' => $balance,
+            'providerCurrency' => $currency,
+            'providerTrunks' => $trunks,
+            'providerRates' => $rates,
+            'providerPayments' => $payments,
+            'providerCdrs' => $cdrs,
+            'providerDialogs' => $dialogs,
+            'providerDialogsError' => $dialogsError,
+            'providerLiveCalls' => $liveCalls,
+            'providerTrunkStats' => $trunkStats,
+            'providerStatsWindow' => $window,
+        ];
+    }
+
+    /**
+     * @param list<array<string,mixed>> $trunks
+     * @return list<array<string,mixed>>
+     */
+    private function enrichTrunkPresence(array $trunks): array
+    {
+        $prov = OpensipsProvisioner::fromConfig();
+        $fsOk = $prov->enabled();
+        foreach ($trunks as &$row) {
+            $host = (string) ($row['host'] ?? '');
+            $port = (int) ($row['port'] ?? 5060);
+            $active = ($row['status'] ?? '') === 'active';
+            $mode = strtolower((string) ($row['auth_mode'] ?? 'ip'));
+            if (!$active || $host === '') {
+                $row['latency_ms'] = '—';
+                continue;
+            }
+            if ($mode === 'register' && $fsOk) {
+                $user = trim((string) ($row['auth_username'] ?? ''));
+                $st = $prov->registrantStatus((int) ($row['id'] ?? 0), $host, $user);
+                $online = !empty($st['online']);
+                $state = strtoupper((string) ($st['state'] ?? ($online ? 'REGED' : 'UNREGED')));
+                $ms = null;
+                if ($online || strtolower((string) ($row['qualify'] ?? 'yes')) === 'yes') {
+                    $ms = SipOptionsProbe::rttMs($host, $port, 1.5, $user !== '' ? $user : null);
+                }
+                $row['latency_ms'] = [
+                    'online' => $online,
+                    'ms' => ($ms !== null && $ms > 0) ? $ms : null,
+                    'state' => $online ? 'REGED' : $state,
+                ];
+                continue;
+            }
+            $qualify = strtolower((string) ($row['qualify'] ?? 'yes')) === 'yes';
+            if (!$qualify) {
+                $row['latency_ms'] = '—';
+                continue;
+            }
+            $gw = $fsOk ? $prov->gatewayStatus((int) ($row['id'] ?? 0)) : ['online' => false, 'state' => ''];
+            $gwOnline = $fsOk && !empty($gw['online']);
+            $ms = SipOptionsProbe::rttMs($host, $port, 2.5);
+            $online = $gwOnline || ($ms !== null && $ms > 0);
+            $state = $gwOnline
+                ? (string) ($gw['state'] ?? 'Active')
+                : (($ms !== null && $ms > 0) ? 'Active' : 'offline');
+            $row['latency_ms'] = [
+                'online' => $online,
+                'ms' => ($ms !== null && $ms > 0) ? $ms : null,
+                'state' => strtoupper($state !== '' ? $state : ($online ? 'Active' : 'offline')),
+            ];
+        }
+        unset($row);
+        return $trunks;
+    }
+
+    /**
+     * @param list<array<string,mixed>> $trunks
+     * @return list<array<string,mixed>>
+     */
+    private function providerTrunkStats(int $carrierId, int $windowMin, array $trunks): array
+    {
+        $since = gmdate('Y-m-d H:i:s', time() - max(1, $windowMin) * 60);
+        $byTid = [];
+        try {
+            $st = $this->db()->prepare(
+                "SELECT c.carrier_trunk_id AS trunk_id,
+                        COUNT(*) AS attempts,
+                        SUM(CASE WHEN c.disposition = 'ANSWERED' THEN 1 ELSE 0 END) AS answered,
+                        AVG(CASE WHEN c.disposition = 'ANSWERED' AND c.duration_actual > 0
+                                 THEN c.duration_actual ELSE NULL END) AS acd,
+                        COALESCE(SUM(c.carrier_cost), 0) AS cost
+                 FROM cdrs c
+                 WHERE c.carrier_id = ? AND c.setup_at >= ?
+                   AND c.carrier_trunk_id IS NOT NULL
+                 GROUP BY c.carrier_trunk_id"
+            );
+            $st->execute([$carrierId, $since]);
+            foreach ($st->fetchAll(\PDO::FETCH_ASSOC) ?: [] as $row) {
+                $tid = (int) ($row['trunk_id'] ?? 0);
+                if ($tid <= 0) {
+                    continue;
+                }
+                $attempts = (int) ($row['attempts'] ?? 0);
+                $answered = (int) ($row['answered'] ?? 0);
+                $byTid[$tid] = [
+                    'trunk_id' => $tid,
+                    'attempts' => $attempts,
+                    'answered' => $answered,
+                    'asr' => $attempts > 0 ? round(100.0 * $answered / $attempts, 2) : 0.0,
+                    'acd' => (float) ($row['acd'] ?? 0),
+                    'cost' => (string) ($row['cost'] ?? '0'),
+                ];
+            }
+        } catch (\Throwable $e) {
+            error_log('[ownswitch] provider trunk stats: ' . $e->getMessage());
+        }
+
+        $out = [];
+        foreach ($trunks as $tr) {
+            $tid = (int) ($tr['id'] ?? 0);
+            if ($tid <= 0) {
+                continue;
+            }
+            $base = $byTid[$tid] ?? [
+                'trunk_id' => $tid,
+                'attempts' => 0,
+                'answered' => 0,
+                'asr' => 0.0,
+                'acd' => 0.0,
+                'cost' => '0',
+            ];
+            $base['trunk_name'] = (string) ($tr['name'] ?? ('#' . $tid));
+            $base['auth_mode'] = (string) ($tr['auth_mode'] ?? 'ip');
+            $base['status'] = (string) ($tr['status'] ?? '');
+            // Only show trunks with traffic, or all active trunks if none have traffic
+            $out[] = $base;
+        }
+        usort($out, static function ($a, $b) {
+            return ((int) ($b['attempts'] ?? 0)) <=> ((int) ($a['attempts'] ?? 0));
+        });
+        $withTraffic = array_values(array_filter($out, static fn ($r) => (int) ($r['attempts'] ?? 0) > 0));
+        return $withTraffic !== [] ? $withTraffic : $out;
     }
 }

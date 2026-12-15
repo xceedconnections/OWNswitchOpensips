@@ -561,4 +561,33 @@ final class TariffController extends CrudController
         $st->execute($ids);
         return array_map('intval', $st->fetchAll(\PDO::FETCH_COLUMN) ?: []);
     }
+
+    /**
+     * Prefill create form from ?carrier_id= / ?rate_plan_id=.
+     *
+     * @param array<string,mixed>|null $existing
+     * @param array<string,mixed> $values
+     * @return array<string,mixed>
+     */
+    protected function formValues(Request $r, ?array $existing, array $values): array
+    {
+        $values = parent::formValues($r, $existing, $values);
+        if ($existing !== null) {
+            return $values;
+        }
+        if ($this->kind === 'carrier') {
+            $q = $r->query('carrier_id');
+            if ((!isset($values['carrier_id']) || (string) $values['carrier_id'] === '')
+                && $q !== null && (string) $q !== '') {
+                $values['carrier_id'] = (string) $q;
+            }
+        } else {
+            $q = $r->query('rate_plan_id');
+            if ((!isset($values['rate_plan_id']) || (string) $values['rate_plan_id'] === '')
+                && $q !== null && (string) $q !== '') {
+                $values['rate_plan_id'] = (string) $q;
+            }
+        }
+        return $values;
+    }
 }
