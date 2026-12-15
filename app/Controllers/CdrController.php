@@ -202,7 +202,6 @@ final class CdrController extends BaseController
         $row['trunk_host'] = $trunkHost;
         $row['trunk_port'] = $trunkPort;
         $row['vendor_dial'] = $vendorDial;
-        $callPathLines = \Ownswitch\Support\SipCallPathSummary::lines($row, $legs);
 
         $codecHint = isset($row['codec']) ? (string) $row['codec'] : null;
         $sipTraceView = \Ownswitch\Support\SipTracePresenter::present(
@@ -247,7 +246,6 @@ final class CdrController extends BaseController
             'sipTraceView' => $sipTraceView,
             'vendorDial' => $vendorDial,
             'usedCodec' => $usedCodec,
-            'callPathLines' => $callPathLines,
         ]);
     }
 

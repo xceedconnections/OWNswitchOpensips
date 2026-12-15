@@ -221,8 +221,7 @@ $hangupChip = \Ownswitch\Support\HangupSide::label(isset($cdr['hangup_initiator'
 if ($hangupChip === '—' && !empty($sipTraceView['delay']['hangup'])) {
     $hangupChip = \Ownswitch\Support\HangupSide::label((string) $sipTraceView['delay']['hangup']);
 }
-$callPathLinesEarly = is_array($callPathLines ?? null) ? $callPathLines : [];
-if ($sipTrace !== '' || $legs !== [] || $showDelayMetrics || $usedCodec || $vendorDial !== '' || $hangupChip !== '—' || $callPathLinesEarly !== []):
+if ($sipTrace !== '' || $legs !== [] || $showDelayMetrics || $usedCodec || $vendorDial !== '' || $hangupChip !== '—'):
 ?>
 <div class="os-panel os-siptrace col-12 overflow-hidden mt-3" id="sip-trace">
     <div class="os-siptrace-head">
@@ -248,29 +247,6 @@ if ($sipTrace !== '' || $legs !== [] || $showDelayMetrics || $usedCodec || $vend
         <div class="os-siptrace-alert is-danger">Vendor error: <?= e($capWhy) ?></div>
     <?php elseif (\Ownswitch\Support\CapBlockNote::isUser($capWhy)): ?>
         <div class="os-siptrace-alert is-danger"><?= e($capWhy) ?></div>
-    <?php endif; ?>
-
-    <?php
-    $callPathLines = is_array($callPathLines ?? null) ? $callPathLines : [];
-    if ($callPathLines === [] && ($legs !== [] || trim((string) ($cdr['trunk_name'] ?? $cdr['carrier_trunk_id'] ?? '')) !== '')) {
-        $callPathLines = \Ownswitch\Support\SipCallPathSummary::lines($cdr, $legs);
-    }
-    if ($callPathLines !== []):
-    ?>
-        <div class="os-siptrace-section os-siptrace-path">
-            <div class="os-siptrace-section-title">Call path</div>
-            <div class="os-siptrace-path-list">
-                <?php foreach ($callPathLines as $path):
-                    $tone = (string) ($path['tone'] ?? '');
-                    $toneCls = $tone === 'ok' ? 'is-ok' : ($tone === 'warn' ? 'is-warn' : ($tone === 'bad' ? 'is-bad' : ''));
-                    ?>
-                    <div class="os-siptrace-path-row <?= e($toneCls) ?>">
-                        <span class="os-siptrace-path-role"><?= e((string) ($path['role'] ?? 'Attempt')) ?></span>
-                        <p class="os-siptrace-path-text os-mono mb-0"><?= e((string) ($path['text'] ?? '')) ?></p>
-                    </div>
-                <?php endforeach; ?>
-            </div>
-        </div>
     <?php endif; ?>
 
     <div class="os-siptrace-chips">
