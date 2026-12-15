@@ -170,6 +170,18 @@ final class CapBlockNote
             || str_starts_with($r, '403 account suspended');
     }
 
+    /** Closed accounts must not appear in portal CDR (OpenSIPS rejects without ACC). */
+    public static function isAccountClosed(string $reason): bool
+    {
+        $r = strtolower(trim($reason));
+        if ($r === '') {
+            return false;
+        }
+        return str_contains($r, 'account closed')
+            || $r === 'closed'
+            || str_starts_with($r, '403 account closed');
+    }
+
     /** CDR RESULT + SIP-code column: N-B / R-R / UCAP / TCAP / SUSP. */
     public static function code(string $reason): ?string
     {

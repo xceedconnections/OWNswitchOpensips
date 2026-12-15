@@ -75,8 +75,9 @@ final class DialInviteService
             $acctDeny = \Ownswitch\Support\CustomerAccountStatus::dialDeny(
                 (string) ($acct['customer_status'] ?? '')
             );
-            // Suspended / Closed are not wallet failures — distinct DENY for CDR / SIP reply.
-            return ['ok' => false, 'deny' => $acctDeny ?? 'payment_required', 'fields' => $fields];
+            // Suspended → DENY account_suspended (ACC/CDR). Closed → DENY account_closed (no ACC).
+            // Never map these to payment_required (that would write a no-funds CDR).
+            return ['ok' => false, 'deny' => $acctDeny ?? 'account_closed', 'fields' => $fields];
         }
 
         $customerId = (int) ($acct['customer_id'] ?? 0);

@@ -86,6 +86,12 @@ final class SignalingFraudService
                     $new++;
                     if ($rule['action'] === 'suspend') {
                         $this->pdo->prepare("UPDATE customers SET status = 'suspended' WHERE id = ? AND status = 'active'")->execute([$row['customer_id']]);
+                        try {
+                            \Ownswitch\Integrations\OpenSIPS\OpensipsProvisioner::fromConfig()
+                                ->refreshAllowCallsForCustomer((int) $row['customer_id']);
+                        } catch (\Throwable) {
+                            // DialInvite still reads live customer.status; allow_calls sync is best-effort.
+                        }
                     }
                 }
             }

@@ -296,7 +296,7 @@ final class OpensipsProvisioner
             if (!$c) {
                 return true;
             }
-            if (strtolower((string) ($c['status'] ?? '')) !== 'active') {
+            if (!\Ownswitch\Support\CustomerAccountStatus::allowsDialing((string) ($c['status'] ?? ''))) {
                 return false;
             }
             $mode = strtolower(trim((string) ($c['billing_mode'] ?? 'prepaid')));
@@ -316,10 +316,10 @@ final class OpensipsProvisioner
         }
     }
 
-    /** Re-push allow_calls for every active SIP account of a customer (after top-up / spend). */
+    /** Re-push allow_calls for every active SIP account of a customer (after top-up / spend / status). */
     public function refreshAllowCallsForCustomer(int $customerId): void
     {
-        if ($customerId <= 0 || !$this->enabled()) {
+        if ($customerId <= 0) {
             return;
         }
         try {
@@ -327,6 +327,15 @@ final class OpensipsProvisioner
             $st = $portal->prepare("SELECT * FROM sip_accounts WHERE customer_id = ? AND status = 'active'");
             $st->execute([$customerId]);
             foreach ($st->fetchAll(\PDO::FETCH_ASSOC) ?: [] as $row) {
+                $user = strtolower(trim((string) ($row['username'] ?? '')));
+                if ($user !== '') {
+                    // Drop diald hot cache so Suspended/Closed take effect immediately.
+                    \Ownswitch\Services\Dial\DialHotCache::forget('acct:' . $user);
+                    \Ownswitch\Services\Dial\DialHotCache::forget('prof:' . $user);
+                }
+                if (!$this->enabled()) {
+                    continue;
+                }
                 unset($row['_effective_media']);
                 $this->upsertSubscriber(
                     (string) $row['username'],

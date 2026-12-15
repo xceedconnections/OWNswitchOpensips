@@ -144,6 +144,11 @@ final class OpensipsAccImporter
         }
         $code = (int) ($row['sip_code'] ?? $row['sip_status'] ?? 0);
         $reason = trim((string) ($row['sip_reason'] ?? ''));
+        // Closed: OpenSIPS rejects without ACC; if a row still appears, never ingest it.
+        if (\Ownswitch\Support\CapBlockNote::isAccountClosed($reason)
+            || ($code === 403 && str_contains(strtolower($reason), 'account closed'))) {
+            return null;
+        }
 
         $sipUser = self::cleanToken((string) ($row['src_user'] ?? ''));
         if ($sipUser === '') {
