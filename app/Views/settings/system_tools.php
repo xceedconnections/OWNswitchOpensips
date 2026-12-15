@@ -606,7 +606,6 @@ sudo bash /opt/ownswitch-src/deploy/install-disk-clean-helper.sh</pre>
     <?php
         $acEn = !empty($asrCooldown['enabled']);
         $acWin = (int) ($asrCooldown['window_min'] ?? 5);
-        $acMin = (int) ($asrCooldown['min_attempts'] ?? 20);
         $acAsr = (int) ($asrCooldown['max_asr_pct'] ?? 20);
         $acBlock = (int) ($asrCooldown['block_min'] ?? 5);
         $acSingle = !isset($asrCooldown['single_trunk_only']) || !empty($asrCooldown['single_trunk_only']);
@@ -614,9 +613,9 @@ sudo bash /opt/ownswitch-src/deploy/install-disk-clean-helper.sh</pre>
     <div class="os-panel p-3 p-md-4">
         <h2 class="h5 mb-1">ASR Cool-down</h2>
         <p class="text-muted small mb-3">
-            When a SIP user dials a trunk group with <strong>only one trunk</strong> (no failover) and their
-            answer rate stays at or below the threshold, Ownswitch rejects new INVITEs from that user for a cool-down
-            period (no ACC / no CDR flood). After the cool-down, traffic is accepted again and re-evaluated.
+            In the lookback window, if a SIP user’s ASR is at or below the max, Ownswitch rejects new INVITEs
+            for the cool-down duration (no ACC flood). After that, traffic is accepted again and re-checked.
+            Optional: only when the trunk group has exactly one trunk (no failover).
         </p>
         <form method="post" action="<?= e(url('/settings/system-tools/asr-cooldown')) ?>" class="row g-3">
             <?= csrf_field() ?>
@@ -631,25 +630,19 @@ sudo bash /opt/ownswitch-src/deploy/install-disk-clean-helper.sh</pre>
                 <label class="form-label" for="asr_win">Lookback window (minutes)</label>
                 <input type="number" min="1" max="60" class="form-control form-control-sm" id="asr_win"
                        name="asr_cooldown[window_min]" value="<?= e((string) $acWin) ?>">
-                <div class="form-text">How far back to measure ASR (default 5).</div>
-            </div>
-            <div class="col-md-4">
-                <label class="form-label" for="asr_min">Min attempts</label>
-                <input type="number" min="5" max="5000" class="form-control form-control-sm" id="asr_min"
-                       name="asr_cooldown[min_attempts]" value="<?= e((string) $acMin) ?>">
-                <div class="form-text">Ignore quiet users until this many setups.</div>
+                <div class="form-text">e.g. last 5 minutes of that user’s calls.</div>
             </div>
             <div class="col-md-4">
                 <label class="form-label" for="asr_pct">Max ASR % (cool-down at or below)</label>
                 <input type="number" min="0" max="100" class="form-control form-control-sm" id="asr_pct"
                        name="asr_cooldown[max_asr_pct]" value="<?= e((string) $acAsr) ?>">
-                <div class="form-text">e.g. 20 = cool down when ASR ≤ 20% (≈80% failed).</div>
+                <div class="form-text">e.g. 20 = cool down when ASR ≤ 20%.</div>
             </div>
             <div class="col-md-4">
                 <label class="form-label" for="asr_block">Cool-down duration (minutes)</label>
                 <input type="number" min="1" max="120" class="form-control form-control-sm" id="asr_block"
                        name="asr_cooldown[block_min]" value="<?= e((string) $acBlock) ?>">
-                <div class="form-text">Refuse INVITEs this long, then re-check.</div>
+                <div class="form-text">How long to refuse INVITEs, then re-check.</div>
             </div>
             <div class="col-md-8 d-flex align-items-end">
                 <div class="form-check form-switch mb-2">

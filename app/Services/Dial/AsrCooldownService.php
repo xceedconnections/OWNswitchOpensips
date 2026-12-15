@@ -14,7 +14,6 @@ use PDO;
  * Settings (system_settings):
  *   asr_cooldown.enabled           0|1 (default 0)
  *   asr_cooldown.window_min        lookback minutes (default 5)
- *   asr_cooldown.min_attempts      min setups before evaluating (default 20)
  *   asr_cooldown.max_asr_pct       cool down when ASR% <= this (default 20)
  *   asr_cooldown.block_min         cool-down length minutes (default 5)
  *   asr_cooldown.single_trunk_only 1 = only when TG has exactly 1 active trunk (default 1)
@@ -23,7 +22,6 @@ final class AsrCooldownService
 {
     public const SETTING_ENABLED = 'asr_cooldown.enabled';
     public const SETTING_WINDOW = 'asr_cooldown.window_min';
-    public const SETTING_MIN_ATTEMPTS = 'asr_cooldown.min_attempts';
     public const SETTING_MAX_ASR = 'asr_cooldown.max_asr_pct';
     public const SETTING_BLOCK = 'asr_cooldown.block_min';
     public const SETTING_SINGLE = 'asr_cooldown.single_trunk_only';
@@ -31,7 +29,6 @@ final class AsrCooldownService
     public const DEFAULTS = [
         self::SETTING_ENABLED => '0',
         self::SETTING_WINDOW => '5',
-        self::SETTING_MIN_ATTEMPTS => '20',
         self::SETTING_MAX_ASR => '20',
         self::SETTING_BLOCK => '5',
         self::SETTING_SINGLE => '1',
@@ -41,13 +38,12 @@ final class AsrCooldownService
     {
     }
 
-    /** @return array{enabled:bool,window_min:int,min_attempts:int,max_asr_pct:int,block_min:int,single_trunk_only:bool} */
+    /** @return array{enabled:bool,window_min:int,max_asr_pct:int,block_min:int,single_trunk_only:bool} */
     public function config(): array
     {
         $s = new SettingsService($this->pdo);
         $en = trim((string) ($s->get(self::SETTING_ENABLED, self::DEFAULTS[self::SETTING_ENABLED]) ?? '0'));
         $window = max(1, min(60, (int) ($s->get(self::SETTING_WINDOW, self::DEFAULTS[self::SETTING_WINDOW]) ?? 5)));
-        $minAtt = max(5, min(5000, (int) ($s->get(self::SETTING_MIN_ATTEMPTS, self::DEFAULTS[self::SETTING_MIN_ATTEMPTS]) ?? 20)));
         $maxAsr = max(0, min(100, (int) ($s->get(self::SETTING_MAX_ASR, self::DEFAULTS[self::SETTING_MAX_ASR]) ?? 20)));
         $block = max(1, min(120, (int) ($s->get(self::SETTING_BLOCK, self::DEFAULTS[self::SETTING_BLOCK]) ?? 5)));
         $single = trim((string) ($s->get(self::SETTING_SINGLE, self::DEFAULTS[self::SETTING_SINGLE]) ?? '1'));
@@ -55,7 +51,6 @@ final class AsrCooldownService
         return [
             'enabled' => $en === '1' || strtolower($en) === 'true' || $en === 'yes',
             'window_min' => $window,
-            'min_attempts' => $minAtt,
             'max_asr_pct' => $maxAsr,
             'block_min' => $block,
             'single_trunk_only' => !($single === '0' || strtolower($single) === 'false' || $single === 'no'),
@@ -70,13 +65,11 @@ final class AsrCooldownService
         $s = new SettingsService($this->pdo);
         $enabled = !empty($posted['enabled']) ? '1' : '0';
         $window = max(1, min(60, (int) ($posted['window_min'] ?? 5)));
-        $minAtt = max(5, min(5000, (int) ($posted['min_attempts'] ?? 20)));
         $maxAsr = max(0, min(100, (int) ($posted['max_asr_pct'] ?? 20)));
         $block = max(1, min(120, (int) ($posted['block_min'] ?? 5)));
         $single = !empty($posted['single_trunk_only']) ? '1' : '0';
         $s->set(self::SETTING_ENABLED, $enabled, $userId);
         $s->set(self::SETTING_WINDOW, (string) $window, $userId);
-        $s->set(self::SETTING_MIN_ATTEMPTS, (string) $minAtt, $userId);
         $s->set(self::SETTING_MAX_ASR, (string) $maxAsr, $userId);
         $s->set(self::SETTING_BLOCK, (string) $block, $userId);
         $s->set(self::SETTING_SINGLE, $single, $userId);
@@ -112,12 +105,11 @@ final class AsrCooldownService
         }
 
         $stats = $this->windowStats($sipAccountId, $cfg['window_min']);
-        if ($stats['attempts'] < $cfg['min_attempts']) {
+        // No calls in the window → nothing to measure.
+        if ($stats['attempts'] < 1) {
             return false;
         }
-        $asr = $stats['attempts'] > 0
-            ? (int) round(100.0 * $stats['answered'] / $stats['attempts'])
-            : 100;
+        $asr = (int) round(100.0 * $stats['answered'] / $stats['attempts']);
         if ($asr > $cfg['max_asr_pct']) {
             return false;
         }
@@ -187,7 +179,6 @@ final class AsrCooldownService
         }
         $asr = $attempts > 0 ? (int) round(100.0 * $answered / $attempts) : 100;
         $out = ['attempts' => $attempts, 'answered' => $answered, 'asr_pct' => $asr];
-        // Short cache so dial CPS does not hammer MySQL; cool-down still reacts within ~20s.
         DialHotCache::set($cacheKey, $out, 20);
         return $out;
     }
@@ -232,7 +223,7 @@ final class AsrCooldownService
         ));
     }
 
-    /** @return array{enabled:bool,window_min:int,min_attempts:int,max_asr_pct:int,block_min:int,single_trunk_only:bool} */
+    /** @return array{enabled:bool,window_min:int,max_asr_pct:int,block_min:int,single_trunk_only:bool} */
     private function cachedConfig(): array
     {
         $cached = DialHotCache::get('asrcool:cfg');
@@ -240,7 +231,6 @@ final class AsrCooldownService
             return [
                 'enabled' => !empty($cached['enabled']),
                 'window_min' => (int) ($cached['window_min'] ?? 5),
-                'min_attempts' => (int) ($cached['min_attempts'] ?? 20),
                 'max_asr_pct' => (int) ($cached['max_asr_pct'] ?? 20),
                 'block_min' => (int) ($cached['block_min'] ?? 5),
                 'single_trunk_only' => !isset($cached['single_trunk_only']) || !empty($cached['single_trunk_only']),
