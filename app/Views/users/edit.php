@@ -69,6 +69,12 @@ $capCell = static function (array $su): string {
     $typeLbl = $type === 'inter' ? ' Inter' : ($type === 'intra' ? ' Intra' : '');
     return '<span class="badge text-bg-warning text-dark" title="SIP CAP active">CAP ' . e($fmt) . e($typeLbl) . '</span>';
 };
+$rndCell = static function (array $su): string {
+    $lbl = \Ownswitch\Support\RoundingMethod::label($su['rounding_method'] ?? null);
+    $up = \Ownswitch\Support\RoundingMethod::normalize($su['rounding_method'] ?? null) === \Ownswitch\Support\RoundingMethod::ROUNDUP;
+    $cls = $up ? 'text-bg-warning text-dark' : 'text-bg-secondary';
+    return '<span class="badge ' . e($cls) . '" title="Sell charge rounding">' . e($lbl) . '</span>';
+};
 $mediaLabel = static function (array $su): string {
     $raw = isset($su['media_policy']) ? (string) $su['media_policy'] : '';
     $eff = \Ownswitch\Support\MediaPolicy::resolve($raw !== '' ? $raw : null);
@@ -218,6 +224,11 @@ if ($tabQ !== '' && in_array($tabQ, $tabIds, true)) {
                             <?php else: ?>
                                 <span class="os-cx-entity-m os-cx-entity-m--off" title="No CAP on this SIP"><em>CAP</em> off</span>
                             <?php endif; ?>
+                            <?php
+                                $rndLbl = \Ownswitch\Support\RoundingMethod::short($su['rounding_method'] ?? null);
+                                $rndFull = \Ownswitch\Support\RoundingMethod::label($su['rounding_method'] ?? null);
+                            ?>
+                            <span class="os-cx-entity-m<?= \Ownswitch\Support\RoundingMethod::normalize($su['rounding_method'] ?? null) === \Ownswitch\Support\RoundingMethod::ROUNDUP ? ' os-cx-entity-m--cap' : ' os-cx-entity-m--off' ?>" title="Sell charge rounding: <?= e($rndFull) ?>"><em>Rnd</em> <?= e($rndLbl) ?></span>
                             <span class="os-cx-entity-m os-cx-entity-m--media" title="Media policy"><?= e($mediaLbl) ?></span>
                         </span>
                     </a>
@@ -430,10 +441,10 @@ if ($tabQ !== '' && in_array($tabQ, $tabIds, true)) {
                         <div class="os-cx-card-body p-0">
                             <div class="table-responsive">
                                 <table class="table table-sm os-cx-table mb-0">
-                                    <thead><tr><th>SIP user</th><th>Allowed IP(s)</th><th>Port</th><th class="os-num" title="Live concurrent / call limit">CC</th><th class="os-num" title="Live CPS / CPS limit">CPS</th><th>CAP</th><th>Media</th><th>Live</th><th>Status</th><th></th></tr></thead>
+                                    <thead><tr><th>SIP user</th><th>Allowed IP(s)</th><th>Port</th><th class="os-num" title="Live concurrent / call limit">CC</th><th class="os-num" title="Live CPS / CPS limit">CPS</th><th>CAP</th><th>Rounding</th><th>Media</th><th>Live</th><th>Status</th><th></th></tr></thead>
                                     <tbody>
                                     <?php if ($sipIpUsers === []): ?>
-                                        <tr><td colspan="10" class="text-muted text-center py-4">No Rows To Show</td></tr>
+                                        <tr><td colspan="11" class="text-muted text-center py-4">No Rows To Show</td></tr>
                                     <?php else: foreach ($sipIpUsers as $su):
                                         $sid = (int) $su['id'];
                                         $editUrl = url('/sip-users/' . $sid . '/edit');
@@ -450,6 +461,7 @@ if ($tabQ !== '' && in_array($tabQ, $tabIds, true)) {
                                             <td class="os-num os-mono os-cx-limit" title="Concurrent live / max"><?= e($ccLbl) ?></td>
                                             <td class="os-num os-mono os-cx-limit" title="CPS live / max"><?= e($cpsLbl) ?></td>
                                             <td><?= $capCell($su) ?></td>
+                                            <td><?= $rndCell($su) ?></td>
                                             <td><span class="os-cx-chip"><?= e($mediaLbl) ?></span></td>
                                             <td><?php require __DIR__ . '/../partials/sip_live_cell.php'; ?></td>
                                             <td><span class="os-cx-chip"><?= e((string) ($su['status'] ?? '')) ?></span></td>
@@ -474,10 +486,10 @@ if ($tabQ !== '' && in_array($tabQ, $tabIds, true)) {
                         <div class="os-cx-card-body p-0">
                             <div class="table-responsive">
                                 <table class="table table-sm os-cx-table mb-0">
-                                    <thead><tr><th>Username</th><th class="os-num" title="Live concurrent / call limit">CC</th><th class="os-num" title="Live CPS / CPS limit">CPS</th><th>CAP</th><th>Media</th><th>Live</th><th>Status</th><th></th></tr></thead>
+                                    <thead><tr><th>Username</th><th class="os-num" title="Live concurrent / call limit">CC</th><th class="os-num" title="Live CPS / CPS limit">CPS</th><th>CAP</th><th>Rounding</th><th>Media</th><th>Live</th><th>Status</th><th></th></tr></thead>
                                     <tbody>
                                     <?php if ($sipDynamicUsers === []): ?>
-                                        <tr><td colspan="8" class="text-muted text-center py-4">No Rows To Show</td></tr>
+                                        <tr><td colspan="9" class="text-muted text-center py-4">No Rows To Show</td></tr>
                                     <?php else: foreach ($sipDynamicUsers as $su):
                                         $sid = (int) $su['id'];
                                         $editUrl = url('/sip-users/' . $sid . '/edit');
@@ -491,6 +503,7 @@ if ($tabQ !== '' && in_array($tabQ, $tabIds, true)) {
                                             <td class="os-num os-mono os-cx-limit" title="Concurrent live / max"><?= e($ccLbl) ?></td>
                                             <td class="os-num os-mono os-cx-limit" title="CPS live / max"><?= e($cpsLbl) ?></td>
                                             <td><?= $capCell($su) ?></td>
+                                            <td><?= $rndCell($su) ?></td>
                                             <td><span class="os-cx-chip"><?= e($mediaLbl) ?></span></td>
                                             <td><?php require __DIR__ . '/../partials/sip_live_cell.php'; ?></td>
                                             <td><span class="os-cx-chip"><?= e((string) ($su['status'] ?? '')) ?></span></td>

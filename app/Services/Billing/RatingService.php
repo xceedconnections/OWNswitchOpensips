@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ownswitch\Services\Billing;
 
 use InvalidArgumentException;
+use Ownswitch\Support\RoundingMethod;
 
 /**
  * CANONICAL billing formula (BILLING_RULES.md). Every preview, CDR settlement and test uses this class.
@@ -13,8 +14,10 @@ use InvalidArgumentException;
  *   billable: D_pad == 0 -> 0 ; D_pad <= I -> I ; else I + ceil((D_pad - I) / S) * S
  *   Intra seconds = min(I, billable); Inter seconds = billable - Intra
  *   usage   = rate_intra * Intra/60 + rate_inter * Inter/60
+ *   usage   then Exact (half-up 6dp) or Roundup (ceil 4dp → 0.00065 becomes 0.0007)
  *   total   = usage + connect_fee   (connect fee only when D > 0 unless charge_connect_on_zero)
  *
+ * Rounding Method lives on SIP user (sell) and trunk (buy); tariff rates are not changed.
  * All money math uses bcmath on decimal STRINGS. Floats are rejected (strict_types) and never used.
  */
 final class RatingService
@@ -108,35 +111,48 @@ final class RatingService
     }
 
     /**
-     * usage_charge = rate * billable / 60, rounded half-up to STORED_SCALE.
+     * usage_charge = rate * billable / 60, then Exact / Roundup (SIP or trunk setting).
      *
      * @param string $ratePerMinute non-negative decimal string
+     * @param string $roundingMethod exact|roundup
      */
-    public function usageCharge(string $ratePerMinute, int $billableSeconds): string
+    public function usageCharge(string $ratePerMinute, int $billableSeconds, string $roundingMethod = RoundingMethod::EXACT): string
     {
         self::assertDecimal($ratePerMinute, 'rate');
         if ($billableSeconds < 0) {
             throw new InvalidArgumentException('Billable seconds must be >= 0');
         }
         $raw = bcdiv(bcmul($ratePerMinute, (string) $billableSeconds, self::CALC_SCALE), '60', self::CALC_SCALE);
-        return self::round($raw, self::STORED_SCALE);
+        return RoundingMethod::apply($raw, $roundingMethod, self::STORED_SCALE);
     }
 
     /**
      * Dual-rate usage: Intra for first I billable seconds, Inter for the rest.
+     * Rounding is applied once on the combined raw usage (not per leg).
      *
      * @param string $rateIntra per-minute Intra (first block)
      * @param string $rateInter per-minute Inter (subsequent blocks); empty/null uses Intra
+     * @param string $roundingMethod exact|roundup
      */
-    public function usageChargeIntraInter(string $rateIntra, string $rateInter, int $billable, int $initial): string
-    {
+    public function usageChargeIntraInter(
+        string $rateIntra,
+        string $rateInter,
+        int $billable,
+        int $initial,
+        string $roundingMethod = RoundingMethod::EXACT,
+    ): string {
         self::assertDecimal($rateIntra, 'intra rate');
         $inter = trim($rateInter) !== '' ? $rateInter : $rateIntra;
         self::assertDecimal($inter, 'inter rate');
         [$intraSec, $interSec] = $this->splitIntraInter($billable, $initial);
-        $u1 = $this->usageCharge($rateIntra, $intraSec);
-        $u2 = $this->usageCharge($inter, $interSec);
-        return bcadd($u1, $u2, self::STORED_SCALE);
+        $raw1 = $intraSec > 0
+            ? bcdiv(bcmul($rateIntra, (string) $intraSec, self::CALC_SCALE), '60', self::CALC_SCALE)
+            : '0';
+        $raw2 = $interSec > 0
+            ? bcdiv(bcmul($inter, (string) $interSec, self::CALC_SCALE), '60', self::CALC_SCALE)
+            : '0';
+        $raw = bcadd($raw1, $raw2, self::CALC_SCALE);
+        return RoundingMethod::apply($raw, $roundingMethod, self::STORED_SCALE);
     }
 
     /**
@@ -144,7 +160,8 @@ final class RatingService
      *
      * @return array{
      *   billable_seconds:int,usage_charge:string,connect_fee:string,total:string,answered:bool,
-     *   duration_padded:int,intra_seconds:int,inter_seconds:int,rate_intra:string,rate_inter:string,additional_time:int
+     *   duration_padded:int,intra_seconds:int,inter_seconds:int,rate_intra:string,rate_inter:string,additional_time:int,
+     *   rounding_method:string
      * }
      */
     public function rate(
@@ -157,16 +174,18 @@ final class RatingService
         int $minBillable = 0,
         ?string $rateInter = null,
         int $additionalTime = 0,
+        string $roundingMethod = RoundingMethod::EXACT,
     ): array {
         self::assertDecimal($ratePerMinute, 'rate');
         self::assertDecimal($connectFee, 'connect fee');
         $inter = ($rateInter !== null && trim($rateInter) !== '') ? $rateInter : $ratePerMinute;
         self::assertDecimal($inter, 'inter rate');
+        $rounding = RoundingMethod::normalize($roundingMethod);
 
         $padded = $this->paddedDuration($duration, $additionalTime);
         $billable = $this->billableSeconds($padded, $initial, $subsequent, $minBillable);
         [$intraSec, $interSec] = $this->splitIntraInter($billable, $initial);
-        $usage = $this->usageChargeIntraInter($ratePerMinute, $inter, $billable, $initial);
+        $usage = $this->usageChargeIntraInter($ratePerMinute, $inter, $billable, $initial, $rounding);
         $fee = ($duration > 0 || $chargeConnectOnZero) ? self::round($connectFee, self::STORED_SCALE) : self::round('0', self::STORED_SCALE);
         return [
             'billable_seconds' => $billable,
@@ -180,6 +199,7 @@ final class RatingService
             'rate_intra'       => $ratePerMinute,
             'rate_inter'       => $inter,
             'additional_time'  => max(0, $additionalTime),
+            'rounding_method'  => $rounding,
         ];
     }
 

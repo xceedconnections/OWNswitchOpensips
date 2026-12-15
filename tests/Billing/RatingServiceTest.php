@@ -220,4 +220,20 @@ final class RatingServiceTest extends TestCase
         $this->assertSame('0.003000', $same['usage_charge']);
         $this->assertSame('0.0100', $same['rate_inter']);
     }
+
+    public function testRoundingMethodExactVsRoundupOnSixSeconds(): void
+    {
+        // 0.0065/min × 6s = 0.00065 → Exact 0.000650; Roundup ceil-4dp → 0.000700
+        $exact = $this->r->usageCharge('0.0065', 6, 'exact');
+        $up = $this->r->usageCharge('0.0065', 6, 'roundup');
+        $this->assertSame('0.000650', $exact);
+        $this->assertSame('0.000700', $up);
+
+        $rateExact = $this->r->rate('0.0065', 6, 6, 6, '0', false, 0, null, 0, 'exact');
+        $rateUp = $this->r->rate('0.0065', 6, 6, 6, '0', false, 0, null, 0, 'roundup');
+        $this->assertSame('0.000650', $rateExact['usage_charge']);
+        $this->assertSame('0.000700', $rateUp['usage_charge']);
+        $this->assertSame('exact', $rateExact['rounding_method']);
+        $this->assertSame('roundup', $rateUp['rounding_method']);
+    }
 }

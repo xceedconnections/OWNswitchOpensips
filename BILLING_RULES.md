@@ -86,6 +86,9 @@ If configured `min_billable_seconds > billable` after the increment formula, rai
 - Intermediate money: scale of rate × duration math uses high precision (`bcdiv` scale ≥ 8).
 - Stored charges: `DECIMAL(18,6)` for per-call amounts; ledger aggregates `DECIMAL(18,4)` or currency-specific scale from settings.
 - Display rounding is separate from stored settlement values.
+- **Rounding Method** (SIP user for sell, trunk for buy — tariff rates unchanged):
+  - **Exact** (default): half-up to 6 decimals (e.g. `0.0065 × 6/60 = 0.000650`).
+  - **Roundup**: ceil usage to 4 decimals (e.g. `0.00065 → 0.0007`), then store at 6 decimals.
 
 ## 3. Increment configuration precedence
 

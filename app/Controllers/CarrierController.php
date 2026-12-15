@@ -130,6 +130,16 @@ final class CarrierController extends CrudController
                 'help' => 'Which buy rate CAP compares before inviting this trunk. Only used when CAP is set.',
                 'section' => 'Limits',
             ],
+            [
+                'name' => 'rounding_method',
+                'label' => 'Rounding Method',
+                'type' => 'select',
+                'options' => \Ownswitch\Support\RoundingMethod::options(),
+                'default' => 'exact',
+                'list' => true,
+                'help' => 'How this trunk’s buy cost is rounded. Exact keeps the calculated amount (e.g. 0.00065). Roundup ceilings to 4 decimals (0.00065 → 0.0007). Provider rates are unchanged.',
+                'section' => 'Limits',
+            ],
             ['name' => 'dnc_group_id', 'label' => 'DNC group', 'type' => 'select', 'options' => $this->dncGroupOptions(), 'list' => true, 'help' => 'Instant 403 before the vendor is INVITEd when the dialled number is on this list. Prefer also assigning the same group on the SIP user for a pre-routing block. Leave blank for no trunk DNC.', 'section' => 'Limits'],
             [
                 'name' => 'delayed_bye',
@@ -373,6 +383,7 @@ final class CarrierController extends CrudController
             } else {
                 $data['rate_cap_type'] = \Ownswitch\Services\Billing\RateCapService::normalizeType($data['rate_cap_type'] ?? 'intra');
             }
+            $data['rounding_method'] = \Ownswitch\Support\RoundingMethod::normalize($data['rounding_method'] ?? 'exact');
             if (array_key_exists('max_channels', $data)) {
                 $ch = (int) $data['max_channels'];
                 if ($ch < -1) {
@@ -717,7 +728,7 @@ final class CarrierController extends CrudController
             // `qualify` is a MySQL reserved word — must be quoted.
             $st = $pdo->prepare(
                 "SELECT id, name, host, port, transport, status, auth_mode, auth_username,
-                        max_channels, max_cps, `qualify`, rate_cap, rate_cap_type,
+                        max_channels, max_cps, `qualify`, rate_cap, rate_cap_type, rounding_method,
                         add_prefix, remove_prefix, media_policy
                  FROM carrier_trunks WHERE carrier_id = ? ORDER BY name ASC LIMIT 200"
             );

@@ -413,6 +413,16 @@ final class SipUserController extends CrudController
                 'section' => 'Routing & media',
             ],
             [
+                'name' => 'rounding_method',
+                'label' => 'Rounding Method',
+                'type' => 'select',
+                'options' => \Ownswitch\Support\RoundingMethod::options(),
+                'default' => 'exact',
+                'list' => true,
+                'help' => 'How this SIP user’s sell charge is rounded. Exact keeps the calculated amount (e.g. 0.00065). Roundup ceilings to 4 decimals (0.00065 → 0.0007). Tariff rates are unchanged.',
+                'section' => 'Routing & media',
+            ],
+            [
                 'name' => 'dtmfmode',
                 'label' => 'DTMF mode',
                 'type' => 'select',
@@ -794,6 +804,7 @@ final class SipUserController extends CrudController
         } else {
             $data['rate_cap_type'] = \Ownswitch\Services\Billing\RateCapService::normalizeType($data['rate_cap_type'] ?? 'intra');
         }
+        $data['rounding_method'] = \Ownswitch\Support\RoundingMethod::normalize($data['rounding_method'] ?? 'exact');
         $rawLists = $data['cli_restriction_ids'] ?? null;
         unset($data['cli_restriction_ids']);
         $ids = [];

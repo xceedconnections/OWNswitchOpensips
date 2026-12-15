@@ -15,6 +15,7 @@ use Ownswitch\Services\Settings\SettingsService;
 use Ownswitch\Support\CallerIp;
 use Ownswitch\Support\DelayedBye;
 use Ownswitch\Support\Destination;
+use Ownswitch\Support\RoundingMethod;
 use PDO;
 
 /**
@@ -116,6 +117,7 @@ final class CdrIngestService
                         $row['plan_prefix'] = mb_substr($fromRate, 0, 32);
                     }
                 }
+                $sipRounding = $this->roundingMethodForSip($att['sip_account_id'] ?? null);
                 $c = $this->rating->rate(
                     $crate['rate'],
                     $crate['initial'],
@@ -125,7 +127,8 @@ final class CdrIngestService
                     $crate['charge_connect_on_zero'],
                     $crate['min_billable'],
                     (string) ($crate['rate_inter'] ?? $crate['rate']),
-                    (int) ($crate['additional_time'] ?? 0)
+                    (int) ($crate['additional_time'] ?? 0),
+                    $sipRounding
                 );
                 $row = array_merge($row, [
                     'dst_prefix' => $crate['prefix'] !== '' ? $crate['prefix'] : null,
@@ -158,6 +161,7 @@ final class CdrIngestService
                         $duration,
                         $carrierFromMs > $duration ? $carrierFromMs : (isset($d['duration_carrier']) ? (int) $d['duration_carrier'] : null)
                     );
+                    $trunkRounding = $this->roundingMethodForTrunk($d['carrier_trunk_id']);
                     $kr = $this->rating->rate(
                         $k['rate'],
                         $k['initial'],
@@ -167,7 +171,8 @@ final class CdrIngestService
                         false,
                         0,
                         (string) ($k['rate_inter'] ?? $k['rate']),
-                        (int) ($k['additional_time'] ?? 0)
+                        (int) ($k['additional_time'] ?? 0),
+                        $trunkRounding
                     );
                     $carrierTotal = $kr['total'];
                     $row = array_merge($row, [
@@ -451,6 +456,38 @@ final class CdrIngestService
             return true;
         }
         return str_starts_with($source, 'opensips_');
+    }
+
+    private function roundingMethodForSip(mixed $sipAccountId): string
+    {
+        $id = (int) ($sipAccountId ?? 0);
+        if ($id <= 0) {
+            return RoundingMethod::EXACT;
+        }
+        try {
+            $st = $this->pdo->prepare('SELECT rounding_method FROM sip_accounts WHERE id = ? LIMIT 1');
+            $st->execute([$id]);
+            $v = $st->fetchColumn();
+            return RoundingMethod::normalize(is_string($v) ? $v : null);
+        } catch (\Throwable) {
+            return RoundingMethod::EXACT;
+        }
+    }
+
+    private function roundingMethodForTrunk(?int $trunkId): string
+    {
+        $id = (int) ($trunkId ?? 0);
+        if ($id <= 0) {
+            return RoundingMethod::EXACT;
+        }
+        try {
+            $st = $this->pdo->prepare('SELECT rounding_method FROM carrier_trunks WHERE id = ? LIMIT 1');
+            $st->execute([$id]);
+            $v = $st->fetchColumn();
+            return RoundingMethod::normalize(is_string($v) ? $v : null);
+        } catch (\Throwable) {
+            return RoundingMethod::EXACT;
+        }
     }
 
     /**

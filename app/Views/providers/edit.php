@@ -124,6 +124,12 @@ $capCell = static function (array $tr): string {
     $typeLbl = $type === 'inter' ? ' Inter' : ($type === 'intra' ? ' Intra' : '');
     return '<span class="badge text-bg-warning text-dark" title="Trunk CAP active">CAP ' . e($fmt) . e($typeLbl) . '</span>';
 };
+$rndCell = static function (array $tr): string {
+    $lbl = \Ownswitch\Support\RoundingMethod::label($tr['rounding_method'] ?? null);
+    $up = \Ownswitch\Support\RoundingMethod::normalize($tr['rounding_method'] ?? null) === \Ownswitch\Support\RoundingMethod::ROUNDUP;
+    $cls = $up ? 'text-bg-warning text-dark' : 'text-bg-secondary';
+    return '<span class="badge ' . e($cls) . '" title="Buy cost rounding">' . e($lbl) . '</span>';
+};
 ?>
 <div class="os-cx" data-os-cx-provider data-os-cx-initial-tab="<?= e($initialTab) ?>">
     <div class="os-cx-head">
@@ -177,6 +183,11 @@ $capCell = static function (array $tr): string {
                             <?php else: ?>
                                 <span class="os-cx-entity-m os-cx-entity-m--off" title="No CAP on this trunk"><em>CAP</em> off</span>
                             <?php endif; ?>
+                            <?php
+                                $rndLbl = \Ownswitch\Support\RoundingMethod::short($tr['rounding_method'] ?? null);
+                                $rndFull = \Ownswitch\Support\RoundingMethod::label($tr['rounding_method'] ?? null);
+                            ?>
+                            <span class="os-cx-entity-m<?= \Ownswitch\Support\RoundingMethod::normalize($tr['rounding_method'] ?? null) === \Ownswitch\Support\RoundingMethod::ROUNDUP ? ' os-cx-entity-m--cap' : ' os-cx-entity-m--off' ?>" title="Buy cost rounding: <?= e($rndFull) ?>"><em>Rnd</em> <?= e($rndLbl) ?></span>
                             <?php if ($ap !== ''): ?>
                                 <span class="os-cx-entity-m os-cx-entity-m--cap" title="Add prefix"><em>Prefix</em> <?= e($ap) ?></span>
                             <?php else: ?>
@@ -272,10 +283,10 @@ $capCell = static function (array $tr): string {
                         <div class="os-cx-card-body p-0">
                             <div class="table-responsive">
                                 <table class="table table-sm os-cx-table mb-0">
-                                    <thead><tr><th>Name</th><th>Host / IP</th><th>Port</th><th class="os-num" title="Live concurrent / channel limit">CC</th><th class="os-num" title="Live CPS / CPS limit">CPS</th><th>CAP</th><th>Prefix</th><th>Live</th><th>Status</th><th></th></tr></thead>
+                                    <thead><tr><th>Name</th><th>Host / IP</th><th>Port</th><th class="os-num" title="Live concurrent / channel limit">CC</th><th class="os-num" title="Live CPS / CPS limit">CPS</th><th>CAP</th><th>Rounding</th><th>Prefix</th><th>Live</th><th>Status</th><th></th></tr></thead>
                                     <tbody>
                                     <?php if ($ipTrunks === []): ?>
-                                        <tr><td colspan="10" class="text-muted text-center py-4">No IP peer trunks for this provider</td></tr>
+                                        <tr><td colspan="11" class="text-muted text-center py-4">No IP peer trunks for this provider</td></tr>
                                     <?php else: foreach ($ipTrunks as $tr):
                                         $tid = (int) ($tr['id'] ?? 0);
                                         $editUrl = url('/trunks/' . $tid . '/edit?' . http_build_query(['return_to' => $returnTo . '?tab=auth']));
@@ -290,6 +301,7 @@ $capCell = static function (array $tr): string {
                                             <td class="os-num os-mono os-cx-limit" title="Concurrent live / max"><?= e($ccLbl) ?></td>
                                             <td class="os-num os-mono os-cx-limit" title="CPS live / max"><?= e($cpsLbl) ?></td>
                                             <td><?= $capCell($tr) ?></td>
+                                            <td><?= $rndCell($tr) ?></td>
                                             <td class="os-mono small"><?= $ap !== '' ? e($ap) : '<span class="text-muted">—</span>' ?></td>
                                             <td><?= $presenceHtml($tr) ?></td>
                                             <td><span class="os-cx-chip"><?= e((string) ($tr['status'] ?? '')) ?></span></td>
@@ -320,10 +332,10 @@ $capCell = static function (array $tr): string {
                         <div class="os-cx-card-body p-0">
                             <div class="table-responsive">
                                 <table class="table table-sm os-cx-table mb-0">
-                                    <thead><tr><th>Name</th><th>Auth</th><th>Username</th><th>Host</th><th class="os-num" title="Live concurrent / channel limit">CC</th><th class="os-num" title="Live CPS / CPS limit">CPS</th><th>CAP</th><th>Prefix</th><th>Live</th><th>Status</th><th></th></tr></thead>
+                                    <thead><tr><th>Name</th><th>Auth</th><th>Username</th><th>Host</th><th class="os-num" title="Live concurrent / channel limit">CC</th><th class="os-num" title="Live CPS / CPS limit">CPS</th><th>CAP</th><th>Rounding</th><th>Prefix</th><th>Live</th><th>Status</th><th></th></tr></thead>
                                     <tbody>
                                     <?php if ($authTrunks === []): ?>
-                                        <tr><td colspan="11" class="text-muted text-center py-4">No username/password trunks for this provider</td></tr>
+                                        <tr><td colspan="12" class="text-muted text-center py-4">No username/password trunks for this provider</td></tr>
                                     <?php else: foreach ($authTrunks as $tr):
                                         $tid = (int) ($tr['id'] ?? 0);
                                         $editUrl = url('/trunks/' . $tid . '/edit?' . http_build_query(['return_to' => $returnTo . '?tab=auth']));
@@ -340,6 +352,7 @@ $capCell = static function (array $tr): string {
                                             <td class="os-num os-mono os-cx-limit" title="Concurrent live / max"><?= e($ccLbl) ?></td>
                                             <td class="os-num os-mono os-cx-limit" title="CPS live / max"><?= e($cpsLbl) ?></td>
                                             <td><?= $capCell($tr) ?></td>
+                                            <td><?= $rndCell($tr) ?></td>
                                             <td class="os-mono small"><?= $ap !== '' ? e($ap) : '<span class="text-muted">—</span>' ?></td>
                                             <td><?= $presenceHtml($tr) ?></td>
                                             <td><span class="os-cx-chip"><?= e((string) ($tr['status'] ?? '')) ?></span></td>
