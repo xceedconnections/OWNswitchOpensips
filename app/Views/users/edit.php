@@ -130,25 +130,61 @@ if ($tabQ !== '' && in_array($tabQ, $tabIds, true)) {
                 <span class="os-cx-pill os-cx-pill--<?= e($statusClass) ?>">Status: <?= e($statusLabel) ?></span>
                 <span class="os-cx-pill os-cx-pill--balance" data-os-cx-balance><?= e($fmtMoney($balance, $currency)) ?></span>
                 <span class="os-cx-pill os-cx-pill--reserve" data-os-cx-reserve>Reserve balance: <?= e($fmtMoney($reserved, $currency)) ?></span>
-                <span class="os-cx-pill os-cx-pill--cc" data-os-cx-cc title="Live concurrent / account call limit">
-                    Concurrent calls: <strong data-os-cx-cc-using><?= e((string) (int) ($cc['using'] ?? 0)) ?></strong>
+                <span class="os-cx-pill os-cx-pill--cc" data-os-cx-cc title="Account live concurrent / customer call limit (all SIPs)">
+                    Account CC: <strong data-os-cx-cc-using><?= e((string) (int) ($cc['using'] ?? 0)) ?></strong>
                     / <?= !empty($cc['unlimited']) ? '∞' : e((string) (int) ($cc['allowed'] ?? 0)) ?>
                 </span>
-                <span class="os-cx-pill os-cx-pill--cps" data-os-cx-cps title="Live CPS / highest SIP CPS limit">
-                    CPS: <strong data-os-cx-cps-using><?= e((string) (int) ($cc['cps_using'] ?? $cc['cps'] ?? 0)) ?></strong>
-                    / <?= !empty($cc['cps_unlimited']) ? '∞' : e((string) (int) ($cc['cps_allowed'] ?? 0)) ?>
+                <span class="os-cx-pill os-cx-pill--muted" title="SIP accounts under this user">
+                    SIPs: <strong><?= e((string) count($sipUsers)) ?></strong>
                 </span>
-                <?php if ($capActive): ?>
-                    <span class="os-cx-pill os-cx-pill--warn" title="<?= e($capLabel) ?>">CAP: on<?= $capLabel !== '' ? ' · ' . e($capLabel) : '' ?></span>
-                <?php else: ?>
-                    <span class="os-cx-pill os-cx-pill--muted" title="No active SIP CAP">CAP: off</span>
-                <?php endif; ?>
                 <?php if ($ppActive): ?>
-                    <span class="os-cx-pill os-cx-pill--warn" title="Plan prefixes (PP) on this user’s rate plan">PP: <?= e($ppLabel) ?></span>
+                    <span class="os-cx-pill os-cx-pill--warn" title="Plan prefixes (PP) on this user’s rate plan — shared by all SIPs">PP: <?= e($ppLabel) ?></span>
                 <?php else: ?>
                     <span class="os-cx-pill os-cx-pill--muted" title="No plan prefixes on this user’s rate plan">PP: none</span>
                 <?php endif; ?>
             </div>
+            <?php if ($sipUsers !== []): ?>
+            <div class="os-cx-entity-strip" aria-label="Per SIP user limits">
+                <?php foreach ($sipUsers as $su):
+                    $sid = (int) ($su['id'] ?? 0);
+                    $uname = (string) ($su['username'] ?? '');
+                    $mode = strtolower(trim((string) ($su['connection_mode'] ?? '')));
+                    if ($mode !== 'ip' && $mode !== 'dynamic') {
+                        $mode = \Ownswitch\Support\SipHosts::parse((string) ($su['sip_host'] ?? '')) !== [] ? 'ip' : 'dynamic';
+                    }
+                    $modeLbl = $mode === 'ip' ? 'IP' : 'User/pass';
+                    $ccLbl = $fmtLimit((int) ($su['_live_cc'] ?? 0), (int) ($su['max_channels'] ?? 0), !empty($su['_unlimited_cc']));
+                    $cpsLbl = $fmtLimit((int) ($su['_live_cps'] ?? 0), (int) ($su['max_cps'] ?? 0), !empty($su['_unlimited_cps']));
+                    $capRaw = trim((string) ($su['rate_cap'] ?? ''));
+                    $hasCap = $capRaw !== '' && is_numeric($capRaw) && (float) $capRaw > 0;
+                    $capFmt = $hasCap ? rtrim(rtrim(number_format((float) $capRaw, 8, '.', ''), '0'), '.') : '';
+                    $capType = strtolower(trim((string) ($su['rate_cap_type'] ?? '')));
+                    $capTypeLbl = $capType === 'inter' ? ' Inter' : ($capType === 'intra' ? ' Intra' : '');
+                    $suStatus = (string) ($su['status'] ?? '');
+                    $editUrl = $sid > 0 ? url('/sip-users/' . $sid . '/edit') : '#';
+                    ?>
+                    <a class="os-cx-entity-chip<?= $suStatus !== 'active' ? ' is-off' : '' ?>" href="<?= e($editUrl) ?>" title="Open SIP <?= e($uname) ?>">
+                        <span class="os-cx-entity-chip-name">
+                            <span class="os-mono"><?= e($uname !== '' ? $uname : '—') ?></span>
+                            <span class="os-cx-entity-chip-mode"><?= e($modeLbl) ?></span>
+                        </span>
+                        <span class="os-cx-entity-chip-metrics">
+                            <span class="os-cx-entity-m os-cx-entity-m--cc" title="Concurrent live / max"><em>CC</em> <?= e($ccLbl) ?></span>
+                            <span class="os-cx-entity-m os-cx-entity-m--cps" title="CPS live / max"><em>CPS</em> <?= e($cpsLbl) ?></span>
+                            <?php if ($hasCap): ?>
+                                <span class="os-cx-entity-m os-cx-entity-m--cap" title="SIP CAP active"><em>CAP</em> <?= e($capFmt . $capTypeLbl) ?></span>
+                            <?php else: ?>
+                                <span class="os-cx-entity-m os-cx-entity-m--off" title="No CAP on this SIP"><em>CAP</em> off</span>
+                            <?php endif; ?>
+                        </span>
+                    </a>
+                <?php endforeach; ?>
+            </div>
+            <?php else: ?>
+            <div class="os-cx-entity-strip os-cx-entity-strip--empty">
+                <span class="text-muted small">No SIP users yet — add one under Auth.</span>
+            </div>
+            <?php endif; ?>
         </div>
         <div class="os-cx-head-actions">
             <a class="btn btn-sm os-cx-btn-back" href="<?= e(url($base)) ?>"><i class="bi bi-arrow-left me-1"></i>Back</a>

@@ -135,25 +135,58 @@ $capCell = static function (array $tr): string {
                 <span class="os-cx-pill os-cx-pill--muted" title="Trunks under this provider">
                     Trunks: <strong><?= e((string) count($trunks)) ?></strong>
                 </span>
-                <span class="os-cx-pill os-cx-pill--cc" title="Live concurrent across trunks / sum of channel limits (∞ if any unlimited)">
-                    Concurrent: <strong><?= e((string) $ccUsing) ?></strong>
+                <span class="os-cx-pill os-cx-pill--cc" title="Live concurrent across all trunks">
+                    Total CC: <strong><?= e((string) $ccUsing) ?></strong>
                     / <?= $ccUnlimited ? '∞' : e((string) $ccAllowed) ?>
                 </span>
-                <span class="os-cx-pill os-cx-pill--cps" title="Live CPS across trunks / highest trunk CPS limit">
-                    CPS: <strong><?= e((string) $cpsUsing) ?></strong>
-                    / <?= $cpsUnlimited ? '∞' : e((string) $cpsAllowed) ?>
-                </span>
-                <?php if ($capActive): ?>
-                    <span class="os-cx-pill os-cx-pill--warn" title="<?= e($capLabel) ?>">CAP: on<?= $capLabel !== '' ? ' · ' . e($capLabel) : '' ?></span>
-                <?php else: ?>
-                    <span class="os-cx-pill os-cx-pill--muted" title="No active trunk CAP">CAP: off</span>
-                <?php endif; ?>
-                <?php if ($addPrefixOn): ?>
-                    <span class="os-cx-pill os-cx-pill--warn" title="<?= e($addPrefixLabel) ?>">Prefix: <?= e($addPrefixLabel) ?></span>
-                <?php else: ?>
-                    <span class="os-cx-pill os-cx-pill--muted" title="No trunk add-prefix">Prefix: none</span>
-                <?php endif; ?>
             </div>
+            <?php if ($trunks !== []): ?>
+            <div class="os-cx-entity-strip" aria-label="Per trunk limits">
+                <?php foreach ($trunks as $tr):
+                    $tid = (int) ($tr['id'] ?? 0);
+                    $tname = (string) ($tr['name'] ?? '');
+                    $mode = strtolower(trim((string) ($tr['auth_mode'] ?? 'ip')));
+                    $modeLbl = $mode === 'register' ? 'REGISTER' : ($mode === 'invite' ? 'Invite' : 'IP peer');
+                    $ccLbl = $fmtLimit((int) ($tr['_live_cc'] ?? 0), (int) ($tr['max_channels'] ?? 0), !empty($tr['_unlimited_cc']));
+                    $cpsLbl = $fmtLimit((int) ($tr['_live_cps'] ?? 0), (int) ($tr['max_cps'] ?? 0), !empty($tr['_unlimited_cps']));
+                    $capRaw = trim((string) ($tr['rate_cap'] ?? ''));
+                    $hasCap = $capRaw !== '' && is_numeric($capRaw) && (float) $capRaw > 0;
+                    $capFmt = $hasCap ? rtrim(rtrim(number_format((float) $capRaw, 8, '.', ''), '0'), '.') : '';
+                    $capType = strtolower(trim((string) ($tr['rate_cap_type'] ?? '')));
+                    $capTypeLbl = $capType === 'inter' ? ' Inter' : ($capType === 'intra' ? ' Intra' : '');
+                    $ap = trim((string) ($tr['add_prefix'] ?? ''));
+                    $trStatus = (string) ($tr['status'] ?? '');
+                    $editUrl = $tid > 0
+                        ? url('/trunks/' . $tid . '/edit?' . http_build_query(['return_to' => $returnTo]))
+                        : '#';
+                    ?>
+                    <a class="os-cx-entity-chip<?= $trStatus !== 'active' ? ' is-off' : '' ?>" href="<?= e($editUrl) ?>" title="Open trunk <?= e($tname) ?>">
+                        <span class="os-cx-entity-chip-name">
+                            <span><?= e($tname !== '' ? $tname : '—') ?></span>
+                            <span class="os-cx-entity-chip-mode"><?= e($modeLbl) ?></span>
+                        </span>
+                        <span class="os-cx-entity-chip-metrics">
+                            <span class="os-cx-entity-m os-cx-entity-m--cc" title="Concurrent live / max"><em>CC</em> <?= e($ccLbl) ?></span>
+                            <span class="os-cx-entity-m os-cx-entity-m--cps" title="CPS live / max"><em>CPS</em> <?= e($cpsLbl) ?></span>
+                            <?php if ($hasCap): ?>
+                                <span class="os-cx-entity-m os-cx-entity-m--cap" title="Trunk CAP active"><em>CAP</em> <?= e($capFmt . $capTypeLbl) ?></span>
+                            <?php else: ?>
+                                <span class="os-cx-entity-m os-cx-entity-m--off" title="No CAP on this trunk"><em>CAP</em> off</span>
+                            <?php endif; ?>
+                            <?php if ($ap !== ''): ?>
+                                <span class="os-cx-entity-m os-cx-entity-m--cap" title="Add prefix"><em>Prefix</em> <?= e($ap) ?></span>
+                            <?php else: ?>
+                                <span class="os-cx-entity-m os-cx-entity-m--off" title="No add-prefix"><em>Prefix</em> —</span>
+                            <?php endif; ?>
+                        </span>
+                    </a>
+                <?php endforeach; ?>
+            </div>
+            <?php else: ?>
+            <div class="os-cx-entity-strip os-cx-entity-strip--empty">
+                <span class="text-muted small">No trunks yet — add one under Trunks.</span>
+            </div>
+            <?php endif; ?>
         </div>
         <div class="os-cx-head-actions">
             <a class="btn btn-sm os-cx-btn-back" href="<?= e(url($base)) ?>"><i class="bi bi-arrow-left me-1"></i>Back</a>
