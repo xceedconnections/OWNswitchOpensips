@@ -56,12 +56,16 @@ final class RecordingService
     }
 
     /**
-     * @return array{rows:list<array<string,mixed>>,total:int,page:int,perPage:int,pages:int}
+     * @return array{rows:list<array<string,mixed>>,total:int,page:int,perPage:int,pages:int,q:string}
      */
-    public function listFor(TenantScope $scope, int $page = 1, int $perPage = 25, string $sort = 'id', string $dir = 'desc'): array
+    public function listFor(TenantScope $scope, int $page = 1, int $perPage = 25, string $sort = 'id', string $dir = 'desc', string $q = ''): array
     {
         $page = max(1, $page);
         $perPage = min(100, max(1, $perPage));
+        $q = trim($q);
+        if (strlen($q) > 64) {
+            $q = substr($q, 0, 64);
+        }
         $sortMap = [
             'id' => 'r.id',
             'created_at' => 'r.created_at',
@@ -78,19 +82,26 @@ final class RecordingService
         $dirSql = \Ownswitch\Support\Sql::dir($dir);
         [$tw, $tp] = $scope->where('owned', 'r');
         $where = "({$tw})";
-        $cnt = $this->pdo->prepare("SELECT COUNT(*) FROM recordings r WHERE {$where}");
-        $cnt->execute($tp);
+        $params = $tp;
+        if ($q !== '') {
+            $like = '%' . $q . '%';
+            $where .= ' AND (sa.username LIKE ? OR c.src LIKE ? OR c.dst_normalized LIKE ? OR c.dst_raw LIKE ? OR CAST(r.cdr_id AS CHAR) LIKE ?)';
+            array_push($params, $like, $like, $like, $like, $like);
+        }
+        $join = 'FROM recordings r
+                LEFT JOIN cdrs c ON c.id = r.cdr_id
+                LEFT JOIN sip_accounts sa ON sa.id = c.sip_account_id';
+        $cnt = $this->pdo->prepare("SELECT COUNT(*) {$join} WHERE {$where}");
+        $cnt->execute($params);
         $total = (int) $cnt->fetchColumn();
         $sql = "SELECT r.*, c.src, c.dst_normalized, sa.username AS sip_username
-                FROM recordings r
-                LEFT JOIN cdrs c ON c.id = r.cdr_id
-                LEFT JOIN sip_accounts sa ON sa.id = c.sip_account_id
+                {$join}
                 WHERE {$where}
                 ORDER BY {$orderBy} {$dirSql}, r.id DESC
                 LIMIT {$perPage} OFFSET " . (($page - 1) * $perPage);
         $st = $this->pdo->prepare($sql);
-        $st->execute($tp);
-        $pages = max(1, (int) ceil($total / $perPage));
+        $st->execute($params);
+        $pages = max(1, (int) ceil($total / max(1, $perPage)));
         return [
             'rows' => $st->fetchAll(PDO::FETCH_ASSOC) ?: [],
             'total' => $total,
@@ -99,6 +110,7 @@ final class RecordingService
             'pages' => $pages,
             'sort' => $sortKey,
             'dir' => strtolower($dirSql) === 'asc' ? 'asc' : 'desc',
+            'q' => $q,
         ];
     }
 

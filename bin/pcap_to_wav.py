@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Convert an rtpengine eth-format RTP pcap (G.711 PCMU/PCMA) into a mixed WAV.
 
-Both RTP directions are mixed onto one timeline using pcap capture timestamps
-so agent/customer audio stays in conversational order (not naively jammed from t=0).
+Each RTP direction is reconstructed on its own RTP-timestamp timeline (smooth
+playout, no per-packet wall-clock jitter). The two legs are then offset using
+the first packet capture time so customer/agent stay in conversational sync.
 
 Usage:
   pcap_to_wav.py INPUT.pcap OUTPUT.wav
@@ -44,8 +45,8 @@ def _decode_payload(pt: int, payload: bytes) -> bytes | None:
     return None
 
 
-def _parse_rtp_packets(pcap_path: str) -> dict[int, list[tuple[float, int, bytes]]]:
-    """Return {ssrc: [(wall_sec, seq, pcm16_bytes), ...]} for G.711 streams."""
+def _parse_rtp_packets(pcap_path: str) -> dict[int, list[tuple[float, int, int, bytes]]]:
+    """Return {ssrc: [(wall_sec, seq, rtp_ts, pcm16_bytes), ...]} for G.711."""
     with open(pcap_path, "rb") as fh:
         hdr = fh.read(24)
         if len(hdr) < 24:
@@ -60,7 +61,7 @@ def _parse_rtp_packets(pcap_path: str) -> dict[int, list[tuple[float, int, bytes
         else:
             raise ValueError(f"unsupported pcap magic {magic:#x}")
 
-        streams: dict[int, list[tuple[float, int, bytes]]] = defaultdict(list)
+        streams: dict[int, list[tuple[float, int, int, bytes]]] = defaultdict(list)
         while True:
             rec = fh.read(16)
             if len(rec) < 16:
@@ -102,7 +103,10 @@ def _parse_rtp_packets(pcap_path: str) -> dict[int, list[tuple[float, int, bytes
                 continue
             cc = b0 & 0x0F
             pt = rtp[1] & 0x7F
+            if pt not in (0, 8):
+                continue
             seq = struct.unpack_from(">H", rtp, 2)[0]
+            rtp_ts = struct.unpack_from(">I", rtp, 4)[0]
             ssrc = struct.unpack_from(">I", rtp, 8)[0]
             hdr_len = 12 + cc * 4
             if b0 & 0x10:  # extension
@@ -119,53 +123,164 @@ def _parse_rtp_packets(pcap_path: str) -> dict[int, list[tuple[float, int, bytes
                     payload = payload[:-pad]
             pcm = _decode_payload(pt, payload)
             if pcm:
-                streams[ssrc].append((wall, seq, pcm))
+                streams[ssrc].append((wall, seq, rtp_ts, pcm))
         return streams
 
 
-def _mix_timeline(streams: dict[int, list[tuple[float, int, bytes]]]) -> bytes:
-    """Place the two busiest SSRCs on a shared wall-clock timeline and sum them."""
-    ranked = sorted(streams.items(), key=lambda kv: len(kv[1]), reverse=True)
-    ranked = [(ssrc, pkts) for ssrc, pkts in ranked if pkts][:2]
-    if not ranked:
-        return b""
+def _rtp_delta(ts: int, base: int) -> int:
+    """Signed RTP timestamp delta in samples (G.711 clock = 8 kHz), unwrapped."""
+    d = (ts - base) & 0xFFFFFFFF
+    if d >= 0x80000000:
+        return int(d - 0x100000000)
+    return int(d)
 
-    t0 = min(pkts[0][0] for _, pkts in ranked)
-    # Estimate end from last packet + its frame duration.
-    end_sample = 0
-    placed: list[tuple[int, bytes]] = []  # (start_sample, pcm)
-    for _, pkts in ranked:
-        # Stable conversational order: wall time first, seq as tie-breaker.
-        ordered = sorted(pkts, key=lambda p: (p[0], p[1]))
-        for wall, _seq, pcm in ordered:
-            start = int(round((wall - t0) * SAMPLE_RATE))
-            if start < 0:
-                start = 0
-            placed.append((start, pcm))
-            end_sample = max(end_sample, start + (len(pcm) // 2))
 
-    if end_sample <= 0:
-        return b""
+def _seq_delta(seq: int, base: int) -> int:
+    d = (seq - base) & 0xFFFF
+    if d >= 0x8000:
+        return int(d - 0x10000)
+    return int(d)
 
-    # Mix into int32 accumulator then clamp to int16.
-    acc = [0] * end_sample
+
+def _playout_stream(pkts: list[tuple[float, int, int, bytes]]) -> tuple[float, bytearray]:
+    """Rebuild one SSRC as continuous PCM.
+
+    Prefer RTP timestamps; fall back to sequential frame playout when the
+    timestamp map is nonsensical (avoids crackle from jittery wall-clock mix).
+    """
+    if not pkts:
+        return 0.0, bytearray()
+    first = min(pkts, key=lambda p: (p[0], p[1]))
+    first_wall = first[0]
+    wall_span = max(p[0] for p in pkts) - first_wall
+    max_samples = max(SAMPLE_RATE * 5, int((wall_span + 2.0) * SAMPLE_RATE) + 1600)
+
+    base_ts = first[2]
+    ordered = sorted(pkts, key=lambda p: (_rtp_delta(p[2], base_ts), p[1]))
+    placed: list[tuple[int, bytes]] = []
+    end = 0
+    for _wall, _seq, rtp_ts, pcm in ordered:
+        start = _rtp_delta(rtp_ts, base_ts)
+        if start < 0:
+            start = 0
+        if start > max_samples:
+            continue
+        n = len(pcm) // 2
+        end = max(end, start + n)
+        placed.append((start, pcm))
+
+    # If RTP map exploded vs capture duration, stitch by sequence instead.
+    if not placed or end > max_samples * 2:
+        base_seq = first[1]
+        frame = max((len(p[3]) // 2) for p in pkts) or 160
+        ordered_seq = sorted(pkts, key=lambda p: _seq_delta(p[1], base_seq))
+        placed = []
+        end = 0
+        cursor = 0
+        last_seq = None
+        for _wall, seq, _rts, pcm in ordered_seq:
+            if last_seq is not None:
+                gap = _seq_delta(seq, last_seq)
+                if gap > 1:
+                    cursor += (gap - 1) * frame
+                elif gap <= 0:
+                    continue  # retransmit / reorder already passed
+            n = len(pcm) // 2
+            placed.append((cursor, pcm))
+            cursor += n
+            end = cursor
+            last_seq = seq
+
+    if end <= 0 or not placed:
+        return first_wall, bytearray()
+    end = min(end, max_samples * 2)
+
+    buf = bytearray(end * 2)
+    filled = bytearray(end)
     for start, pcm in placed:
         n = len(pcm) // 2
         for i in range(n):
             pos = start + i
-            if pos >= end_sample:
+            if pos >= end:
+                break
+            if filled[pos]:
+                continue
+            buf[pos * 2 : pos * 2 + 2] = pcm[i * 2 : i * 2 + 2]
+            filled[pos] = 1
+    return first_wall, buf
+
+
+def _mix_timeline(streams: dict[int, list[tuple[float, int, int, bytes]]]) -> bytes:
+    """Two busiest G.711 SSRCs: RTP playout each, then wall-clock align + sum."""
+    ranked = sorted(streams.items(), key=lambda kv: len(kv[1]), reverse=True)
+    built: list[tuple[float, bytearray]] = []
+    for _ssrc, pkts in ranked:
+        if len(pkts) < 3:
+            continue  # ignore stray/control blips
+        wall, pcm = _playout_stream(pkts)
+        if pcm:
+            built.append((wall, pcm))
+        if len(built) == 2:
+            break
+    if not built:
+        return b""
+    if len(built) == 1:
+        return bytes(built[0][1])
+
+    t0 = min(wall for wall, _ in built)
+    ends = []
+    pads = []
+    for wall, pcm in built:
+        pad = int(round((wall - t0) * SAMPLE_RATE))
+        if pad < 0:
+            pad = 0
+        pads.append(pad)
+        ends.append(pad + (len(pcm) // 2))
+    total = max(ends)
+    acc = [0] * total
+    for (_wall, pcm), pad in zip(built, pads):
+        n = len(pcm) // 2
+        for i in range(n):
+            pos = pad + i
+            if pos >= total:
                 break
             acc[pos] += struct.unpack_from("<h", pcm, i * 2)[0]
 
-    out = bytearray(end_sample * 2)
+    out = bytearray(total * 2)
     for i, sample in enumerate(acc):
-        # Average overlapping talk (2 legs) to avoid harsh clipping on double-talk.
-        # Single-talk stays near full level because the other side is ~0.
-        if sample > 32767 or sample < -32768:
-            sample = sample // 2
-        sample = max(-32768, min(32767, sample))
+        # Soft saturation — keeps double-talk from hard-clip crackle.
+        if sample > 32767:
+            sample = 32767
+        elif sample < -32768:
+            sample = -32768
         struct.pack_into("<h", out, i * 2, sample)
     return bytes(out)
+
+
+def _deglitch(pcm16: bytes) -> bytes:
+    """Remove single-sample spikes that sound like crackle after RTP stitch/mix."""
+    if len(pcm16) < 6:
+        return pcm16
+    n = len(pcm16) // 2
+    samples = [struct.unpack_from("<h", pcm16, i * 2)[0] for i in range(n)]
+    out = samples[:]
+    # Threshold ~ high but below full-scale speech edges; 2-of-3 neighborhood.
+    thr = 12000
+    for i in range(1, n - 1):
+        d0 = abs(samples[i] - samples[i - 1])
+        d1 = abs(samples[i] - samples[i + 1])
+        if d0 > thr and d1 > thr:
+            out[i] = (samples[i - 1] + samples[i + 1]) // 2
+    # Second pass for spike pairs.
+    for i in range(1, n - 1):
+        d0 = abs(out[i] - out[i - 1])
+        d1 = abs(out[i] - out[i + 1])
+        if d0 > thr and d1 > thr:
+            out[i] = (out[i - 1] + out[i + 1]) // 2
+    buf = bytearray(n * 2)
+    for i, s in enumerate(out):
+        struct.pack_into("<h", buf, i * 2, s)
+    return bytes(buf)
 
 
 def _write_wav(path: str, pcm16: bytes, rate: int = SAMPLE_RATE) -> None:
@@ -187,7 +302,7 @@ def convert(pcap_path: str, wav_path: str) -> int:
     mixed = _mix_timeline(streams)
     if not mixed:
         return 2
-    _write_wav(wav_path, mixed)
+    _write_wav(wav_path, _deglitch(mixed))
     return 0
 
 

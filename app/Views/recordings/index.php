@@ -1,7 +1,8 @@
 <?php
-/** @var array $result @var bool $canDelete @var array $query */
+/** @var array $result @var bool $canDelete @var array $query @var string $q */
 $canDelete = !empty($canDelete);
 $query = $query ?? [];
+$q = (string) ($q ?? ($query['q'] ?? ''));
 $page = (int) ($result['page'] ?? 1);
 $sort = is_string($query['sort'] ?? null) ? (string) $query['sort'] : 'id';
 $dir = strtolower((string) ($query['dir'] ?? 'desc')) === 'asc' ? 'asc' : 'desc';
@@ -13,19 +14,48 @@ $basePath = '/recordings';
         <p class="os-page-sub">Call recordings when media policy is record</p>
     </div>
 </div>
+
+<form method="get" action="<?= e(url($basePath)) ?>" class="os-report-filters mb-3">
+    <?php if ($sort !== 'id'): ?><input type="hidden" name="sort" value="<?= e($sort) ?>"><?php endif; ?>
+    <?php if ($dir !== 'desc'): ?><input type="hidden" name="dir" value="<?= e($dir) ?>"><?php endif; ?>
+    <div class="os-report-filters-head">
+        <div class="fw-semibold">Search</div>
+        <div class="small text-muted">SIP user, CallerID, or dialed number</div>
+    </div>
+    <div class="row g-2 align-items-end">
+        <div class="col-md-6 col-lg-4">
+            <label class="form-label" for="rec-q">User / CallerID / Dialed</label>
+            <input type="search" class="form-control" id="rec-q" name="q" value="<?= e($q) ?>"
+                   placeholder="e.g. 13232567660 or 19012084697" maxlength="64" autocomplete="off">
+        </div>
+        <div class="col-auto d-flex gap-2">
+            <button type="submit" class="btn btn-primary btn-sm">Search</button>
+            <?php if ($q !== ''): ?>
+                <a class="btn btn-outline-secondary btn-sm" href="<?= e(url($basePath)) ?>">Clear</a>
+            <?php endif; ?>
+        </div>
+    </div>
+</form>
+
 <div class="os-table-wrap">
 <?php if ($result['total'] === 0): ?>
     <div class="os-empty"><div class="os-empty-title">No recordings</div>
-        <div>Set the SIP user media policy to <strong>Record</strong>. The file appears here after the call ends. Access is audited.</div></div>
+        <div><?php if ($q !== ''): ?>
+            No recordings match <strong><?= e($q) ?></strong>.
+        <?php else: ?>
+            Set the SIP user media policy to <strong>Record</strong>. The file appears here after the call ends. Access is audited.
+        <?php endif; ?></div></div>
 <?php else: ?>
     <form method="post" action="<?= e(url('/recordings/delete')) ?>" id="rec-bulk-form">
         <?= csrf_field() ?>
         <input type="hidden" name="page" value="<?= e((string) $page) ?>">
+        <?php if ($q !== ''): ?><input type="hidden" name="q" value="<?= e($q) ?>"><?php endif; ?>
         <?php if ($canDelete): ?>
         <div class="d-flex flex-wrap gap-2 align-items-center px-3 py-2 border-bottom">
+            <button type="button" class="btn btn-outline-secondary btn-sm" id="rec-select-all-btn">Select all on page</button>
             <button type="submit" class="btn btn-outline-danger btn-sm" id="rec-delete-selected" data-bulk="1" data-once disabled
-                data-confirm="Delete the selected recordings and their files?">Delete selected</button>
-            <span class="small text-muted">Tick the rows, or use Select all</span>
+                data-confirm="Delete the selected recordings and their audio files permanently?">Delete selected</button>
+            <span class="small text-muted">Select all, then delete — removes DB rows and WAV files</span>
         </div>
         <?php endif; ?>
     <div class="table-responsive"><table class="table table-sm table-hover mb-0 os-table">

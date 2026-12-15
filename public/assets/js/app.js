@@ -1477,9 +1477,18 @@
                 syncRec();
             });
         }
+        var recSelectAllBtn = document.getElementById('rec-select-all-btn');
+        if (recSelectAllBtn) {
+            recSelectAllBtn.addEventListener('click', function () {
+                recForm.querySelectorAll('.rec-row-check').forEach(function (cb) { cb.checked = true; });
+                if (recAll) { recAll.checked = true; }
+                syncRec();
+            });
+        }
         recForm.querySelectorAll('.rec-row-check').forEach(function (cb) {
             cb.addEventListener('change', syncRec);
         });
+        syncRec();
         recForm.addEventListener('submit', function (ev) {
             var btn = ev.submitter;
             if (btn && btn.getAttribute('data-bulk') === '1' && !recForm.querySelector('.rec-row-check:checked')) {

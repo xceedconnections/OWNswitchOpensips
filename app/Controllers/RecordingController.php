@@ -20,15 +20,22 @@ final class RecordingController extends BaseController
         }
         $sort = is_string($r->query('sort')) ? (string) $r->query('sort') : 'id';
         $dir = is_string($r->query('dir')) ? (string) $r->query('dir') : 'desc';
-        $res = $svc->listFor($this->scope($r), (int) $r->query('page', 1), 25, $sort, $dir);
+        $q = is_string($r->query('q')) ? trim((string) $r->query('q')) : '';
+        $res = $svc->listFor($this->scope($r), (int) $r->query('page', 1), 25, $sort, $dir, $q);
         $query = $r->query;
         $query['sort'] = (string) ($res['sort'] ?? $sort);
         $query['dir'] = (string) ($res['dir'] ?? (strtolower($dir) === 'asc' ? 'asc' : 'desc'));
+        if ($q !== '') {
+            $query['q'] = $q;
+        } else {
+            unset($query['q']);
+        }
         return $this->view('recordings/index', [
             'title' => 'Recordings',
             'result' => $res,
             'canDelete' => $this->scope($r)->isStaff(),
             'query' => $query,
+            'q' => $q,
         ]);
     }
 
@@ -44,9 +51,11 @@ final class RecordingController extends BaseController
         if ($ok) {
             $this->audit($r, 'recording_delete', 'recordings', $id, null, null);
         }
+        $q = trim((string) $r->input('q', $r->query('q') ?? ''));
+        $back = '/recordings' . ($q !== '' ? ('?' . http_build_query(['q' => $q])) : '');
         return $this->redirect(
             $r,
-            '/recordings',
+            $back,
             $ok ? 'Recording deleted.' : 'Recording was not deleted.',
             $ok ? 'success' : 'danger'
         );
@@ -68,7 +77,15 @@ final class RecordingController extends BaseController
             $ids = array_slice($ids, 0, 200);
         }
         $page = max(1, (int) $r->input('page', 1));
-        $back = '/recordings' . ($page > 1 ? '?page=' . $page : '');
+        $q = trim((string) $r->input('q', ''));
+        $params = [];
+        if ($page > 1) {
+            $params['page'] = (string) $page;
+        }
+        if ($q !== '') {
+            $params['q'] = $q;
+        }
+        $back = '/recordings' . ($params !== [] ? ('?' . http_build_query($params)) : '');
         if ($ids === []) {
             return $this->redirect($r, $back, 'Select at least one recording.', 'danger');
         }
