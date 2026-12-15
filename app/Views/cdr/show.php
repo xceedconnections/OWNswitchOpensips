@@ -35,89 +35,109 @@ $dirLabel = match ((string) ($cdr['direction'] ?? '')) {
     default => ($cdr['direction'] ?? '') !== '' ? (string) $cdr['direction'] : '—',
 };
 $billed = fmt_duration($cdr['duration_billable_customer'] ?? 0);
-if ($showCost) {
-    $rows = [
-        'UUID' => $cdr['uuid'], 'External key' => $cdr['external_cdr_key'], 'SIP Call-ID' => $cdr['sip_call_id'],
-        'Customer' => $cdr['customer_name'] ?? '-', 'SIP user' => $cdr['sip_username'] ?? '-', 'CallerID' => $cdr['src'],
-        'Direction' => $dirLabel,
-        'Plan prefix (PP)' => $cdr['plan_prefix'] ?? '—',
-        'Destination (raw)' => $cdr['dst_raw'], 'Destination (normalised)' => $cdr['dst_normalized'],
-        'Description' => $cdr['area_description'] ?? '—',
-        'Matched tariff code' => $cdr['dst_prefix'],
-        'Setup (' . user_timezone() . ')' => fmt_local(isset($cdr['setup_at']) ? (string) $cdr['setup_at'] : null),
-        'Answer (' . user_timezone() . ')' => fmt_local(isset($cdr['answer_at']) ? (string) $cdr['answer_at'] : null),
-        'End (' . user_timezone() . ')' => fmt_local(isset($cdr['end_at']) ? (string) $cdr['end_at'] : null),
-        'Disposition' => $cdr['disposition'], 'SIP code' => (($capCode = \Ownswitch\Support\CapBlockNote::code(trim((string) ($cdr['failure_reason'] ?? '')))) !== null
-            ? $capCode
-            : $codeLabel),
-        'Hangup initiator' => $cdr['hangup_initiator'] ?? '—',
-        'Hangup cause' => $cdr['hangup_cause'] ?? $cdr['failure_reason'] ?? '—',
-        'Failure reason' => $cdr['failure_reason'],
-        'Caller IP' => $sigIp !== '' ? $sigIp : '—',
-        'Signalling IP' => $sigIp !== '' ? $sigIp : '—',
-        'Media IP' => $mediaIp,
-        'Actual duration' => fmt_talk($cdr['duration_actual'] ?? 0, $cdr['duration_ms'] ?? null)
-            . (!empty($cdr['duration_ms']) ? ' s (' . (int) $cdr['duration_ms'] . ' ms)' : ' s'),
-        'Billed duration (s)' => $cdr['duration_billable_customer'],
-        'Billable customer (s)' => $cdr['duration_billable_customer'],
-        'Customer Intra-R1 / Inter-R2' => trim((string) ($cdr['customer_rate'] ?? '-')) . ' / ' . trim((string) ($cdr['customer_rate_inter'] ?? $cdr['customer_rate'] ?? '-')),
-        'Customer I/S' => ($cdr['customer_initial'] ?? '-') . '/' . ($cdr['customer_subsequent'] ?? '-'),
-        'Additional time (sec)' => $cdr['customer_additional_time'] ?? '0',
-        'Connection fee' => $cdr['customer_connect_fee'], 'Charge (total)' => $cdr['customer_charge'] . ' ' . $cdr['currency'],
-        'Rate plan version' => $cdr['customer_rate_plan_version_id'], 'Rating source' => $cdr['rating_source'], 'Settlement' => $cdr['settlement_status'],
-        'Media policy (requested / actual)' => ($cdr['media_policy_requested'] ?? '-') . ' / ' . ($cdr['media_policy_actual'] ?? '-'),
-        'Codec' => trim((string) ($cdr['codec'] ?? '')) !== ''
-            ? \Ownswitch\Support\SipCodecs::displayShort((string) $cdr['codec'])
-            : '—',
-        'Recording' => $cdr['recording_status'],
-    ];
-} else {
-    $rows = [
-        'UUID' => $cdr['uuid'], 'External key' => $cdr['external_cdr_key'], 'SIP Call-ID' => $cdr['sip_call_id'],
-        'Customer' => $cdr['customer_name'] ?? '-', 'SIP user' => $cdr['sip_username'] ?? '-', 'CallerID' => $cdr['src'],
-        'Plan prefix (PP)' => $cdr['plan_prefix'] ?? '—',
-        'Destination (raw)' => $cdr['dst_raw'], 'Destination (normalised)' => $cdr['dst_normalized'],
-        'Description' => $cdr['area_description'] ?? '—',
-        'Matched tariff code' => $cdr['dst_prefix'],
-        'Setup (' . user_timezone() . ')' => fmt_local(isset($cdr['setup_at']) ? (string) $cdr['setup_at'] : null),
-        'Answer (' . user_timezone() . ')' => fmt_local(isset($cdr['answer_at']) ? (string) $cdr['answer_at'] : null),
-        'End (' . user_timezone() . ')' => fmt_local(isset($cdr['end_at']) ? (string) $cdr['end_at'] : null),
-        'Disposition' => $cdr['disposition'],
-        'Hangup initiator' => $cdr['hangup_initiator'] ?? '—',
-        'Hangup cause' => $cdr['hangup_cause'] ?? $cdr['failure_reason'] ?? '—',
-        'Failure reason' => $cdr['failure_reason'],
-        'Duration' => $billed,
-        'Customer Intra-R1 / Inter-R2' => trim((string) ($cdr['customer_rate'] ?? '-')) . ' / ' . trim((string) ($cdr['customer_rate_inter'] ?? $cdr['customer_rate'] ?? '-')),
-        'Customer I/S' => ($cdr['customer_initial'] ?? '-') . '/' . ($cdr['customer_subsequent'] ?? '-'),
-        'Additional time (sec)' => $cdr['customer_additional_time'] ?? '0',
-        'Connection fee' => $cdr['customer_connect_fee'], 'Charge (total)' => $cdr['customer_charge'] . ' ' . $cdr['currency'],
-        'Rate plan version' => $cdr['customer_rate_plan_version_id'], 'Rating source' => $cdr['rating_source'], 'Settlement' => $cdr['settlement_status'],
-        'Codec' => trim((string) ($cdr['codec'] ?? '')) !== ''
-            ? \Ownswitch\Support\SipCodecs::displayShort((string) $cdr['codec'])
-            : '—',
-        'Recording' => $cdr['recording_status'],
-    ];
+$tz = user_timezone();
+$disp = strtoupper(trim((string) ($cdr['disposition'] ?? '')));
+$dispTone = $disp === 'ANSWERED' ? 'ok' : ($disp === 'BUSY' || $disp === 'NO_ANSWER' ? 'warn' : ($disp !== '' ? 'bad' : 'muted'));
+$custRate = trim((string) ($cdr['customer_rate'] ?? '-')) . ' / ' . trim((string) ($cdr['customer_rate_inter'] ?? $cdr['customer_rate'] ?? '-'));
+$carrRate = trim((string) ($cdr['carrier_rate'] ?? '-')) . ' / ' . trim((string) ($cdr['carrier_rate_inter'] ?? $cdr['carrier_rate'] ?? '-'));
+$providerTrunk = trim(($cdr['carrier_name'] ?? '') . (($cdr['trunk_name'] ?? '') !== '' ? ' / ' . $cdr['trunk_name'] : '')) ?: '-';
+$customerSip = trim(($cdr['customer_name'] ?? '-') . ' / ' . ($cdr['sip_username'] ?? '-'));
+$sipCodeShow = (($capCode = \Ownswitch\Support\CapBlockNote::code(trim((string) ($cdr['failure_reason'] ?? '')))) !== null
+    ? $capCode
+    : $codeLabel);
+$actualDur = fmt_talk($cdr['duration_actual'] ?? 0, $cdr['duration_ms'] ?? null)
+    . (!empty($cdr['duration_ms']) ? ' s (' . (int) $cdr['duration_ms'] . ' ms)' : ' s');
+$codecShow = trim((string) ($cdr['codec'] ?? '')) !== ''
+    ? \Ownswitch\Support\SipCodecs::displayShort((string) $cdr['codec'])
+    : '—';
+if ($codecShow === '') {
+    $codecShow = '—';
 }
+
+$cell = static function (string $label, mixed $value): array {
+    $v = $value === null || $value === '' ? '-' : $value;
+    return ['label' => $label, 'value' => is_scalar($v) ? (string) $v : '-'];
+};
+
+/** @var list<array{title:string,tone:string,icon:string,pairs:list<list<array{label:string,value:string}>>}> $sections */
+$sections = [];
+
+$sections[] = [
+    'title' => 'Parties & destination',
+    'tone' => 'blue',
+    'icon' => 'bi-telephone-outbound',
+    'pairs' => [
+        [$cell('Destination (raw)', $cdr['dst_raw'] ?? '-'), $cell('Destination (normalised)', $cdr['dst_normalized'] ?? '-')],
+        [$cell('Provider / Trunk', $showCost ? $providerTrunk : ($cdr['trunk_name'] ?? '-')), $cell('Customer / SIP', $customerSip)],
+        [$cell('CallerID', $cdr['src'] ?? '-'), $cell('Direction', $dirLabel)],
+        [$cell('Plan prefix (PP)', $cdr['plan_prefix'] ?? '—'), $cell('Description', $cdr['area_description'] ?? '—')],
+        [$cell('Matched tariff code', $cdr['dst_prefix'] ?? '-')],
+    ],
+];
+
+$sections[] = [
+    'title' => 'Timing',
+    'tone' => 'amber',
+    'icon' => 'bi-clock-history',
+    'pairs' => array_values(array_filter([
+        [$cell('Setup (' . $tz . ')', fmt_local(isset($cdr['setup_at']) ? (string) $cdr['setup_at'] : null)), $cell('End (' . $tz . ')', fmt_local(isset($cdr['end_at']) ? (string) $cdr['end_at'] : null))],
+        [$cell('Answer (' . $tz . ')', fmt_local(isset($cdr['answer_at']) ? (string) $cdr['answer_at'] : null)), $cell('Disposition', $disp !== '' ? $disp : '—')],
+        $showCost
+            ? [$cell('Billed duration (s)', $cdr['duration_billable_customer'] ?? '-'), $cell('Billable customer (s)', $cdr['duration_billable_customer'] ?? '-')]
+            : [$cell('Duration', $billed)],
+        $showCost
+            ? [$cell('Actual duration', $actualDur), $cell('Billable carrier (s)', $cdr['duration_billable_carrier'] ?? '-')]
+            : [],
+    ])),
+];
+
+$ratePairs = [
+    $showCost
+        ? [$cell('Customer Intra-R1 / Inter-R2', $custRate), $cell('Carrier Intra-R1 / Inter-R2', $carrRate)]
+        : [$cell('Customer Intra-R1 / Inter-R2', $custRate)],
+    [$cell('Customer I/S', ($cdr['customer_initial'] ?? '-') . '/' . ($cdr['customer_subsequent'] ?? '-')), $cell('Additional time (sec)', $cdr['customer_additional_time'] ?? '0')],
+    [$cell('Connection fee', $cdr['customer_connect_fee'] ?? '-'), $cell('Charge (total)', trim(($cdr['customer_charge'] ?? '-') . ' ' . ($cdr['currency'] ?? '')))],
+];
 if ($showCost) {
-    $rows += [
-        'Provider / Trunk' => trim(($cdr['carrier_name'] ?? '') . (($cdr['trunk_name'] ?? '') !== '' ? ' / ' . $cdr['trunk_name'] : '')) ?: '-',
-        'Trunk' => $cdr['trunk_name'] ?? '-', 'Carrier' => $cdr['carrier_name'] ?? '-',
-        'Carrier Intra-R1 / Inter-R2' => trim((string) ($cdr['carrier_rate'] ?? '-')) . ' / ' . trim((string) ($cdr['carrier_rate_inter'] ?? $cdr['carrier_rate'] ?? '-')),
-        'Carrier I/S' => ($cdr['carrier_initial'] ?? '-') . '/' . ($cdr['carrier_subsequent'] ?? '-'),
-        'Carrier additional time' => $cdr['carrier_additional_time'] ?? '0',
-        'Billable carrier (s)' => $cdr['duration_billable_carrier'],
-        'Carrier cost (total)' => $cdr['carrier_cost'],
-        'Gross margin' => $cdr['gross_margin'],
-        'CGRateS cost' => $cdr['cgrates_cost'], 'Rating discrepancy' => !empty($cdr['rating_discrepancy']) ? 'YES - investigate' : 'no',
-    ];
+    $ratePairs[] = [$cell('Carrier I/S', ($cdr['carrier_initial'] ?? '-') . '/' . ($cdr['carrier_subsequent'] ?? '-')), $cell('Carrier additional time', $cdr['carrier_additional_time'] ?? '0')];
+    $ratePairs[] = [$cell('Carrier cost (total)', $cdr['carrier_cost'] ?? '-'), $cell('Gross margin', $cdr['gross_margin'] ?? '-')];
 }
+$sections[] = [
+    'title' => 'Rates & billing',
+    'tone' => 'green',
+    'icon' => 'bi-currency-dollar',
+    'pairs' => $ratePairs,
+];
+
+$techPairs = [
+    [$cell('Hangup initiator', $cdr['hangup_initiator'] ?? '—'), $cell('Hangup cause', $cdr['hangup_cause'] ?? $cdr['failure_reason'] ?? '—')],
+    [$cell('Failure reason', $cdr['failure_reason'] ?? '-'), $showCost ? $cell('SIP code', $sipCodeShow) : $cell('Codec', $codecShow)],
+    [$cell('Caller IP', $sigIp !== '' ? $sigIp : '—'), $cell('Signalling IP', $sigIp !== '' ? $sigIp : '—')],
+    [$cell('Media IP', $mediaIp), $cell('Codec', $codecShow)],
+    [$cell('Recording', $cdr['recording_status'] ?? '-')],
+];
+if ($showCost) {
+    $techPairs[] = [$cell('Media policy (requested / actual)', ($cdr['media_policy_requested'] ?? '-') . ' / ' . ($cdr['media_policy_actual'] ?? '-')), $cell('Rating discrepancy', !empty($cdr['rating_discrepancy']) ? 'YES - investigate' : 'no')];
+    $techPairs[] = [$cell('CGRateS cost', $cdr['cgrates_cost'] ?? '-'), $cell('Settlement', $cdr['settlement_status'] ?? '-')];
+    $techPairs[] = [$cell('Trunk', $cdr['trunk_name'] ?? '-'), $cell('Carrier', $cdr['carrier_name'] ?? '-')];
+}
+$techPairs[] = [$cell('Rate plan version', $cdr['customer_rate_plan_version_id'] ?? '-'), $cell('Rating source', $cdr['rating_source'] ?? '-')];
+$techPairs[] = [$cell('UUID', $cdr['uuid'] ?? '-'), $cell('External key', $cdr['external_cdr_key'] ?? '-')];
+$techPairs[] = [$cell('SIP Call-ID', $cdr['sip_call_id'] ?? '-')];
+$sections[] = [
+    'title' => 'SIP & technical',
+    'tone' => 'slate',
+    'icon' => 'bi-hdd-network',
+    'pairs' => $techPairs,
+];
 ?>
 <div class="os-page-head">
     <div>
         <h1 class="os-page-title">CDR #<?= e($cdr['id']) ?><?= !empty($cdr['is_demo']) ? ' <span class="badge text-bg-warning">DEMO</span>' : '' ?></h1>
         <p class="os-page-sub">Full call detail record</p>
     </div>
-    <div class="d-flex gap-2">
+    <div class="d-flex gap-2 align-items-center flex-wrap">
+        <span class="os-cdr-disp os-cdr-disp--<?= e($dispTone) ?>"><?= e($disp !== '' ? $disp : '—') ?></span>
         <?php if (!empty($cdr['recording_id'])):
             $playUrl = url('/recordings/' . (int) $cdr['recording_id'] . '/play');
             $dlUrl = url('/recordings/' . (int) $cdr['recording_id'] . '/play?download=1');
@@ -132,11 +152,30 @@ if ($showCost) {
         <a class="btn btn-outline-secondary btn-sm" href="<?= e(url($backUrl)) ?>"><i class="bi bi-arrow-left me-1"></i>Back</a>
     </div>
 </div>
-<div class="os-panel col-12 overflow-hidden"><table class="table table-sm mb-0 os-table">
-    <?php foreach ($rows as $k => $v): ?>
-        <tr><th class="w-50 fw-normal text-muted"><?= e($k) ?></th><td class="os-mono"><?= e($v === null || $v === '' ? '-' : $v) ?></td></tr>
+
+<div class="os-cdr-detail">
+    <?php foreach ($sections as $sec): ?>
+        <section class="os-cdr-sec os-cdr-sec--<?= e($sec['tone']) ?>">
+            <header class="os-cdr-sec-h">
+                <i class="bi <?= e($sec['icon']) ?>" aria-hidden="true"></i>
+                <span><?= e($sec['title']) ?></span>
+            </header>
+            <div class="os-cdr-grid">
+                <?php foreach ($sec['pairs'] as $pair): ?>
+                    <?php foreach ($pair as $item): ?>
+                        <div class="os-cdr-cell">
+                            <div class="os-cdr-cell-lbl"><?= e($item['label']) ?></div>
+                            <div class="os-cdr-cell-val os-mono"><?= e($item['value']) ?></div>
+                        </div>
+                    <?php endforeach; ?>
+                    <?php if (count($pair) === 1): ?>
+                        <div class="os-cdr-cell os-cdr-cell--spacer" aria-hidden="true"></div>
+                    <?php endif; ?>
+                <?php endforeach; ?>
+            </div>
+        </section>
     <?php endforeach; ?>
-</table></div>
+</div>
 
 <?php
 $sipTrace = trim((string) ($cdr['sip_trace'] ?? ''));
