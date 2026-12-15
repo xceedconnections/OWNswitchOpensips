@@ -54,16 +54,40 @@ final class SipCodecs
         'telephone-event' => 'telephone-event',
     ];
 
-    /** VOS/Asterisk-style name for UI (ulaw, alaw, G729, …). */
+    /**
+     * Softswitch-style name for SIP trace / CDR UI (ulaw, alaw, GSM, G711, G729, …).
+     * Accepts PCMU, PCMA/8000, "G.711", etc.
+     */
     public static function displayShort(?string $codec): string
     {
         $c = trim((string) $codec);
-        if ($c === '') {
+        if ($c === '' || strcasecmp($c, 'null') === 0 || $c === '—') {
             return '';
+        }
+        // Keep bare G711 as G711 (operators use it interchangeably with ulaw).
+        if (preg_match('/^g\.?711$/i', $c)) {
+            return 'G711';
+        }
+        if (preg_match('/^([A-Za-z0-9\-\.\+]+)/', $c, $m)) {
+            $c = $m[1];
         }
         $list = self::normalizeList($c);
         $canon = $list[0] ?? strtoupper($c);
-        return self::DISPLAY_SHORT[$canon] ?? $canon;
+        if (isset(self::DISPLAY_SHORT[$canon])) {
+            return self::DISPLAY_SHORT[$canon];
+        }
+        // Already a friendly token (ulaw/alaw/…)
+        $lower = strtolower($canon);
+        foreach (self::DISPLAY_SHORT as $friendly) {
+            if (strcasecmp($friendly, $canon) === 0) {
+                return $friendly;
+            }
+        }
+        if (isset(self::ALIASES[$lower])) {
+            $mapped = self::ALIASES[$lower];
+            return self::DISPLAY_SHORT[$mapped] ?? $mapped;
+        }
+        return $canon;
     }
 
     /**

@@ -211,11 +211,12 @@ if (($usedCodec === null || $usedCodec === '') && !empty($sipTraceView['codec'])
 $usedCodecLabel = '';
 $usedCodecDisplay = '';
 if ($usedCodec !== null && $usedCodec !== '') {
-    $usedCodecLabel = (string) ($sipTraceView['codec_label'] ?? $usedCodec);
     $usedCodecDisplay = \Ownswitch\Support\SipCodecs::displayShort((string) $usedCodec);
     if ($usedCodecDisplay === '') {
         $usedCodecDisplay = (string) $usedCodec;
     }
+    // Keep label identical to softswitch display (ulaw/alaw/GSM/G729) — no PCMU sidecar.
+    $usedCodecLabel = $usedCodecDisplay;
 }
 $hangupChip = \Ownswitch\Support\HangupSide::label(isset($cdr['hangup_initiator']) ? (string) $cdr['hangup_initiator'] : null);
 if ($hangupChip === '—' && !empty($sipTraceView['delay']['hangup'])) {
@@ -229,14 +230,9 @@ if ($sipTrace !== '' || $legs !== [] || $showDelayMetrics || $usedCodec || $vend
             <div class="os-siptrace-title"><i class="bi bi-diagram-3" aria-hidden="true"></i> SIP trace</div>
             <p class="os-siptrace-sub mb-0">Call signalling summary, codec, hangup side, and trunk attempts</p>
         </div>
-        <div class="os-siptrace-codec" title="Negotiated audio codec from answer SDP (PCMU=ulaw, PCMA=alaw)">
+        <div class="os-siptrace-codec" title="Negotiated audio codec (ulaw, alaw, GSM, G729, …)">
             <span class="os-siptrace-codec-lbl">Codec used</span>
             <strong class="os-siptrace-codec-val os-mono"><?= e($usedCodecDisplay !== '' ? $usedCodecDisplay : '—') ?></strong>
-            <?php if ($usedCodecDisplay !== '' && $usedCodecLabel !== '' && $usedCodecLabel !== $usedCodecDisplay && $usedCodecLabel !== $usedCodec): ?>
-                <span class="os-siptrace-codec-desc"><?= e($usedCodecLabel) ?></span>
-            <?php elseif ($usedCodecDisplay !== '' && strcasecmp($usedCodecDisplay, (string) $usedCodec) !== 0): ?>
-                <span class="os-siptrace-codec-desc"><?= e((string) $usedCodec) ?></span>
-            <?php endif; ?>
         </div>
     </div>
 
@@ -254,7 +250,7 @@ if ($sipTrace !== '' || $legs !== [] || $showDelayMetrics || $usedCodec || $vend
             <span class="k">Sent to vendor</span>
             <span class="v os-mono"><?= e($vendorDial !== '' ? $vendorDial : '—') ?></span>
         </div>
-        <div class="os-siptrace-chip" title="Negotiated from answer SDP — PCMU=ulaw, PCMA=alaw">
+        <div class="os-siptrace-chip" title="Negotiated audio codec (ulaw, alaw, GSM, G729, …)">
             <span class="k">Codec used</span>
             <span class="v os-mono"><?= e($usedCodecDisplay !== '' ? $usedCodecDisplay : '—') ?></span>
         </div>

@@ -40,11 +40,36 @@ final class SipTracePresenter
 
         $label = '—';
         if ($codec !== null && $codec !== '') {
-            $label = SipCodecs::OPTIONS[$codec] ?? $codec;
-            if ($label !== $codec && !str_contains(strtolower($label), strtolower($codec))) {
-                $label = $codec . ' · ' . $label;
+            $friendly = SipCodecs::displayShort($codec);
+            $label = $friendly !== '' ? $friendly : $codec;
+        }
+
+        // Rewrite "Codec: PCMU" style lines in frames to softswitch names (ulaw, alaw, …).
+        foreach ($frames as &$fr) {
+            $body = (string) ($fr['body'] ?? '');
+            if ($body !== '' && preg_match('/Codec\s*:/i', $body)) {
+                $fr['body'] = preg_replace_callback(
+                    '/((?:^|\n)\s*Codec\s*:\s*)([^\r\n]+)/i',
+                    static function (array $m): string {
+                        $pretty = SipCodecs::displayShort($m[2]);
+                        return $m[1] . ($pretty !== '' ? $pretty : trim($m[2]));
+                    },
+                    $body
+                ) ?? $body;
+            }
+            $start = (string) ($fr['start'] ?? '');
+            if ($start !== '' && preg_match('/^Codec\s*:/i', $start)) {
+                $fr['start'] = preg_replace_callback(
+                    '/^(Codec\s*:\s*)(.+)$/i',
+                    static function (array $m): string {
+                        $pretty = SipCodecs::displayShort($m[2]);
+                        return $m[1] . ($pretty !== '' ? $pretty : trim($m[2]));
+                    },
+                    $start
+                ) ?? $start;
             }
         }
+        unset($fr);
 
         return [
             'codec' => $codec,

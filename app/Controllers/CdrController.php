@@ -229,11 +229,8 @@ final class CdrController extends BaseController
         }
         if ($usedCodec !== null && $usedCodec !== '') {
             $sipTraceView['codec'] = $usedCodec;
-            $label = \Ownswitch\Support\SipCodecs::OPTIONS[$usedCodec] ?? $usedCodec;
-            if ($label !== $usedCodec && !str_contains(strtolower($label), strtolower($usedCodec))) {
-                $label = $usedCodec . ' · ' . $label;
-            }
-            $sipTraceView['codec_label'] = $label;
+            $friendly = \Ownswitch\Support\SipCodecs::displayShort($usedCodec);
+            $sipTraceView['codec_label'] = $friendly !== '' ? $friendly : $usedCodec;
         }
 
         return $this->view('cdr/show', [
