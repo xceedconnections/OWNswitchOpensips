@@ -124,6 +124,15 @@ $capCell = static function (array $tr): string {
     $typeLbl = $type === 'inter' ? ' Inter' : ($type === 'intra' ? ' Intra' : '');
     return '<span class="badge text-bg-warning text-dark" title="Trunk CAP active">CAP ' . e($fmt) . e($typeLbl) . '</span>';
 };
+$mediaLabel = static function (array $tr): string {
+    $raw = isset($tr['media_policy']) ? (string) $tr['media_policy'] : '';
+    $eff = \Ownswitch\Support\MediaPolicy::resolve($raw !== '' ? $raw : null);
+    return match ($eff) {
+        'direct' => 'Direct',
+        'record' => 'Record',
+        default => 'Relay',
+    };
+};
 ?>
 <div class="os-cx" data-os-cx-provider data-os-cx-initial-tab="<?= e($initialTab) ?>">
     <div class="os-cx-head">
@@ -135,9 +144,13 @@ $capCell = static function (array $tr): string {
                 <span class="os-cx-pill os-cx-pill--muted" title="Trunks under this provider">
                     Trunks: <strong><?= e((string) count($trunks)) ?></strong>
                 </span>
-                <span class="os-cx-pill os-cx-pill--cc" title="Live concurrent across all trunks">
+                <span class="os-cx-pill os-cx-pill--cc" title="Live concurrent across trunks / sum of channel limits (∞ if any trunk is unlimited)">
                     Total CC: <strong><?= e((string) $ccUsing) ?></strong>
                     / <?= $ccUnlimited ? '∞' : e((string) $ccAllowed) ?>
+                </span>
+                <span class="os-cx-pill os-cx-pill--cps" title="Live CPS across trunks / highest trunk CPS (∞ if any trunk is unlimited)">
+                    Total CPS: <strong><?= e((string) $cpsUsing) ?></strong>
+                    / <?= $cpsUnlimited ? '∞' : e((string) $cpsAllowed) ?>
                 </span>
             </div>
             <?php if ($trunks !== []): ?>
@@ -155,6 +168,7 @@ $capCell = static function (array $tr): string {
                     $capType = strtolower(trim((string) ($tr['rate_cap_type'] ?? '')));
                     $capTypeLbl = $capType === 'inter' ? ' Inter' : ($capType === 'intra' ? ' Intra' : '');
                     $ap = trim((string) ($tr['add_prefix'] ?? ''));
+                    $mediaLbl = $mediaLabel($tr);
                     $trStatus = (string) ($tr['status'] ?? '');
                     $editUrl = $tid > 0
                         ? url('/trunks/' . $tid . '/edit?' . http_build_query(['return_to' => $returnTo]))
@@ -178,6 +192,7 @@ $capCell = static function (array $tr): string {
                             <?php else: ?>
                                 <span class="os-cx-entity-m os-cx-entity-m--off" title="No add-prefix"><em>Prefix</em> —</span>
                             <?php endif; ?>
+                            <span class="os-cx-entity-m os-cx-entity-m--media" title="Media policy"><?= e($mediaLbl) ?></span>
                         </span>
                     </a>
                 <?php endforeach; ?>
@@ -268,16 +283,17 @@ $capCell = static function (array $tr): string {
                         <div class="os-cx-card-body p-0">
                             <div class="table-responsive">
                                 <table class="table table-sm os-cx-table mb-0">
-                                    <thead><tr><th>Name</th><th>Host / IP</th><th>Port</th><th class="os-num" title="Live concurrent / channel limit">CC</th><th class="os-num" title="Live CPS / CPS limit">CPS</th><th>CAP</th><th>Prefix</th><th>Live</th><th>Status</th><th></th></tr></thead>
+                                    <thead><tr><th>Name</th><th>Host / IP</th><th>Port</th><th class="os-num" title="Live concurrent / channel limit">CC</th><th class="os-num" title="Live CPS / CPS limit">CPS</th><th>CAP</th><th>Prefix</th><th>Media</th><th>Live</th><th>Status</th><th></th></tr></thead>
                                     <tbody>
                                     <?php if ($ipTrunks === []): ?>
-                                        <tr><td colspan="10" class="text-muted text-center py-4">No IP peer trunks for this provider</td></tr>
+                                        <tr><td colspan="11" class="text-muted text-center py-4">No IP peer trunks for this provider</td></tr>
                                     <?php else: foreach ($ipTrunks as $tr):
                                         $tid = (int) ($tr['id'] ?? 0);
                                         $editUrl = url('/trunks/' . $tid . '/edit?' . http_build_query(['return_to' => $returnTo . '?tab=auth']));
                                         $ap = trim((string) ($tr['add_prefix'] ?? ''));
                                         $ccLbl = $fmtLimit((int) ($tr['_live_cc'] ?? 0), (int) ($tr['max_channels'] ?? 0), !empty($tr['_unlimited_cc']));
                                         $cpsLbl = $fmtLimit((int) ($tr['_live_cps'] ?? 0), (int) ($tr['max_cps'] ?? 0), !empty($tr['_unlimited_cps']));
+                                        $mediaLbl = $mediaLabel($tr);
                                         ?>
                                         <tr>
                                             <td><a href="<?= e($editUrl) ?>"><?= e((string) ($tr['name'] ?? '')) ?></a></td>
@@ -287,6 +303,7 @@ $capCell = static function (array $tr): string {
                                             <td class="os-num os-mono os-cx-limit" title="CPS live / max"><?= e($cpsLbl) ?></td>
                                             <td><?= $capCell($tr) ?></td>
                                             <td class="os-mono small"><?= $ap !== '' ? e($ap) : '<span class="text-muted">—</span>' ?></td>
+                                            <td><span class="os-cx-chip"><?= e($mediaLbl) ?></span></td>
                                             <td><?= $presenceHtml($tr) ?></td>
                                             <td><span class="os-cx-chip"><?= e((string) ($tr['status'] ?? '')) ?></span></td>
                                             <td class="text-end">
@@ -297,7 +314,7 @@ $capCell = static function (array $tr): string {
                                     </tbody>
                                 </table>
                             </div>
-                            <div class="os-cx-table-foot">Total Rows: <?= count($ipTrunks) ?> · CC/CPS = live / limit · CAP &amp; Prefix per trunk</div>
+                            <div class="os-cx-table-foot">Total Rows: <?= count($ipTrunks) ?> · Media = Direct / Relay / Record</div>
                         </div>
                     </div>
                     <div class="os-cx-card">
@@ -316,10 +333,10 @@ $capCell = static function (array $tr): string {
                         <div class="os-cx-card-body p-0">
                             <div class="table-responsive">
                                 <table class="table table-sm os-cx-table mb-0">
-                                    <thead><tr><th>Name</th><th>Auth</th><th>Username</th><th>Host</th><th class="os-num" title="Live concurrent / channel limit">CC</th><th class="os-num" title="Live CPS / CPS limit">CPS</th><th>CAP</th><th>Prefix</th><th>Live</th><th>Status</th><th></th></tr></thead>
+                                    <thead><tr><th>Name</th><th>Auth</th><th>Username</th><th>Host</th><th class="os-num" title="Live concurrent / channel limit">CC</th><th class="os-num" title="Live CPS / CPS limit">CPS</th><th>CAP</th><th>Prefix</th><th>Media</th><th>Live</th><th>Status</th><th></th></tr></thead>
                                     <tbody>
                                     <?php if ($authTrunks === []): ?>
-                                        <tr><td colspan="11" class="text-muted text-center py-4">No username/password trunks for this provider</td></tr>
+                                        <tr><td colspan="12" class="text-muted text-center py-4">No username/password trunks for this provider</td></tr>
                                     <?php else: foreach ($authTrunks as $tr):
                                         $tid = (int) ($tr['id'] ?? 0);
                                         $editUrl = url('/trunks/' . $tid . '/edit?' . http_build_query(['return_to' => $returnTo . '?tab=auth']));
@@ -327,6 +344,7 @@ $capCell = static function (array $tr): string {
                                         $ap = trim((string) ($tr['add_prefix'] ?? ''));
                                         $ccLbl = $fmtLimit((int) ($tr['_live_cc'] ?? 0), (int) ($tr['max_channels'] ?? 0), !empty($tr['_unlimited_cc']));
                                         $cpsLbl = $fmtLimit((int) ($tr['_live_cps'] ?? 0), (int) ($tr['max_cps'] ?? 0), !empty($tr['_unlimited_cps']));
+                                        $mediaLbl = $mediaLabel($tr);
                                         ?>
                                         <tr>
                                             <td><a href="<?= e($editUrl) ?>"><?= e((string) ($tr['name'] ?? '')) ?></a></td>
@@ -337,6 +355,7 @@ $capCell = static function (array $tr): string {
                                             <td class="os-num os-mono os-cx-limit" title="CPS live / max"><?= e($cpsLbl) ?></td>
                                             <td><?= $capCell($tr) ?></td>
                                             <td class="os-mono small"><?= $ap !== '' ? e($ap) : '<span class="text-muted">—</span>' ?></td>
+                                            <td><span class="os-cx-chip"><?= e($mediaLbl) ?></span></td>
                                             <td><?= $presenceHtml($tr) ?></td>
                                             <td><span class="os-cx-chip"><?= e((string) ($tr['status'] ?? '')) ?></span></td>
                                             <td class="text-end">
@@ -347,7 +366,7 @@ $capCell = static function (array $tr): string {
                                     </tbody>
                                 </table>
                             </div>
-                            <div class="os-cx-table-foot">Total Rows: <?= count($authTrunks) ?> · CC/CPS = live / limit · CAP &amp; Prefix per trunk</div>
+                            <div class="os-cx-table-foot">Total Rows: <?= count($authTrunks) ?> · Media = Direct / Relay / Record</div>
                         </div>
                     </div>
                 </div>

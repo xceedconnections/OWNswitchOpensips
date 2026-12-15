@@ -718,7 +718,7 @@ final class CarrierController extends CrudController
             $st = $pdo->prepare(
                 "SELECT id, name, host, port, transport, status, auth_mode, auth_username,
                         max_channels, max_cps, `qualify`, rate_cap, rate_cap_type,
-                        add_prefix, remove_prefix
+                        add_prefix, remove_prefix, media_policy
                  FROM carrier_trunks WHERE carrier_id = ? ORDER BY name ASC LIMIT 200"
             );
             $st->execute([$cid]);
