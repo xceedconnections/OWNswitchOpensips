@@ -89,12 +89,36 @@ final class BackupRestoreController extends BaseController
 
     public function delete(Request $r, array $p = []): Response
     {
-        $file = trim((string) $r->input('file', ''));
-        $res = (new BackupRestoreService())->delete($file);
+        $svc = new BackupRestoreService();
+        $raw = $r->input('files', null);
+        if ($raw === null) {
+            $raw = $r->input('ids', null);
+        }
+        $files = [];
+        if (is_array($raw)) {
+            foreach ($raw as $f) {
+                if (is_string($f) || is_numeric($f)) {
+                    $files[] = trim((string) $f);
+                }
+            }
+        }
+        $single = trim((string) $r->input('file', ''));
+        if ($single !== '') {
+            $files[] = $single;
+        }
+        $files = array_values(array_unique(array_filter($files, static fn (string $f): bool => $f !== '')));
+        if ($files === []) {
+            return $this->redirect($r, '/settings/backup', 'Select at least one backup to delete.', 'danger');
+        }
+        $res = count($files) === 1 ? $svc->delete($files[0]) : $svc->deleteMany($files);
+        $deleted = count($files) === 1
+            ? (!empty($res['ok']) ? 1 : 0)
+            : (int) ($res['deleted'] ?? 0);
         try {
             $this->audit($r, 'backup_delete', 'system', null, null, [
                 'ok' => $res['ok'],
-                'file' => $file,
+                'files' => $files,
+                'deleted' => $deleted,
             ]);
         } catch (\Throwable) {
         }

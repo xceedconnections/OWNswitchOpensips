@@ -1457,6 +1457,66 @@
         });
     }
 
+    var backupForm = document.getElementById('backup-bulk-form');
+    var backupAll = document.getElementById('backup-check-all');
+    var backupBulk = document.getElementById('backup-delete-selected');
+    var backupFilesBox = document.getElementById('backup-bulk-files');
+    if (backupForm) {
+        var syncBackup = function () {
+            var boxes = document.querySelectorAll('.backup-row-check');
+            var n = 0;
+            boxes.forEach(function (cb) { if (cb.checked) { n++; } });
+            if (backupBulk) {
+                backupBulk.disabled = n === 0;
+                backupBulk.textContent = n > 0 ? 'Delete selected (' + n + ')' : 'Delete selected';
+            }
+            if (backupAll) { backupAll.checked = boxes.length > 0 && n === boxes.length; }
+            if (backupFilesBox) {
+                backupFilesBox.innerHTML = '';
+                boxes.forEach(function (cb) {
+                    if (!cb.checked) { return; }
+                    var inp = document.createElement('input');
+                    inp.type = 'hidden';
+                    inp.name = 'files[]';
+                    inp.value = cb.value;
+                    backupFilesBox.appendChild(inp);
+                });
+            }
+        };
+        if (backupAll) {
+            backupAll.addEventListener('change', function () {
+                document.querySelectorAll('.backup-row-check').forEach(function (cb) { cb.checked = backupAll.checked; });
+                syncBackup();
+            });
+        }
+        var backupSelectAllBtn = document.getElementById('backup-select-all-btn');
+        if (backupSelectAllBtn) {
+            backupSelectAllBtn.addEventListener('click', function () {
+                document.querySelectorAll('.backup-row-check').forEach(function (cb) { cb.checked = true; });
+                if (backupAll) { backupAll.checked = true; }
+                syncBackup();
+            });
+        }
+        document.querySelectorAll('.backup-row-check').forEach(function (cb) {
+            cb.addEventListener('change', syncBackup);
+        });
+        backupForm.addEventListener('submit', function (ev) {
+            syncBackup();
+            var btn = ev.submitter;
+            if (btn && btn.getAttribute('data-bulk') === '1' && !document.querySelector('.backup-row-check:checked')) {
+                ev.preventDefault();
+                ev.stopImmediatePropagation();
+                return;
+            }
+            var msg = btn && btn.getAttribute('data-confirm');
+            if (msg && !window.confirm(msg)) {
+                ev.preventDefault();
+                ev.stopImmediatePropagation();
+            }
+        });
+        syncBackup();
+    }
+
     var recForm = document.getElementById('rec-bulk-form');
     var recAll = document.getElementById('rec-check-all');
     var recBulk = document.getElementById('rec-delete-selected');

@@ -117,14 +117,53 @@ final class BackupRestoreService
         if (!$this->isSafeName($file)) {
             return ['ok' => false, 'detail' => 'Invalid backup filename.'];
         }
-        if (!is_file(self::BIN)) {
+        $path = $this->absolutePath($file);
+        if ($path === null || !is_file($path)) {
+            return ['ok' => false, 'detail' => 'Backup not found: ' . $file];
+        }
+        // Portal owns /var/lib/ownswitch/backups — unlink directly when possible.
+        if (@unlink($path)) {
+            return ['ok' => true, 'detail' => 'Deleted ' . $file . '.'];
+        }
+        if (is_file(self::BIN)) {
+            $res = SudoHelper::run(self::BIN, ['delete', $file]);
+            return ['ok' => $res['ok'], 'detail' => $res['detail']];
+        }
+        return ['ok' => false, 'detail' => 'Could not delete backup file (permission denied).'];
+    }
+
+    /**
+     * @param list<string> $files
+     * @return array{ok:bool,detail:string,deleted:int}
+     */
+    public function deleteMany(array $files): array
+    {
+        $n = 0;
+        $errors = [];
+        foreach (array_values(array_unique($files)) as $file) {
+            $file = trim((string) $file);
+            if ($file === '') {
+                continue;
+            }
+            $res = $this->delete($file);
+            if ($res['ok']) {
+                $n++;
+            } else {
+                $errors[] = $res['detail'];
+            }
+        }
+        if ($n === 0) {
             return [
                 'ok' => false,
-                'detail' => 'Backup helper is not installed.',
+                'detail' => $errors[0] ?? 'No backups were deleted.',
+                'deleted' => 0,
             ];
         }
-        $res = SudoHelper::run(self::BIN, ['delete', $file]);
-        return ['ok' => $res['ok'], 'detail' => $res['detail']];
+        $detail = 'Deleted ' . $n . ' backup' . ($n === 1 ? '' : 's') . '.';
+        if ($errors !== []) {
+            $detail .= ' Some failed: ' . $errors[0];
+        }
+        return ['ok' => true, 'detail' => $detail, 'deleted' => $n];
     }
 
     /**

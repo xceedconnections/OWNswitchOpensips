@@ -27,6 +27,7 @@ $fmtBytes = static function (int $n): string {
         The backup helper is not installed on this server yet. As root run:
         <pre class="mb-0 mt-2 small">sudo bash /opt/ownswitch-src/deploy/install-backup-helper.sh</pre>
         Or open <a href="<?= e(url('/settings/version')) ?>">Update</a> and click Update now after the latest main is pulled, then reload this page.
+        You can still delete existing archives below if the backup directory is writable.
     </div>
 <?php else: ?>
     <div class="alert alert-light border small mb-3">
@@ -69,16 +70,30 @@ $fmtBytes = static function (int $n): string {
 </div>
 
 <div class="os-panel p-0">
-    <div class="p-3 border-bottom">
+    <div class="p-3 border-bottom d-flex flex-wrap gap-2 align-items-center justify-content-between">
         <h2 class="h6 mb-0">Available backups</h2>
+        <?php if ($backups !== []): ?>
+            <span class="small text-muted"><?= e((string) count($backups)) ?> archive(s) on disk</span>
+        <?php endif; ?>
     </div>
     <?php if ($backups === []): ?>
         <div class="p-4 text-muted small">No backups yet. Click <strong>Backup now</strong> to create the first archive.</div>
     <?php else: ?>
+        <div class="d-flex flex-wrap gap-2 align-items-center px-3 py-2 border-bottom">
+            <button type="button" class="btn btn-outline-secondary btn-sm" id="backup-select-all-btn">Select all</button>
+            <form method="post" action="<?= e(url('/settings/backup/delete')) ?>" id="backup-bulk-form" class="d-inline">
+                <?= csrf_field() ?>
+                <div id="backup-bulk-files"></div>
+                <button type="submit" class="btn btn-outline-danger btn-sm" id="backup-delete-selected" data-bulk="1" data-once disabled
+                    data-confirm="Permanently delete the selected backup file(s) from the server?">Delete selected</button>
+            </form>
+            <span class="small text-muted">Removes archive files from disk (cannot be undone)</span>
+        </div>
         <div class="table-responsive">
             <table class="table table-sm mb-0 os-table align-middle">
                 <thead>
                 <tr>
+                    <th style="width:2rem"><input type="checkbox" id="backup-check-all" aria-label="Select all"></th>
                     <th>Date / time</th>
                     <th>File</th>
                     <th class="os-num">Size</th>
@@ -88,6 +103,9 @@ $fmtBytes = static function (int $n): string {
                 <tbody>
                 <?php foreach ($backups as $b): ?>
                     <tr>
+                        <td>
+                            <input type="checkbox" class="backup-row-check" value="<?= e((string) $b['file']) ?>">
+                        </td>
                         <td class="os-mono"><?= e((string) ($b['label'] ?? '')) ?></td>
                         <td class="os-mono small"><?= e((string) ($b['file'] ?? '')) ?></td>
                         <td class="os-num"><?= e($fmtBytes((int) ($b['bytes'] ?? 0))) ?></td>
@@ -95,16 +113,16 @@ $fmtBytes = static function (int $n): string {
                             <a class="btn btn-outline-secondary btn-sm" href="<?= e(url('/settings/backup/download?file=' . rawurlencode((string) $b['file']))) ?>">
                                 <i class="bi bi-download"></i> Download
                             </a>
+                            <form method="post" action="<?= e(url('/settings/backup/delete')) ?>" class="d-inline" data-confirm="Permanently delete this backup file from the server?">
+                                <?= csrf_field() ?>
+                                <input type="hidden" name="file" value="<?= e((string) $b['file']) ?>">
+                                <button type="submit" class="btn btn-outline-danger btn-sm" data-once>Delete</button>
+                            </form>
                             <form method="post" action="<?= e(url('/settings/backup/restore')) ?>" class="d-inline" data-confirm="Restore will OVERWRITE portal + OpenSIPS MySQL from this archive. Type RESTORE in the next prompt field. Continue?">
                                 <?= csrf_field() ?>
                                 <input type="hidden" name="file" value="<?= e((string) $b['file']) ?>">
                                 <input type="text" name="confirm" class="form-control form-control-sm d-inline-block" style="width:6.5rem" placeholder="RESTORE" autocomplete="off" aria-label="Type RESTORE"<?= !$helper ? ' disabled' : '' ?>>
                                 <button type="submit" class="btn btn-warning btn-sm" data-once<?= !$helper ? ' disabled' : '' ?>>Restore</button>
-                            </form>
-                            <form method="post" action="<?= e(url('/settings/backup/delete')) ?>" class="d-inline" data-confirm="Delete this backup file from the server?">
-                                <?= csrf_field() ?>
-                                <input type="hidden" name="file" value="<?= e((string) $b['file']) ?>">
-                                <button type="submit" class="btn btn-outline-danger btn-sm" data-once<?= !$helper ? ' disabled' : '' ?>>Delete</button>
                             </form>
                         </td>
                     </tr>
