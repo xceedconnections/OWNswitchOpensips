@@ -1792,6 +1792,15 @@ body.os-app > .os-shell > .os-main-top {
   background: #fdeceb; border: 1px solid #f5c2c0;
   border-radius: 12px; padding: 1rem 1.15rem; margin-bottom: 1rem;
 }
+.mc-pause-banner--suspended {
+  background: #f3f0f6; border-color: #d4cce0;
+}
+.mc-pause-banner--suspended .mc-pause-title { color: #5b4570; }
+.mc-pause-banner--suspended .mc-pause-dot {
+  background: #7c5c9a;
+  box-shadow: 0 0 0 3px rgba(124, 92, 154, .18);
+}
+.mc-pause-banner--suspended .mc-pause-sub { color: #5a4a66; }
 .mc-pause-title {
   display: flex; align-items: center; gap: .5rem;
   font-size: 1.15rem; font-weight: 800; color: #8b1e1e;

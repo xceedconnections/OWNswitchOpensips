@@ -145,7 +145,7 @@ final class DashboardController extends BaseController
             } catch (\Throwable) {
             }
             $billingMode = strtolower(trim((string) ($cust['billing_mode'] ?? 'prepaid')));
-            $status = strtolower(trim((string) ($cust['status'] ?? 'active')));
+            $status = \Ownswitch\Support\CustomerAccountStatus::normalize((string) ($cust['status'] ?? 'active'));
             $currency = strtoupper(trim((string) ($cust['currency'] ?? 'USD')));
             // Normalize money strings for reliable bccomp (null/empty → 0)
             $balance = bcadd((string) ($balance !== '' ? $balance : '0'), '0', 6);
@@ -153,21 +153,36 @@ final class DashboardController extends BaseController
             // Prepaid: pause when spendable (balance − reserve + credit limit) is empty — matches dial / allow_calls.
             // Ledger balance may still be > 0 while under the reserve floor (new calls blocked; live calls keep running).
             $fundsEmpty = bccomp($available, '0', 6) <= 0;
-            $callsPaused = $status !== 'active' || ($billingMode !== 'postpaid' && $fundsEmpty);
+            $statusBlocked = $status !== \Ownswitch\Support\CustomerAccountStatus::ACTIVE;
+            $fundsPaused = !$statusBlocked && $billingMode !== 'postpaid' && $fundsEmpty;
+            $callsPaused = $statusBlocked || $fundsPaused;
+            $pauseReason = $statusBlocked
+                ? $status
+                : ($fundsPaused ? 'nofunds' : null);
             // Orange warning: still callable but under $10 (or 10 units of account currency)
             $lowBalanceWarn = !$callsPaused && $billingMode !== 'postpaid'
                 && bccomp($available, '0', 6) > 0 && bccomp($available, '10', 6) < 0;
             $lowRunway = !$callsPaused && !$lowBalanceWarn && $runwayDays !== null && $runwayDays < 2;
 
             $attention = [];
-            if ($callsPaused) {
+            if ($pauseReason === \Ownswitch\Support\CustomerAccountStatus::SUSPENDED) {
+                $attention[] = [
+                    'level' => 'critical',
+                    'title' => 'Account suspended',
+                    'body' => 'Your account was suspended by support. New calls are refused until support reactivates it.',
+                ];
+            } elseif ($pauseReason === \Ownswitch\Support\CustomerAccountStatus::CLOSED) {
+                $attention[] = [
+                    'level' => 'critical',
+                    'title' => 'Account closed',
+                    'body' => 'Your account is closed. Please contact support.',
+                ];
+            } elseif ($pauseReason === 'nofunds') {
                 $attention[] = [
                     'level' => 'critical',
                     'title' => 'Calling is paused',
-                    'body' => $status !== 'active'
-                        ? 'Your account is not active. New calls may be refused until support reactivates it.'
-                        : ('Your available balance is below the level needed to place calls. Your balance is '
-                            . fmt_money($available, 2) . ($currency !== '' ? ' ' . $currency : '') . '.'),
+                    'body' => 'Your available balance is below the level needed to place calls. Your balance is '
+                        . fmt_money($available, 2) . ($currency !== '' ? ' ' . $currency : '') . '.',
                 ];
             } elseif ($lowBalanceWarn) {
                 $attention[] = [
@@ -201,6 +216,7 @@ final class DashboardController extends BaseController
             $data['cpsUnlimited'] = $cpsUnlimited;
             $data['sipLimits'] = $sipLimits;
             $data['callsPaused'] = $callsPaused;
+            $data['pauseReason'] = $pauseReason;
             $data['lowBalanceWarn'] = $lowBalanceWarn;
             $data['lowRunway'] = $lowRunway;
             $data['attention'] = $attention;

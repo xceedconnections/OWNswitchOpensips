@@ -6,7 +6,7 @@
  * @var int $sipCount @var int $ipCount @var array $metrics
  * @var int $ccAllowed @var int $ccUsing @var bool $ccUnlimited
  * @var int $cpsAllowed @var bool $cpsUnlimited @var list<array> $sipLimits
- * @var bool $callsPaused @var bool $lowBalanceWarn @var bool $lowRunway @var list<array> $attention
+ * @var bool $callsPaused @var ?string $pauseReason @var bool $lowBalanceWarn @var bool $lowRunway @var list<array> $attention
  * @var string $ccLabel @var string $balance @var string $available
  */
 $ccAllowed = $ccAllowed ?? 0;
@@ -23,9 +23,17 @@ $available = bcadd((string) ($available ?? '0'), '0', 6);
 // Recompute in the view so pause/low always match ledger (even if flags were missed)
 $modeRaw = strtolower(trim((string) ($customer['billing_mode'] ?? 'prepaid')));
 $isPrepaidLike = $modeRaw !== 'postpaid';
-$fundsEmpty = bccomp($available, '0', 6) <= 0 || bccomp($balance, '0', 6) <= 0;
-$statusRaw = strtolower(trim((string) ($customer['status'] ?? 'active')));
-$callsPaused = $statusRaw !== 'active' || ($isPrepaidLike && $fundsEmpty);
+$fundsEmpty = bccomp($available, '0', 6) <= 0;
+$statusRaw = \Ownswitch\Support\CustomerAccountStatus::normalize((string) ($customer['status'] ?? 'active'));
+$statusBlocked = $statusRaw !== \Ownswitch\Support\CustomerAccountStatus::ACTIVE;
+$fundsPaused = !$statusBlocked && $isPrepaidLike && $fundsEmpty;
+$callsPaused = $statusBlocked || $fundsPaused;
+$pauseReason = isset($pauseReason) && is_string($pauseReason) && $pauseReason !== ''
+    ? $pauseReason
+    : ($statusBlocked ? $statusRaw : ($fundsPaused ? 'nofunds' : null));
+$suspendedBySupport = $pauseReason === \Ownswitch\Support\CustomerAccountStatus::SUSPENDED;
+$closedBySupport = $pauseReason === \Ownswitch\Support\CustomerAccountStatus::CLOSED;
+$pausedForFunds = $pauseReason === 'nofunds';
 $lowBalanceWarn = !$callsPaused && $isPrepaidLike
     && bccomp($available, '0', 6) > 0 && bccomp($available, '10', 6) < 0;
 $lowRunway = !empty($lowRunway) && !$callsPaused && !$lowBalanceWarn;
@@ -41,14 +49,26 @@ foreach ($attention as $a) {
     }
 }
 if ($callsPaused && !$hasCritical) {
-    array_unshift($attention, [
-        'level' => 'critical',
-        'title' => 'Calling is paused',
-        'body' => $statusRaw !== 'active'
-            ? 'Your account is not active. New calls may be refused until support reactivates it.'
-            : ('Your available balance is below the level needed to place calls. Your balance is '
-                . fmt_money($available, 2) . '.'),
-    ]);
+    if ($suspendedBySupport) {
+        array_unshift($attention, [
+            'level' => 'critical',
+            'title' => 'Account suspended',
+            'body' => 'Your account was suspended by support. New calls are refused until support reactivates it.',
+        ]);
+    } elseif ($closedBySupport) {
+        array_unshift($attention, [
+            'level' => 'critical',
+            'title' => 'Account closed',
+            'body' => 'Your account is closed. Please contact support.',
+        ]);
+    } else {
+        array_unshift($attention, [
+            'level' => 'critical',
+            'title' => 'Calling is paused',
+            'body' => 'Your available balance is below the level needed to place calls. Your balance is '
+                . fmt_money($available, 2) . '.',
+        ]);
+    }
 } elseif ($lowBalanceWarn && !$hasLowBal) {
     array_unshift($attention, [
         'level' => 'warn',
@@ -128,7 +148,11 @@ if ($lastCdrAt) {
     <div class="mc-head-right text-muted small d-flex align-items-center gap-2">
         <a class="btn btn-outline-secondary btn-sm" href="<?= e(url('/my-rates/export')) ?>"><i class="bi bi-download me-1"></i>Download rates</a>
         <span class="mc-live-dot<?= $callsPaused ? ' is-paused' : ($lowBalanceWarn ? ' is-warn' : '') ?>"></span>
-        <?php if ($callsPaused): ?>
+        <?php if ($suspendedBySupport): ?>
+            Account suspended
+        <?php elseif ($closedBySupport): ?>
+            Account closed
+        <?php elseif ($callsPaused): ?>
             Calling paused
         <?php elseif ($lowBalanceWarn): ?>
             Low balance
@@ -139,7 +163,27 @@ if ($lastCdrAt) {
     </div>
 </div>
 
-<?php if ($callsPaused): ?>
+<?php if ($suspendedBySupport || $closedBySupport): ?>
+<div class="mc-pause-banner mc-pause-banner--suspended">
+    <div class="mc-pause-copy">
+        <div class="mc-pause-title">
+            <span class="mc-pause-dot"></span>
+            <?= $suspendedBySupport ? 'Account suspended' : 'Account closed' ?>
+        </div>
+        <div class="mc-pause-sub">
+            <?= $suspendedBySupport
+                ? 'Suspended by support — new calls are refused until support reactivates your account'
+                : 'Your account is closed — please contact support' ?>
+            <?php if ($attnCount > 0): ?>
+                · <strong><?= e((string) $attnCount) ?> item<?= $attnCount === 1 ? '' : 's' ?> needs attention</strong>
+            <?php endif; ?>
+        </div>
+    </div>
+    <div class="mc-pause-actions">
+        <a class="btn btn-outline-light btn-sm" href="<?= e(url('/sip-users')) ?>">View connection</a>
+    </div>
+</div>
+<?php elseif ($pausedForFunds): ?>
 <div class="mc-pause-banner">
     <div class="mc-pause-copy">
         <div class="mc-pause-title">
@@ -227,15 +271,31 @@ if ($lastCdrAt) {
     </div>
     <?php endif; ?>
     <?php if (feature_on('dash.customer.balance')): ?>
-    <div class="mc-kpi<?= $callsPaused ? ' is-critical' : ($lowBalanceWarn ? ' is-warn' : '') ?>">
+    <div class="mc-kpi<?= ($suspendedBySupport || $closedBySupport || $pausedForFunds) ? ' is-critical' : ($lowBalanceWarn ? ' is-warn' : '') ?>">
         <div class="lbl">Available balance</div>
-        <div class="val os-mono<?= $callsPaused || bccomp($available, '0', 6) <= 0 ? ' is-crit' : ($lowBalanceWarn ? ' is-warn-val' : '') ?>"><?= e($money($available, $cur)) ?></div>
-        <div class="sub"><?= $callsPaused ? 'Calls paused' : ($lowBalanceWarn ? 'Under $10 — top up soon' : ('Ledger ' . e($money($balance, $cur)))) ?></div>
+        <div class="val os-mono<?= ($pausedForFunds || bccomp($available, '0', 6) <= 0) ? ' is-crit' : ($lowBalanceWarn ? ' is-warn-val' : '') ?>"><?= e($money($available, $cur)) ?></div>
+        <div class="sub"><?php
+            if ($suspendedBySupport) {
+                echo 'Suspended by support';
+            } elseif ($closedBySupport) {
+                echo 'Account closed';
+            } elseif ($pausedForFunds) {
+                echo 'Calls paused';
+            } elseif ($lowBalanceWarn) {
+                echo 'Under $10 — top up soon';
+            } else {
+                echo 'Ledger ' . e($money($balance, $cur));
+            }
+        ?></div>
     </div>
-    <div class="mc-kpi<?= $callsPaused ? ' is-critical' : ($lowBalanceWarn || $lowRunway ? ' is-warn' : '') ?>">
+    <div class="mc-kpi<?= ($suspendedBySupport || $closedBySupport || $pausedForFunds) ? ' is-critical' : ($lowBalanceWarn || $lowRunway ? ' is-warn' : '') ?>">
         <div class="lbl">Runway</div>
-        <div class="val<?= $callsPaused ? ' is-crit' : ($lowBalanceWarn ? ' is-warn-val' : '') ?>">
-            <?php if ($callsPaused): ?>
+        <div class="val<?= ($suspendedBySupport || $closedBySupport || $pausedForFunds) ? ' is-crit' : ($lowBalanceWarn ? ' is-warn-val' : '') ?>">
+            <?php if ($suspendedBySupport): ?>
+                Suspended
+            <?php elseif ($closedBySupport): ?>
+                Closed
+            <?php elseif ($pausedForFunds): ?>
                 Paused
             <?php elseif ($runwayDays === null): ?>
                 —
@@ -243,7 +303,19 @@ if ($lastCdrAt) {
                 ≈ <?= e(number_format($runwayDays, 1)) ?> d
             <?php endif; ?>
         </div>
-        <div class="sub"><?= $callsPaused ? 'Calls refused until funded' : ($lowBalanceWarn ? 'Fund before balance hits zero' : ('Today pace ' . e($money($t['spend'], $cur)))) ?></div>
+        <div class="sub"><?php
+            if ($suspendedBySupport) {
+                echo 'Contact support to reactivate';
+            } elseif ($closedBySupport) {
+                echo 'Please contact support';
+            } elseif ($pausedForFunds) {
+                echo 'Calls refused until funded';
+            } elseif ($lowBalanceWarn) {
+                echo 'Fund before balance hits zero';
+            } else {
+                echo 'Today pace ' . e($money($t['spend'], $cur));
+            }
+        ?></div>
     </div>
     <div class="mc-kpi">
         <div class="lbl">Routing</div>
