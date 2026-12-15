@@ -27,6 +27,7 @@ use Ownswitch\Services\Billing\RateResolver;
 use Ownswitch\Services\Billing\RatingService;
 use Ownswitch\Services\Cdr\CdrIngestService;
 use Ownswitch\Services\Cdr\OpensipsAccImporter;
+use Ownswitch\Services\Media\RecordingService;
 use Ownswitch\Services\Settings\SettingsService;
 
 $loop = in_array('--loop', $argv, true);
@@ -106,6 +107,17 @@ $cycle = static function () use ($pdo, $ingest, $prepaid, $limit, $spool): int {
             @rename($file, $spool . '/failed/' . basename($file));
         }
     }
+
+    // Attach / convert pending media recordings (pcap → wav when kernel/proc unavailable).
+    try {
+        $linked = (new RecordingService($pdo))->syncPending(min(100, $limit));
+        if ($linked > 0) {
+            echo gmdate('c') . " linked {$linked} recording(s)\n";
+        }
+    } catch (\Throwable $e) {
+        fwrite(STDERR, 'recording sync: ' . $e->getMessage() . "\n");
+    }
+
     return $done;
 };
 

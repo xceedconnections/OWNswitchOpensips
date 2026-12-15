@@ -14,9 +14,10 @@ final class RecordingService
 {
     private BaseRepository $repo;
 
-    public function __construct(private PDO $pdo, private ?string $baseDir = null)
+    public function __construct(private PDO $pdo, private ?string $baseDir = null, private ?string $spoolDir = null)
     {
         $this->baseDir ??= (string) App::config('app.recordings_dir', '');
+        $this->spoolDir ??= (string) App::config('app.rtpengine_spool_dir', '/var/spool/rtpengine');
         $this->repo = new BaseRepository($pdo, 'recordings',
             ['cdr_id', 'reseller_id', 'customer_id', 'file_path', 'sha256', 'duration_sec', 'size_bytes', 'status', 'retention_until'],
             'owned', ['file_path'], ['id', 'created_at', 'duration_sec']);
@@ -139,14 +140,15 @@ final class RecordingService
     }
 
     /**
-     * Link pending record-policy CDRs to wav files OpenSIPS already wrote.
-     * The file name is the OpenSIPS channel uuid.
+     * Link pending record-policy CDRs to wav files (Call-ID or UUID names).
+     * Also converts rtpengine pcap spool files when the recording daemon cannot
+     * (userspace/pcap mode without kernel module).
      */
     public function syncPending(int $limit = 100): int
     {
         $limit = max(1, min(500, $limit));
         $st = $this->pdo->query(
-            "SELECT id, external_cdr_key, customer_id, reseller_id, duration_actual
+            "SELECT id, uuid, external_cdr_key, sip_call_id, customer_id, reseller_id, duration_actual
              FROM cdrs
              WHERE recording_status = 'pending' AND customer_id IS NOT NULL
              ORDER BY id DESC
@@ -154,11 +156,40 @@ final class RecordingService
         );
         $linked = 0;
         foreach ($st ? ($st->fetchAll(PDO::FETCH_ASSOC) ?: []) : [] as $row) {
+            $this->ensureWavFromPcap($row);
             if ($this->attachCdrRow($row)) {
                 $linked++;
+            } elseif ($this->shouldMarkMissing($row)) {
+                $this->pdo->prepare("UPDATE cdrs SET recording_status = 'missing' WHERE id = ? AND recording_status = 'pending'")
+                    ->execute([(int) $row['id']]);
             }
         }
         return $linked;
+    }
+
+    /**
+     * Pending with no usable pcap/wav after the call has aged out — media never landed.
+     * @param array<string,mixed> $row
+     */
+    private function shouldMarkMissing(array $row): bool
+    {
+        if ($this->findExistingRelative($row) !== null) {
+            return false;
+        }
+        if ($this->findPcapForCall((string) ($row['sip_call_id'] ?? '')) !== null) {
+            return false; // pcap present but convert failed; keep pending for retry
+        }
+        // Only mark missing once the CDR is old enough that late pcap close is unlikely.
+        $id = (int) ($row['id'] ?? 0);
+        if ($id <= 0) {
+            return false;
+        }
+        $st = $this->pdo->prepare(
+            "SELECT 1 FROM cdrs WHERE id = ? AND recording_status = 'pending'
+             AND end_at IS NOT NULL AND end_at < (UTC_TIMESTAMP() - INTERVAL 5 MINUTE) LIMIT 1"
+        );
+        $st->execute([$id]);
+        return (bool) $st->fetchColumn();
     }
 
     /** @param array<string,mixed> $row */
@@ -176,13 +207,9 @@ final class RecordingService
                 ->execute([$cdrId]);
             return false;
         }
-        $key = (string) ($row['external_cdr_key'] ?? '');
-        $uuid = str_contains($key, ':') ? substr($key, strrpos($key, ':') + 1) : $key;
-        if (!preg_match('/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/', $uuid)) {
-            return false;
-        }
-        $relative = $uuid . '.wav';
-        if ($this->resolvePath($relative) === null) {
+
+        $relative = $this->findExistingRelative($row);
+        if ($relative === null) {
             return false;
         }
         $days = 30;
@@ -211,5 +238,142 @@ final class RecordingService
             'sha256' => $hash ?: null, 'size_bytes' => $size, 'duration_sec' => $durationSec,
             'status' => $abs ? 'available' : 'missing', 'retention_until' => gmdate('Y-m-d', time() + $retentionDays * 86400),
         ]);
+    }
+
+    /**
+     * Convert a matching rtpengine pcap into {uuid}.wav when no wav exists yet.
+     * @param array<string,mixed> $row
+     */
+    public function ensureWavFromPcap(array $row): bool
+    {
+        if ($this->findExistingRelative($row) !== null) {
+            return true;
+        }
+        $uuid = $this->cdrUuid($row);
+        if ($uuid === null || $this->baseDir === null || $this->baseDir === '' || !is_dir($this->baseDir)) {
+            return false;
+        }
+        $pcap = $this->findPcapForCall((string) ($row['sip_call_id'] ?? ''));
+        if ($pcap === null) {
+            return false;
+        }
+        $relative = $uuid . '.wav';
+        $out = rtrim($this->baseDir, '\\/') . DIRECTORY_SEPARATOR . $relative;
+        $converter = App::basePath('bin/pcap_to_wav.py');
+        if (!is_file($converter)) {
+            return false;
+        }
+        $tmp = $out . '.tmp.' . getmypid();
+        $cmd = 'python3 ' . escapeshellarg($converter) . ' ' . escapeshellarg($pcap) . ' ' . escapeshellarg($tmp) . ' 2>/dev/null';
+        $rc = 1;
+        @exec($cmd, $output, $rc);
+        if ($rc !== 0 || !is_file($tmp) || filesize($tmp) < 44) {
+            @unlink($tmp);
+            return false;
+        }
+        if (!@rename($tmp, $out)) {
+            @unlink($tmp);
+            return false;
+        }
+        @chmod($out, 0660);
+        return is_file($out);
+    }
+
+    /**
+     * @param array<string,mixed> $row
+     */
+    private function findExistingRelative(array $row): ?string
+    {
+        foreach ($this->candidateRelativePaths($row) as $rel) {
+            if ($this->resolvePath($rel) !== null) {
+                return $rel;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * @param array<string,mixed> $row
+     * @return list<string>
+     */
+    private function candidateRelativePaths(array $row): array
+    {
+        $out = [];
+        $uuid = $this->cdrUuid($row);
+        if ($uuid !== null) {
+            $out[] = $uuid . '.wav';
+        }
+        $callId = trim((string) ($row['sip_call_id'] ?? ''));
+        if ($callId !== '') {
+            $encoded = $this->encodeCallId($callId);
+            foreach ([$callId, $encoded] as $stem) {
+                if ($stem === '' || str_contains($stem, '/') || str_contains($stem, '\\') || str_contains($stem, "\0")) {
+                    continue;
+                }
+                $out[] = $stem . '-mix.wav';
+                $out[] = $stem . '.wav';
+            }
+        }
+        return array_values(array_unique($out));
+    }
+
+    /** @param array<string,mixed> $row */
+    private function cdrUuid(array $row): ?string
+    {
+        $uuid = trim((string) ($row['uuid'] ?? ''));
+        if (preg_match('/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/', $uuid)) {
+            return $uuid;
+        }
+        $key = (string) ($row['external_cdr_key'] ?? '');
+        $tail = str_contains($key, ':') ? substr($key, strrpos($key, ':') + 1) : $key;
+        if (preg_match('/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/', $tail)) {
+            return $tail;
+        }
+        return null;
+    }
+
+    private function encodeCallId(string $callId): string
+    {
+        // rtpengine percent-encodes '@' in spool filenames.
+        return str_replace('@', '%40', $callId);
+    }
+
+    private function findPcapForCall(string $callId): ?string
+    {
+        $callId = trim($callId);
+        if ($callId === '' || $this->spoolDir === null || $this->spoolDir === '') {
+            return null;
+        }
+        $spool = realpath($this->spoolDir);
+        if ($spool === false || !is_dir($spool)) {
+            return null;
+        }
+        $pcaps = $spool . DIRECTORY_SEPARATOR . 'pcaps';
+        if (!is_dir($pcaps)) {
+            return null;
+        }
+        $encoded = $this->encodeCallId($callId);
+        $prefix = explode('@', $callId, 2)[0];
+        $patterns = [
+            $pcaps . DIRECTORY_SEPARATOR . $encoded . '*.pcap',
+            $pcaps . DIRECTORY_SEPARATOR . $prefix . '*.pcap',
+        ];
+        $best = null;
+        $bestSize = 0;
+        foreach ($patterns as $pattern) {
+            foreach (glob($pattern) ?: [] as $path) {
+                $real = realpath($path);
+                if ($real === false || !is_file($real) || !str_starts_with($real, $pcaps . DIRECTORY_SEPARATOR)) {
+                    continue;
+                }
+                $size = (int) filesize($real);
+                if ($size > $bestSize) {
+                    $best = $real;
+                    $bestSize = $size;
+                }
+            }
+        }
+        // Empty/header-only pcaps are useless.
+        return ($best !== null && $bestSize >= 64) ? $best : null;
     }
 }

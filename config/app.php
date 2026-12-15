@@ -64,6 +64,8 @@ return [
     ],
 
     'recordings_dir' => Env::get('RECORDINGS_DIR', ''),
+    // rtpengine pcap/metadata spool (used to convert recordings when kernel/proc is unavailable)
+    'rtpengine_spool_dir' => Env::get('RTPENGINE_SPOOL_DIR', '/var/spool/rtpengine'),
 
     // Optional: private-repo access for Settings → Update (GitHub main SHA).
     'github_token' => (string) (Env::get('GITHUB_TOKEN') ?: Env::get('OWNSWITCH_GITHUB_TOKEN', '')),

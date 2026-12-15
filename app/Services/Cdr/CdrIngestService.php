@@ -247,13 +247,18 @@ final class CdrIngestService
 
         if (($row['recording_status'] ?? '') === 'pending' && $customer !== null) {
             try {
-                (new \Ownswitch\Services\Media\RecordingService($this->pdo))->attachCdrRow([
+                $rec = new \Ownswitch\Services\Media\RecordingService($this->pdo);
+                $payload = [
                     'id' => $id,
+                    'uuid' => (string) ($row['uuid'] ?? ''),
                     'external_cdr_key' => $key,
+                    'sip_call_id' => (string) ($row['sip_call_id'] ?? $callId ?? ''),
                     'customer_id' => (int) $customer['id'],
                     'reseller_id' => $customer['reseller_id'] ?? null,
                     'duration_actual' => $duration,
-                ]);
+                ];
+                $rec->ensureWavFromPcap($payload);
+                $rec->attachCdrRow($payload);
             } catch (\Throwable $e) {
                 error_log('[ownswitch] recording attach: ' . $e->getMessage());
             }

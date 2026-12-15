@@ -355,6 +355,7 @@ init_config() {
   : "${RTPENGINE_NG_PORT:=22222}"
   : "${RTPENGINE_KERNEL:=1}"
   : "${RTPENGINE_RECORDING_METHOD:=auto}"           # auto | proc | pcap
+  : "${RTPENGINE_SPOOL_DIR:=/var/spool/rtpengine}"
   : "${PHP_VERSION:=8.3}"
   : "${APP_SRC:=${REPO_ROOT}}"
   : "${APP_RELEASES_KEEP:=5}"

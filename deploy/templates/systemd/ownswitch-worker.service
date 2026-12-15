@@ -12,6 +12,8 @@ ConditionPathExists=@@OWN_OPT@@/current/bin/worker.php
 Type=simple
 User=ownswitch
 Group=ownswitch
+# Read rtpengine pcap spool for offline recording conversion (userspace/pcap mode).
+SupplementaryGroups=rtpengine
 WorkingDirectory=@@OWN_OPT@@/current
 EnvironmentFile=@@OWN_ETC@@/ownswitch.env
 Environment=OWNSWITCH_ENV_FILE=@@OWN_ETC@@/ownswitch.env
@@ -33,6 +35,7 @@ ProtectKernelTunables=true
 ProtectControlGroups=true
 RestrictSUIDSGID=true
 ReadWritePaths=@@OWN_VAR@@ @@OWN_LOG@@
+ReadOnlyPaths=/var/spool/rtpengine
 
 [Install]
 WantedBy=multi-user.target
