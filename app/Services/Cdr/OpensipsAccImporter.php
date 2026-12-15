@@ -305,9 +305,13 @@ final class OpensipsAccImporter
         }
 
         [$mediaRequested, $mediaActual] = $this->mediaPoliciesForUser($username);
-        // Webphone is always direct on the switch — never attribute media to switch/rtpengine IP.
-        if ($webIp !== '' || $fromLoopback) {
-            $mediaActual = 'direct';
+        // Webphone (nginx loopback) media is bridged; do not invent "direct" just because
+        // sip_accounts.web_client_ip is stale from an earlier browser session.
+        if ($fromLoopback) {
+            // Browser dialer is always rtpengine-bridged; keep requested policy for record/relay.
+            if (!in_array($mediaActual, ['relay', 'record'], true)) {
+                $mediaActual = 'relay';
+            }
         }
         $mediaPolicy = $mediaActual;
         $mediaIp = self::cleanToken((string) ($row['media_ip'] ?? ''));
@@ -345,6 +349,10 @@ final class OpensipsAccImporter
             'sip_response' => $code > 0 ? $code : null,
             'failure_reason' => $reason !== '' ? mb_substr($reason, 0, 190) : ($code > 0 ? ('SIP ' . $code) : 'opensips_acc'),
         ];
+        // Mark answered record-policy CDRs so RecordingService can attach the WAV.
+        if ($disposition === 'ANSWERED' && $mediaActual === 'record') {
+            $payload['recording_status'] = 'pending';
+        }
         if ($planPrefix !== '') {
             $payload['plan_prefix'] = mb_substr($planPrefix, 0, 32);
         }
