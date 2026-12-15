@@ -4600,6 +4600,35 @@ html[data-theme="dark"] .os-cx-btn-back { background: #e11d48; }
   color: var(--os-muted);
   margin-bottom: .55rem;
 }
+.os-siptrace-path { padding-top: .85rem; }
+.os-siptrace-path-list {
+  display: flex; flex-direction: column; gap: .55rem;
+}
+.os-siptrace-path-row {
+  border-left: 3px solid var(--os-border);
+  background: rgba(15, 23, 42, .03);
+  border-radius: 0 10px 10px 0;
+  padding: .65rem .85rem;
+}
+.os-siptrace-path-row.is-ok { border-left-color: var(--os-ok); }
+.os-siptrace-path-row.is-warn { border-left-color: var(--os-warn); }
+.os-siptrace-path-row.is-bad { border-left-color: var(--os-danger); }
+.os-siptrace-path-role {
+  display: inline-block;
+  font-size: .68rem;
+  font-weight: 700;
+  letter-spacing: .05em;
+  text-transform: uppercase;
+  color: var(--os-muted);
+  margin-bottom: .25rem;
+}
+.os-siptrace-path-text {
+  font-size: .86rem;
+  line-height: 1.45;
+  color: var(--os-ink);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .os-siptrace-legs {
   display: flex;
   flex-direction: column;

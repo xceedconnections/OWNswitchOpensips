@@ -117,10 +117,6 @@ final class CdrController extends BaseController
             );
             $st->execute([(int) $row['id']]);
             $legs = $st->fetchAll(\PDO::FETCH_ASSOC) ?: [];
-            foreach ($legs as &$leg) {
-                $leg['sip_code_label'] = \Ownswitch\Support\SipCode::label((int) ($leg['sip_code'] ?? 0));
-            }
-            unset($leg);
         } catch (\Throwable) {
         }
         $webClientIp = '';
@@ -138,25 +134,48 @@ final class CdrController extends BaseController
         }
         $vendorDial = '';
         $trunkCodecs = '';
+        $trunkHost = '';
+        $trunkPort = 5060;
+        $trunkById = [];
+        $trunkIds = [];
+        foreach ($legs as $leg) {
+            $tid = (int) ($leg['carrier_trunk_id'] ?? 0);
+            if ($tid > 0) {
+                $trunkIds[$tid] = true;
+            }
+        }
         $trunkId = (int) ($row['carrier_trunk_id'] ?? 0);
         if ($trunkId > 0) {
+            $trunkIds[$trunkId] = true;
+        }
+        if ($trunkIds !== []) {
             try {
-                $stTrunk = $this->db()->prepare(
-                    'SELECT id, name, host, add_prefix, remove_prefix, dst_format, codecs FROM carrier_trunks WHERE id = ? LIMIT 1'
+                $ph = implode(',', array_fill(0, count($trunkIds), '?'));
+                $stTrunks = $this->db()->prepare(
+                    "SELECT id, name, host, port, add_prefix, remove_prefix, dst_format, codecs
+                     FROM carrier_trunks WHERE id IN ({$ph})"
                 );
-                $stTrunk->execute([$trunkId]);
-                $trunk = $stTrunk->fetch(\PDO::FETCH_ASSOC);
-                if (is_array($trunk)) {
-                    $trunkCodecs = trim((string) ($trunk['codecs'] ?? ''));
-                    $baseDst = trim((string) ($row['dst_normalized'] ?? ''));
-                    if ($baseDst === '') {
-                        $baseDst = trim((string) ($row['dst_raw'] ?? ''));
-                    }
-                    $vendorDial = \Ownswitch\Support\TrunkDial::toVendor($baseDst, $trunk);
+                $stTrunks->execute(array_map('intval', array_keys($trunkIds)));
+                foreach ($stTrunks->fetchAll(\PDO::FETCH_ASSOC) ?: [] as $t) {
+                    $trunkById[(int) $t['id']] = $t;
                 }
             } catch (\Throwable) {
-                $vendorDial = '';
+                $trunkById = [];
             }
+        }
+        $baseDst = trim((string) ($row['dst_normalized'] ?? ''));
+        if ($baseDst === '') {
+            $baseDst = trim((string) ($row['dst_raw'] ?? ''));
+        }
+        if ($trunkId > 0 && isset($trunkById[$trunkId])) {
+            $trunk = $trunkById[$trunkId];
+            $trunkCodecs = trim((string) ($trunk['codecs'] ?? ''));
+            $trunkHost = trim((string) ($trunk['host'] ?? ''));
+            $trunkPort = (int) ($trunk['port'] ?? 5060);
+            if ($trunkPort <= 0) {
+                $trunkPort = 5060;
+            }
+            $vendorDial = \Ownswitch\Support\TrunkDial::toVendor($baseDst, $trunk);
         }
         // Prefer explicit annotation if present in sip_trace
         if (preg_match('/(?:^|\n)\s*Vendor dial\s*:\s*([^\r\n]+)/i', (string) ($row['sip_trace'] ?? ''), $vm)) {
@@ -165,6 +184,29 @@ final class CdrController extends BaseController
                 $vendorDial = $annotated;
             }
         }
+        foreach ($legs as &$leg) {
+            $leg['sip_code_label'] = \Ownswitch\Support\SipCode::label((int) ($leg['sip_code'] ?? 0));
+            $tid = (int) ($leg['carrier_trunk_id'] ?? 0);
+            $t = $tid > 0 ? ($trunkById[$tid] ?? null) : null;
+            if (is_array($t)) {
+                if (trim((string) ($leg['trunk_name'] ?? '')) === '' && trim((string) ($t['name'] ?? '')) !== '') {
+                    $leg['trunk_name'] = (string) $t['name'];
+                }
+                $leg['trunk_host'] = trim((string) ($t['host'] ?? ''));
+                $p = (int) ($t['port'] ?? 5060);
+                $leg['trunk_port'] = $p > 0 ? $p : 5060;
+                $leg['vendor_dial'] = \Ownswitch\Support\TrunkDial::toVendor($baseDst, $t);
+            } else {
+                $leg['trunk_host'] = '';
+                $leg['trunk_port'] = 5060;
+                $leg['vendor_dial'] = $vendorDial;
+            }
+        }
+        unset($leg);
+        $row['trunk_host'] = $trunkHost;
+        $row['trunk_port'] = $trunkPort;
+        $row['vendor_dial'] = $vendorDial;
+        $callPathLines = \Ownswitch\Support\SipCallPathSummary::lines($row, $legs);
 
         $codecHint = isset($row['codec']) ? (string) $row['codec'] : null;
         $sipTraceView = \Ownswitch\Support\SipTracePresenter::present(
@@ -209,6 +251,7 @@ final class CdrController extends BaseController
             'sipTraceView' => $sipTraceView,
             'vendorDial' => $vendorDial,
             'usedCodec' => $usedCodec,
+            'callPathLines' => $callPathLines,
         ]);
     }
 

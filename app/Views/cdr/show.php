@@ -221,7 +221,8 @@ $hangupChip = \Ownswitch\Support\HangupSide::label(isset($cdr['hangup_initiator'
 if ($hangupChip === '—' && !empty($sipTraceView['delay']['hangup'])) {
     $hangupChip = \Ownswitch\Support\HangupSide::label((string) $sipTraceView['delay']['hangup']);
 }
-if ($sipTrace !== '' || $legs !== [] || $showDelayMetrics || $usedCodec || $vendorDial !== '' || $hangupChip !== '—'):
+$callPathLinesEarly = is_array($callPathLines ?? null) ? $callPathLines : [];
+if ($sipTrace !== '' || $legs !== [] || $showDelayMetrics || $usedCodec || $vendorDial !== '' || $hangupChip !== '—' || $callPathLinesEarly !== []):
 ?>
 <div class="os-panel os-siptrace col-12 overflow-hidden mt-3" id="sip-trace">
     <div class="os-siptrace-head">
@@ -247,6 +248,29 @@ if ($sipTrace !== '' || $legs !== [] || $showDelayMetrics || $usedCodec || $vend
         <div class="os-siptrace-alert is-danger">Vendor error: <?= e($capWhy) ?></div>
     <?php elseif (\Ownswitch\Support\CapBlockNote::isUser($capWhy)): ?>
         <div class="os-siptrace-alert is-danger"><?= e($capWhy) ?></div>
+    <?php endif; ?>
+
+    <?php
+    $callPathLines = is_array($callPathLines ?? null) ? $callPathLines : [];
+    if ($callPathLines === [] && ($legs !== [] || trim((string) ($cdr['trunk_name'] ?? $cdr['carrier_trunk_id'] ?? '')) !== '')) {
+        $callPathLines = \Ownswitch\Support\SipCallPathSummary::lines($cdr, $legs);
+    }
+    if ($callPathLines !== []):
+    ?>
+        <div class="os-siptrace-section os-siptrace-path">
+            <div class="os-siptrace-section-title">Call path</div>
+            <div class="os-siptrace-path-list">
+                <?php foreach ($callPathLines as $path):
+                    $tone = (string) ($path['tone'] ?? '');
+                    $toneCls = $tone === 'ok' ? 'is-ok' : ($tone === 'warn' ? 'is-warn' : ($tone === 'bad' ? 'is-bad' : ''));
+                    ?>
+                    <div class="os-siptrace-path-row <?= e($toneCls) ?>">
+                        <span class="os-siptrace-path-role"><?= e((string) ($path['role'] ?? 'Attempt')) ?></span>
+                        <p class="os-siptrace-path-text os-mono mb-0"><?= e((string) ($path['text'] ?? '')) ?></p>
+                    </div>
+                <?php endforeach; ?>
+            </div>
+        </div>
     <?php endif; ?>
 
     <div class="os-siptrace-chips">
@@ -339,31 +363,55 @@ if ($sipTrace !== '' || $legs !== [] || $showDelayMetrics || $usedCodec || $vend
         <div class="os-siptrace-section">
             <div class="os-siptrace-section-title">Trunk attempts</div>
             <div class="os-siptrace-legs">
-                <?php foreach ($legs as $leg):
+                <?php foreach ($legs as $i => $leg):
                     $legWhy = trim((string) ($leg['sip_reason'] ?? ''));
                     $legCap = \Ownswitch\Support\CapBlockNote::code($legWhy);
                     $legIsCap = ($leg['disposition'] ?? '') === 'CAP' || $legCap !== null;
                     $disp = $legIsCap ? 'CAP' : (string) ($leg['disposition'] ?? '—');
-                    $codeShow = $legIsCap ? ($legCap ?? 'TCAP') : ($leg['sip_code_label'] ?? (string) ($leg['sip_code'] ?? '—'));
+                    $codeShow = $legIsCap
+                        ? ($legCap ?? 'TCAP')
+                        : \Ownswitch\Support\SipCallPathSummary::responseText(
+                            (int) ($leg['sip_code'] ?? 0),
+                            $legWhy,
+                            (string) ($leg['disposition'] ?? '')
+                        );
                     $dispClass = match (strtoupper($disp)) {
                         'ANSWERED' => 'is-ok',
                         'BUSY', 'NO_ANSWER', 'CANCELLED' => 'is-warn',
-                        'CAP', 'FAILED' => 'is-bad',
+                        'CAP', 'FAILED', 'SUSPENDED' => 'is-bad',
                         default => '',
                     };
+                    $attemptNo = (int) ($leg['attempt_no'] ?? ($i + 1));
+                    $role = $attemptNo <= 1 ? 'Primary' : ('Failover #' . ($attemptNo - 1));
+                    $endpoint = \Ownswitch\Support\SipCallPathSummary::endpoint(
+                        (string) ($leg['trunk_host'] ?? ''),
+                        (int) ($leg['trunk_port'] ?? 0)
+                    );
+                    $legNumber = trim((string) ($leg['vendor_dial'] ?? ''));
+                    if ($legNumber === '') {
+                        $legNumber = trim((string) ($vendorDial !== '' ? $vendorDial : ($cdr['dst_normalized'] ?? $cdr['dst_raw'] ?? '')));
+                    }
+                    $pathText = \Ownswitch\Support\SipCallPathSummary::sentence(
+                        trim((string) ($cdr['src'] ?? '')),
+                        $legNumber,
+                        (string) ($leg['trunk_name'] ?? ('#' . ($leg['carrier_trunk_id'] ?? '—'))),
+                        (string) ($leg['trunk_host'] ?? ''),
+                        (int) ($leg['trunk_port'] ?? 0),
+                        $codeShow
+                    );
                     ?>
                     <div class="os-siptrace-leg <?= e($dispClass) ?>">
-                        <div class="os-siptrace-leg-num os-mono">#<?= e((string) ($leg['attempt_no'] ?? '')) ?></div>
+                        <div class="os-siptrace-leg-num os-mono">#<?= e((string) $attemptNo) ?></div>
                         <div class="os-siptrace-leg-body">
                             <div class="os-siptrace-leg-top">
-                                <strong><?= e($leg['trunk_name'] ?? ('#' . ($leg['carrier_trunk_id'] ?? '—'))) ?></strong>
+                                <strong><?= e($role) ?> · <?= e($leg['trunk_name'] ?? ('#' . ($leg['carrier_trunk_id'] ?? '—'))) ?></strong>
                                 <span class="os-siptrace-pill"><?= e($disp) ?></span>
                                 <?php if ($showCost): ?><span class="os-siptrace-pill is-muted"><?= e((string) $codeShow) ?></span><?php endif; ?>
                             </div>
-                            <?php if ($legWhy !== ''): ?>
-                                <div class="os-siptrace-leg-reason"><?= e($legWhy) ?></div>
-                            <?php endif; ?>
-                            <?php if ($showCost): ?>
+                            <div class="os-siptrace-leg-reason os-mono"><?= e($pathText) ?></div>
+                            <?php if ($endpoint !== ''): ?>
+                                <div class="os-siptrace-leg-meta os-mono">trunk <?= e($endpoint) ?><?php if ($showCost): ?> · media <?= e($mediaIp !== '' ? $mediaIp : '—') ?><?php endif; ?></div>
+                            <?php elseif ($showCost): ?>
                                 <div class="os-siptrace-leg-meta os-mono">media <?= e($mediaIp !== '' ? $mediaIp : '—') ?></div>
                             <?php endif; ?>
                         </div>
