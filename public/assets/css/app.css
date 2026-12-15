@@ -3790,6 +3790,11 @@ html[data-theme="dark"] .os-cx-pill--cps {
   color: #93c5fd;
   border-color: rgba(147, 197, 253, .35);
 }
+.os-cx-table td.os-cx-limit,
+.os-cx-table th.os-cx-limit {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
 .os-cx-head-actions { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; }
 .os-cx-btn-back {
   background: #e11d48;

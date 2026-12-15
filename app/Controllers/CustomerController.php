@@ -12,6 +12,7 @@ use Ownswitch\Repositories\BaseRepository;
 use Ownswitch\Repositories\CustomerRepository;
 use Ownswitch\Repositories\UserRepository;
 use Ownswitch\Services\Customers\UserSipStatsService;
+use Ownswitch\Services\Dial\CallLimitService;
 use Ownswitch\Services\Reports\ConcurrentCallsService;
 use Ownswitch\Services\Reports\LiveDialogStatsService;
 use Ownswitch\Services\Sip\SipPresenceService;
@@ -159,13 +160,25 @@ final class CustomerController extends CrudController
         try {
             $st = $pdo->prepare(
                 "SELECT id, username, domain, connection_mode, sip_host, sip_port, status,
-                        max_channels, max_cps, caller_id, caller_id_mode, dst_format,
+                        max_channels, max_cps, rate_cap, rate_cap_type,
+                        caller_id, caller_id_mode, dst_format,
                         media_policy, `qualify`, routing_plan_id, codecs
                  FROM sip_accounts WHERE customer_id = ? ORDER BY username ASC LIMIT 200"
             );
             $st->execute([$cid]);
             $sipUsers = $st->fetchAll(\PDO::FETCH_ASSOC) ?: [];
         } catch (\Throwable) {
+            try {
+                $st = $pdo->prepare(
+                    "SELECT id, username, domain, connection_mode, sip_host, sip_port, status,
+                            max_channels, max_cps, caller_id, caller_id_mode, dst_format,
+                            media_policy, `qualify`, routing_plan_id, codecs
+                     FROM sip_accounts WHERE customer_id = ? ORDER BY username ASC LIMIT 200"
+                );
+                $st->execute([$cid]);
+                $sipUsers = $st->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+            } catch (\Throwable) {
+            }
         }
 
         $routeNames = [];
@@ -206,6 +219,41 @@ final class CustomerController extends CrudController
         } catch (\Throwable $e) {
             error_log('[ownswitch] user auth presence: ' . $e->getMessage());
         }
+
+        // Per-SIP live concurrent / CPS (Auth table columns + header CAP summary).
+        try {
+            $limits = new CallLimitService($pdo);
+            foreach ($sipUsers as &$su) {
+                $user = strtolower(trim((string) ($su['username'] ?? '')));
+                $snap = $user !== ''
+                    ? $limits->snapshotSipUser($user)
+                    : [
+                        'using' => 0,
+                        'cps' => 0,
+                        'max_channels' => (int) ($su['max_channels'] ?? 0),
+                        'max_cps' => (int) ($su['max_cps'] ?? 0),
+                        'unlimited_channels' => ((int) ($su['max_channels'] ?? 0)) < 0,
+                        'unlimited_cps' => ((int) ($su['max_cps'] ?? 0)) < 0,
+                    ];
+                $su['_live_cc'] = (int) ($snap['using'] ?? 0);
+                $su['_live_cps'] = (int) ($snap['cps'] ?? 0);
+                $su['_unlimited_cc'] = !empty($snap['unlimited_channels']);
+                $su['_unlimited_cps'] = !empty($snap['unlimited_cps']);
+            }
+            unset($su);
+        } catch (\Throwable $e) {
+            error_log('[ownswitch] user sip limits: ' . $e->getMessage());
+            foreach ($sipUsers as &$su) {
+                $su['_live_cc'] = 0;
+                $su['_live_cps'] = 0;
+                $su['_unlimited_cc'] = ((int) ($su['max_channels'] ?? 0)) < 0;
+                $su['_unlimited_cps'] = ((int) ($su['max_cps'] ?? 0)) < 0;
+            }
+            unset($su);
+        }
+
+        $capSummary = $this->userSipCapSummary($sipUsers);
+        $ppSummary = $this->userPlanPrefixSummary($pdo, $cid, (int) ($existing['rate_plan_id'] ?? 0));
 
         $ipEndpoints = [];
         try {
@@ -370,6 +418,10 @@ final class CustomerController extends CrudController
             'customerLiveUrl' => url('/api/live/concurrent?customer_id=' . $cid),
             'sipUsers' => $sipUsers,
             'sipLivePollUrl' => url('/api/live/sip-presence'),
+            'userCapActive' => $capSummary['cap_active'],
+            'userCapLabel' => $capSummary['cap_label'],
+            'userPpActive' => $ppSummary['pp_active'],
+            'userPpLabel' => $ppSummary['pp_label'],
             'ipEndpoints' => $ipEndpoints,
             'customerPayments' => $payments,
             'customerRatePlan' => $ratePlanMeta,
@@ -385,6 +437,75 @@ final class CustomerController extends CrudController
             'userStatsWindow' => $window,
             'userStatsPack' => $pack,
             'userStatsApiUrl' => '/users/' . $cid . '/sip-stats',
+        ];
+    }
+
+    /**
+     * Header CAP pill: any active SIP with a rate CAP (named when multiple).
+     *
+     * @param list<array<string,mixed>> $sipUsers
+     * @return array{cap_active:bool,cap_label:string}
+     */
+    private function userSipCapSummary(array $sipUsers): array
+    {
+        $caps = [];
+        foreach ($sipUsers as $su) {
+            if (($su['status'] ?? '') !== 'active') {
+                continue;
+            }
+            $cap = trim((string) ($su['rate_cap'] ?? ''));
+            if ($cap === '' || !is_numeric($cap) || (float) $cap <= 0) {
+                continue;
+            }
+            $fmt = rtrim(rtrim(number_format((float) $cap, 8, '.', ''), '0'), '.');
+            $type = strtolower(trim((string) ($su['rate_cap_type'] ?? '')));
+            $typeLbl = $type === 'inter' ? 'Inter' : ($type === 'intra' ? 'Intra' : '');
+            $name = (string) ($su['username'] ?? 'sip');
+            $caps[] = $name . ' @ ' . $fmt . ($typeLbl !== '' ? ' ' . $typeLbl : '');
+        }
+        return [
+            'cap_active' => $caps !== [],
+            'cap_label' => $caps === [] ? '' : implode(' · ', array_slice($caps, 0, 3))
+                . (count($caps) > 3 ? ' +' . (count($caps) - 3) : ''),
+        ];
+    }
+
+    /**
+     * Header PP pill: plan prefixes on the user’s rate plan (shared by all SIP accounts).
+     *
+     * @return array{pp_active:bool,pp_label:string}
+     */
+    private function userPlanPrefixSummary(\PDO $pdo, int $customerId, int $ratePlanId): array
+    {
+        $labels = [];
+        try {
+            if ($ratePlanId <= 0) {
+                $st = $pdo->prepare('SELECT rate_plan_id FROM customers WHERE id = ? LIMIT 1');
+                $st->execute([$customerId]);
+                $ratePlanId = (int) ($st->fetchColumn() ?: 0);
+            }
+            if ($ratePlanId > 0) {
+                $st = $pdo->prepare(
+                    "SELECT prefix, name FROM plan_prefixes
+                     WHERE rate_plan_id = ? AND status = 'active'
+                     ORDER BY prefix ASC LIMIT 20"
+                );
+                $st->execute([$ratePlanId]);
+                foreach ($st->fetchAll(\PDO::FETCH_ASSOC) ?: [] as $row) {
+                    $pp = trim((string) ($row['prefix'] ?? ''));
+                    if ($pp === '') {
+                        continue;
+                    }
+                    $name = trim((string) ($row['name'] ?? ''));
+                    $labels[] = $name !== '' && $name !== $pp ? ($pp . ' · ' . $name) : $pp;
+                }
+            }
+        } catch (\Throwable) {
+        }
+        return [
+            'pp_active' => $labels !== [],
+            'pp_label' => $labels === [] ? '' : implode(' · ', array_slice($labels, 0, 4))
+                . (count($labels) > 4 ? ' +' . (count($labels) - 4) : ''),
         ];
     }
 

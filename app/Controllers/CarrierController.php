@@ -10,6 +10,7 @@ use Ownswitch\Integrations\OpenSIPS\OpensipsProvisioner;
 use Ownswitch\Repositories\BaseRepository;
 use Ownswitch\Repositories\CarrierRepository;
 use Ownswitch\Services\Billing\CarrierBalanceService;
+use Ownswitch\Services\Dial\CallLimitService;
 use Ownswitch\Services\Routing\OpensipsRoutingSync;
 use Ownswitch\Services\Sip\SipOptionsProbe;
 use Ownswitch\Services\Dnc\DncService;
@@ -716,7 +717,8 @@ final class CarrierController extends CrudController
             // `qualify` is a MySQL reserved word — must be quoted.
             $st = $pdo->prepare(
                 "SELECT id, name, host, port, transport, status, auth_mode, auth_username,
-                        max_channels, max_cps, `qualify`, rate_cap, add_prefix, remove_prefix
+                        max_channels, max_cps, `qualify`, rate_cap, rate_cap_type,
+                        add_prefix, remove_prefix
                  FROM carrier_trunks WHERE carrier_id = ? ORDER BY name ASC LIMIT 200"
             );
             $st->execute([$cid]);
@@ -785,7 +787,38 @@ final class CarrierController extends CrudController
         } catch (\Throwable) {
         }
 
+        // Per-trunk live concurrent / CPS for Auth table + header aggregates.
+        try {
+            $limits = new CallLimitService($pdo);
+            foreach ($trunks as &$tr) {
+                $tid = (int) ($tr['id'] ?? 0);
+                $snap = $tid > 0
+                    ? $limits->snapshotTrunk($tid)
+                    : [
+                        'using' => 0,
+                        'cps' => 0,
+                        'unlimited_channels' => ((int) ($tr['max_channels'] ?? 0)) < 0,
+                        'unlimited_cps' => ((int) ($tr['max_cps'] ?? 0)) < 0,
+                    ];
+                $tr['_live_cc'] = (int) ($snap['using'] ?? 0);
+                $tr['_live_cps'] = (int) ($snap['cps'] ?? 0);
+                $tr['_unlimited_cc'] = !empty($snap['unlimited_channels']);
+                $tr['_unlimited_cps'] = !empty($snap['unlimited_cps']);
+            }
+            unset($tr);
+        } catch (\Throwable $e) {
+            error_log('[ownswitch] provider trunk limits: ' . $e->getMessage());
+            foreach ($trunks as &$tr) {
+                $tr['_live_cc'] = 0;
+                $tr['_live_cps'] = 0;
+                $tr['_unlimited_cc'] = ((int) ($tr['max_channels'] ?? 0)) < 0;
+                $tr['_unlimited_cps'] = ((int) ($tr['max_cps'] ?? 0)) < 0;
+            }
+            unset($tr);
+        }
+
         $capSummary = $this->providerCapPrefixSummary($trunks);
+        $limitSummary = $this->providerLimitSummary($trunks);
 
         $cdrs = [];
         try {
@@ -851,6 +884,12 @@ final class CarrierController extends CrudController
             'providerCapLabel' => $capSummary['cap_label'],
             'providerAddPrefix' => $capSummary['add_prefix'],
             'providerAddPrefixLabel' => $capSummary['add_prefix_label'],
+            'providerCcUsing' => $limitSummary['cc_using'],
+            'providerCcAllowed' => $limitSummary['cc_allowed'],
+            'providerCcUnlimited' => $limitSummary['cc_unlimited'],
+            'providerCpsUsing' => $limitSummary['cps_using'],
+            'providerCpsAllowed' => $limitSummary['cps_allowed'],
+            'providerCpsUnlimited' => $limitSummary['cps_unlimited'],
         ];
     }
 
@@ -871,7 +910,10 @@ final class CarrierController extends CrudController
             $cap = trim((string) ($tr['rate_cap'] ?? ''));
             if ($cap !== '' && is_numeric($cap) && (float) $cap > 0) {
                 $name = (string) ($tr['name'] ?? 'trunk');
-                $caps[] = $name . ' @ ' . rtrim(rtrim(number_format((float) $cap, 8, '.', ''), '0'), '.');
+                $fmt = rtrim(rtrim(number_format((float) $cap, 8, '.', ''), '0'), '.');
+                $type = strtolower(trim((string) ($tr['rate_cap_type'] ?? '')));
+                $typeLbl = $type === 'inter' ? 'Inter' : ($type === 'intra' ? 'Intra' : '');
+                $caps[] = $name . ' @ ' . $fmt . ($typeLbl !== '' ? ' ' . $typeLbl : '');
             }
             $ap = trim((string) ($tr['add_prefix'] ?? ''));
             if ($ap !== '') {
@@ -886,6 +928,58 @@ final class CarrierController extends CrudController
             'add_prefix' => $prefixes !== [],
             'add_prefix_label' => $prefixes === [] ? '' : implode(' · ', array_slice($prefixes, 0, 3))
                 . (count($prefixes) > 3 ? ' +' . (count($prefixes) - 3) : ''),
+        ];
+    }
+
+    /**
+     * Header Concurrent/CPS: live sum across trunks; allowed = sum of channel limits
+     * (∞ if any unlimited) and highest CPS limit (∞ if any unlimited).
+     *
+     * @param list<array<string,mixed>> $trunks
+     * @return array{
+     *   cc_using:int,cc_allowed:int,cc_unlimited:bool,
+     *   cps_using:int,cps_allowed:int,cps_unlimited:bool
+     * }
+     */
+    private function providerLimitSummary(array $trunks): array
+    {
+        $ccUsing = 0;
+        $ccAllowed = 0;
+        $ccUnlimited = false;
+        $cpsUsing = 0;
+        $cpsAllowed = 0;
+        $cpsUnlimited = false;
+        foreach ($trunks as $tr) {
+            if (($tr['status'] ?? '') !== 'active') {
+                continue;
+            }
+            $ccUsing += (int) ($tr['_live_cc'] ?? 0);
+            $cpsUsing += (int) ($tr['_live_cps'] ?? 0);
+            $ch = (int) ($tr['max_channels'] ?? 0);
+            if ($ch < 0 || !empty($tr['_unlimited_cc'])) {
+                $ccUnlimited = true;
+            } else {
+                $ccAllowed += $ch;
+            }
+            $cps = (int) ($tr['max_cps'] ?? 0);
+            if ($cps < 0 || !empty($tr['_unlimited_cps'])) {
+                $cpsUnlimited = true;
+            } elseif ($cps === 0) {
+                $cps = 1;
+                if ($cps > $cpsAllowed) {
+                    $cpsAllowed = $cps;
+                }
+            } elseif ($cps > $cpsAllowed) {
+                $cpsAllowed = $cps;
+            }
+        }
+        return [
+            'cc_using' => $ccUsing,
+            'cc_allowed' => $ccAllowed,
+            'cc_unlimited' => $ccUnlimited,
+            'cps_using' => $cpsUsing,
+            'cps_allowed' => $cpsAllowed,
+            'cps_unlimited' => $cpsUnlimited,
         ];
     }
 

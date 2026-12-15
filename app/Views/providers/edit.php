@@ -16,6 +16,8 @@
  * @var int $providerLiveCalls
  * @var bool $providerCapActive @var string $providerCapLabel
  * @var bool $providerAddPrefix @var string $providerAddPrefixLabel
+ * @var int $providerCcUsing @var int $providerCcAllowed @var bool $providerCcUnlimited
+ * @var int $providerCpsUsing @var int $providerCpsAllowed @var bool $providerCpsUnlimited
  */
 $action = $base . '/' . (int) $existing['id'];
 $canWrite = $canWrite ?? true;
@@ -37,8 +39,19 @@ $capActive = !empty($providerCapActive);
 $capLabel = trim((string) ($providerCapLabel ?? ''));
 $addPrefixOn = !empty($providerAddPrefix);
 $addPrefixLabel = trim((string) ($providerAddPrefixLabel ?? ''));
+$ccUsing = (int) ($providerCcUsing ?? $liveCalls);
+$ccAllowed = (int) ($providerCcAllowed ?? 0);
+$ccUnlimited = !empty($providerCcUnlimited);
+$cpsUsing = (int) ($providerCpsUsing ?? 0);
+$cpsAllowed = (int) ($providerCpsAllowed ?? 0);
+$cpsUnlimited = !empty($providerCpsUnlimited);
 $pid = (int) $existing['id'];
 $returnTo = '/providers/' . $pid . '/edit';
+
+$fmtLimit = static function (int $using, int $max, bool $unlimited): string {
+    $right = ($unlimited || $max < 0) ? '∞' : (string) $max;
+    return $using . '/' . $right;
+};
 
 $ipTrunks = [];
 $authTrunks = [];
@@ -107,7 +120,9 @@ $capCell = static function (array $tr): string {
         return '<span class="text-muted">—</span>';
     }
     $fmt = rtrim(rtrim(number_format((float) $cap, 8, '.', ''), '0'), '.');
-    return '<span class="badge text-bg-warning text-dark" title="Trunk CAP active">CAP ' . e($fmt) . '</span>';
+    $type = strtolower(trim((string) ($tr['rate_cap_type'] ?? '')));
+    $typeLbl = $type === 'inter' ? ' Inter' : ($type === 'intra' ? ' Intra' : '');
+    return '<span class="badge text-bg-warning text-dark" title="Trunk CAP active">CAP ' . e($fmt) . e($typeLbl) . '</span>';
 };
 ?>
 <div class="os-cx" data-os-cx-provider data-os-cx-initial-tab="<?= e($initialTab) ?>">
@@ -117,11 +132,16 @@ $capCell = static function (array $tr): string {
             <div class="os-cx-pills">
                 <span class="os-cx-pill os-cx-pill--<?= e($statusClass) ?>">Status: <?= e($statusLabel) ?></span>
                 <span class="os-cx-pill os-cx-pill--balance"><?= e($fmtMoney($balance, $currency)) ?></span>
-                <span class="os-cx-pill os-cx-pill--cc" title="Trunks under this provider">
+                <span class="os-cx-pill os-cx-pill--muted" title="Trunks under this provider">
                     Trunks: <strong><?= e((string) count($trunks)) ?></strong>
                 </span>
-                <span class="os-cx-pill os-cx-pill--cps" title="Live dialogs on this provider’s trunks">
-                    Live calls: <strong><?= e((string) $liveCalls) ?></strong>
+                <span class="os-cx-pill os-cx-pill--cc" title="Live concurrent across trunks / sum of channel limits (∞ if any unlimited)">
+                    Concurrent: <strong><?= e((string) $ccUsing) ?></strong>
+                    / <?= $ccUnlimited ? '∞' : e((string) $ccAllowed) ?>
+                </span>
+                <span class="os-cx-pill os-cx-pill--cps" title="Live CPS across trunks / highest trunk CPS limit">
+                    CPS: <strong><?= e((string) $cpsUsing) ?></strong>
+                    / <?= $cpsUnlimited ? '∞' : e((string) $cpsAllowed) ?>
                 </span>
                 <?php if ($capActive): ?>
                     <span class="os-cx-pill os-cx-pill--warn" title="<?= e($capLabel) ?>">CAP: on<?= $capLabel !== '' ? ' · ' . e($capLabel) : '' ?></span>
@@ -129,9 +149,9 @@ $capCell = static function (array $tr): string {
                     <span class="os-cx-pill os-cx-pill--muted" title="No active trunk CAP">CAP: off</span>
                 <?php endif; ?>
                 <?php if ($addPrefixOn): ?>
-                    <span class="os-cx-pill os-cx-pill--warn" title="<?= e($addPrefixLabel) ?>">Add prefix: <?= e($addPrefixLabel) ?></span>
+                    <span class="os-cx-pill os-cx-pill--warn" title="<?= e($addPrefixLabel) ?>">Prefix: <?= e($addPrefixLabel) ?></span>
                 <?php else: ?>
-                    <span class="os-cx-pill os-cx-pill--muted" title="No trunk add-prefix">Add prefix: none</span>
+                    <span class="os-cx-pill os-cx-pill--muted" title="No trunk add-prefix">Prefix: none</span>
                 <?php endif; ?>
             </div>
         </div>
@@ -215,20 +235,23 @@ $capCell = static function (array $tr): string {
                         <div class="os-cx-card-body p-0">
                             <div class="table-responsive">
                                 <table class="table table-sm os-cx-table mb-0">
-                                    <thead><tr><th>Name</th><th>Host / IP</th><th>Port</th><th>Channels</th><th>CAP</th><th>Add prefix</th><th>Live</th><th>Status</th><th></th></tr></thead>
+                                    <thead><tr><th>Name</th><th>Host / IP</th><th>Port</th><th class="os-num" title="Live concurrent / channel limit">CC</th><th class="os-num" title="Live CPS / CPS limit">CPS</th><th>CAP</th><th>Prefix</th><th>Live</th><th>Status</th><th></th></tr></thead>
                                     <tbody>
                                     <?php if ($ipTrunks === []): ?>
-                                        <tr><td colspan="9" class="text-muted text-center py-4">No IP peer trunks for this provider</td></tr>
+                                        <tr><td colspan="10" class="text-muted text-center py-4">No IP peer trunks for this provider</td></tr>
                                     <?php else: foreach ($ipTrunks as $tr):
                                         $tid = (int) ($tr['id'] ?? 0);
                                         $editUrl = url('/trunks/' . $tid . '/edit?' . http_build_query(['return_to' => $returnTo . '?tab=auth']));
                                         $ap = trim((string) ($tr['add_prefix'] ?? ''));
+                                        $ccLbl = $fmtLimit((int) ($tr['_live_cc'] ?? 0), (int) ($tr['max_channels'] ?? 0), !empty($tr['_unlimited_cc']));
+                                        $cpsLbl = $fmtLimit((int) ($tr['_live_cps'] ?? 0), (int) ($tr['max_cps'] ?? 0), !empty($tr['_unlimited_cps']));
                                         ?>
                                         <tr>
                                             <td><a href="<?= e($editUrl) ?>"><?= e((string) ($tr['name'] ?? '')) ?></a></td>
                                             <td class="os-mono small"><?= e((string) ($tr['host'] ?? '')) ?></td>
                                             <td><?= e((string) ($tr['port'] ?? '')) ?></td>
-                                            <td><?= e((string) ($tr['max_channels'] ?? '')) ?></td>
+                                            <td class="os-num os-mono os-cx-limit" title="Concurrent live / max"><?= e($ccLbl) ?></td>
+                                            <td class="os-num os-mono os-cx-limit" title="CPS live / max"><?= e($cpsLbl) ?></td>
                                             <td><?= $capCell($tr) ?></td>
                                             <td class="os-mono small"><?= $ap !== '' ? e($ap) : '<span class="text-muted">—</span>' ?></td>
                                             <td><?= $presenceHtml($tr) ?></td>
@@ -241,7 +264,7 @@ $capCell = static function (array $tr): string {
                                     </tbody>
                                 </table>
                             </div>
-                            <div class="os-cx-table-foot">Total Rows: <?= count($ipTrunks) ?> · IP peer = vendor allowlists this switch</div>
+                            <div class="os-cx-table-foot">Total Rows: <?= count($ipTrunks) ?> · CC/CPS = live / limit · CAP &amp; Prefix per trunk</div>
                         </div>
                     </div>
                     <div class="os-cx-card">
@@ -260,21 +283,25 @@ $capCell = static function (array $tr): string {
                         <div class="os-cx-card-body p-0">
                             <div class="table-responsive">
                                 <table class="table table-sm os-cx-table mb-0">
-                                    <thead><tr><th>Name</th><th>Auth</th><th>Username</th><th>Host</th><th>CAP</th><th>Add prefix</th><th>Live</th><th>Status</th><th></th></tr></thead>
+                                    <thead><tr><th>Name</th><th>Auth</th><th>Username</th><th>Host</th><th class="os-num" title="Live concurrent / channel limit">CC</th><th class="os-num" title="Live CPS / CPS limit">CPS</th><th>CAP</th><th>Prefix</th><th>Live</th><th>Status</th><th></th></tr></thead>
                                     <tbody>
                                     <?php if ($authTrunks === []): ?>
-                                        <tr><td colspan="9" class="text-muted text-center py-4">No username/password trunks for this provider</td></tr>
+                                        <tr><td colspan="11" class="text-muted text-center py-4">No username/password trunks for this provider</td></tr>
                                     <?php else: foreach ($authTrunks as $tr):
                                         $tid = (int) ($tr['id'] ?? 0);
                                         $editUrl = url('/trunks/' . $tid . '/edit?' . http_build_query(['return_to' => $returnTo . '?tab=auth']));
                                         $mode = (string) ($tr['auth_mode'] ?? '');
                                         $ap = trim((string) ($tr['add_prefix'] ?? ''));
+                                        $ccLbl = $fmtLimit((int) ($tr['_live_cc'] ?? 0), (int) ($tr['max_channels'] ?? 0), !empty($tr['_unlimited_cc']));
+                                        $cpsLbl = $fmtLimit((int) ($tr['_live_cps'] ?? 0), (int) ($tr['max_cps'] ?? 0), !empty($tr['_unlimited_cps']));
                                         ?>
                                         <tr>
                                             <td><a href="<?= e($editUrl) ?>"><?= e((string) ($tr['name'] ?? '')) ?></a></td>
                                             <td><span class="os-cx-chip"><?= e($authModeLabel($mode)) ?></span></td>
                                             <td class="os-mono"><?= e((string) ($tr['auth_username'] ?? '—')) ?></td>
                                             <td class="os-mono small"><?= e((string) ($tr['host'] ?? '')) ?></td>
+                                            <td class="os-num os-mono os-cx-limit" title="Concurrent live / max"><?= e($ccLbl) ?></td>
+                                            <td class="os-num os-mono os-cx-limit" title="CPS live / max"><?= e($cpsLbl) ?></td>
                                             <td><?= $capCell($tr) ?></td>
                                             <td class="os-mono small"><?= $ap !== '' ? e($ap) : '<span class="text-muted">—</span>' ?></td>
                                             <td><?= $presenceHtml($tr) ?></td>
@@ -287,7 +314,7 @@ $capCell = static function (array $tr): string {
                                     </tbody>
                                 </table>
                             </div>
-                            <div class="os-cx-table-foot">Total Rows: <?= count($authTrunks) ?> · REGISTER / Invite digest</div>
+                            <div class="os-cx-table-foot">Total Rows: <?= count($authTrunks) ?> · CC/CPS = live / limit · CAP &amp; Prefix per trunk</div>
                         </div>
                     </div>
                 </div>
