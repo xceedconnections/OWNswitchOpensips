@@ -17,7 +17,7 @@ final class CdrSearchService
 {
     public const SORTABLE = ['id', 'setup_at', 'duration_actual', 'customer_charge', 'carrier_cost', 'disposition', 'dst_normalized', 'src', 'customer_id'];
     /** Classic ACC dispositions stored on cdrs.disposition. */
-    public const DISPOSITIONS = ['ANSWERED', 'NO_ANSWER', 'BUSY', 'FAILED', 'CANCELLED'];
+    public const DISPOSITIONS = ['ANSWERED', 'NO_ANSWER', 'BUSY', 'FAILED', 'CANCELLED', 'SUSPENDED'];
     /**
      * CDR filter dropdown: classic dispositions + wallet/CAP/CLI result codes.
      * Specials filter on failure_reason (Result column), not disposition alone.
@@ -30,6 +30,7 @@ final class CdrSearchService
         'BUSY' => 'BUSY',
         'FAILED' => 'FAILED',
         'CANCELLED' => 'CANCELLED',
+        'SUSPENDED' => 'Suspended',
         'N-B' => 'No Balance',
         'R-R' => 'Reserve Restricted',
         'UCAP' => 'User CAP',

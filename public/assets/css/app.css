@@ -3764,7 +3764,96 @@ html[data-theme="dark"] .os-user-stats-calls .os-table thead th {
 }
 .os-cx-pill--ok { background: var(--os-ok-bg); color: #047857; }
 .os-cx-pill--warn { background: var(--os-warn-bg); color: #b45309; }
+.os-cx-pill--danger { background: var(--os-danger-bg); color: #b91c1c; border-color: color-mix(in srgb, var(--os-danger) 35%, transparent); }
 .os-cx-pill--muted { background: var(--os-chip-bg); color: var(--os-muted); }
+
+/* Customer portal: Suspended (red theme + header banner) */
+body.os-account-suspended {
+  --os-accent: #dc2626;
+  --os-accent-dark: #b91c1c;
+}
+body.os-account-suspended .os-header,
+body.os-account-suspended .os-sidebar {
+  border-color: color-mix(in srgb, var(--os-danger) 35%, transparent);
+}
+body.os-account-suspended .os-main-top {
+  background: linear-gradient(180deg, var(--os-danger-bg) 0, transparent 9rem);
+}
+.os-account-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: .75rem;
+  padding: .85rem 1rem;
+  border-radius: .65rem;
+  margin-bottom: 1rem;
+  font-size: .95rem;
+  line-height: 1.35;
+}
+.os-account-banner i { font-size: 1.25rem; margin-top: .1rem; }
+.os-account-banner--suspended {
+  background: var(--os-danger-bg);
+  color: #991b1b;
+  border: 1px solid color-mix(in srgb, var(--os-danger) 40%, transparent);
+  box-shadow: 0 8px 24px rgba(220, 38, 38, .12);
+}
+html[data-theme="dark"] .os-account-banner--suspended {
+  color: #fecaca;
+  border-color: rgba(248, 113, 113, .4);
+}
+
+/* Customer portal: Closed — full lockout modal */
+body.os-account-closed .os-sidebar,
+body.os-account-closed .os-header,
+body.os-account-closed .os-main-top,
+body.os-account-closed .os-footer,
+body.os-account-closed .os-audio-dock,
+body.os-account-closed .os-sidebar-backdrop {
+  filter: blur(2px);
+  pointer-events: none;
+  user-select: none;
+}
+.os-account-closed-lock {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.5rem;
+  background: rgba(15, 23, 42, .72);
+  backdrop-filter: blur(6px);
+  pointer-events: auto;
+}
+.os-account-closed-card {
+  width: min(28rem, 100%);
+  text-align: center;
+  padding: 2rem 1.75rem 1.75rem;
+  border-radius: 1rem;
+  background: linear-gradient(165deg, #7f1d1d, #450a0a 70%);
+  color: #fff;
+  border: 1px solid rgba(254, 202, 202, .35);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, .45);
+}
+.os-account-closed-icon {
+  width: 3.25rem;
+  height: 3.25rem;
+  margin: 0 auto 1rem;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  background: rgba(255, 255, 255, .12);
+  font-size: 1.4rem;
+}
+.os-account-closed-card h2 {
+  font-size: 1.35rem;
+  font-weight: 700;
+  margin: 0 0 .65rem;
+}
+.os-account-closed-card p {
+  margin: 0;
+  opacity: .92;
+  line-height: 1.45;
+}
 .os-cx-pill--balance {
   background: var(--os-teal);
   color: #fff;

@@ -158,9 +158,24 @@ final class CapBlockNote
         return self::isTrunk($reason) || self::isUser($reason);
     }
 
-    /** CDR RESULT + SIP-code column: N-B / R-R / UCAP / TCAP. */
+    public static function isSuspended(string $reason): bool
+    {
+        $r = strtolower(trim($reason));
+        if ($r === '') {
+            return false;
+        }
+        return str_contains($r, 'account suspended')
+            || $r === 'suspended'
+            || $r === 'susp'
+            || str_starts_with($r, '403 account suspended');
+    }
+
+    /** CDR RESULT + SIP-code column: N-B / R-R / UCAP / TCAP / SUSP. */
     public static function code(string $reason): ?string
     {
+        if (self::isSuspended($reason)) {
+            return 'SUSP';
+        }
         if (self::isReserveRestricted($reason)) {
             return 'R-R';
         }
@@ -192,6 +207,9 @@ final class CapBlockNote
         }
         if ($code === 'R-R') {
             return 'Reserve Restricted';
+        }
+        if ($code === 'SUSP') {
+            return 'Suspended';
         }
         return $code ?? '';
     }

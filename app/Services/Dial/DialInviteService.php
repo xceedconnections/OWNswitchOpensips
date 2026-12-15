@@ -72,7 +72,11 @@ final class DialInviteService
 
         $fields = array_merge($fields, $this->profileFields($acct));
         if (($fields['allow'] ?? '1') === '0') {
-            return ['ok' => false, 'deny' => 'payment_required', 'fields' => $fields];
+            $acctDeny = \Ownswitch\Support\CustomerAccountStatus::dialDeny(
+                (string) ($acct['customer_status'] ?? '')
+            );
+            // Suspended / Closed are not wallet failures — distinct DENY for CDR / SIP reply.
+            return ['ok' => false, 'deny' => $acctDeny ?? 'payment_required', 'fields' => $fields];
         }
 
         $customerId = (int) ($acct['customer_id'] ?? 0);
@@ -282,10 +286,9 @@ final class DialInviteService
      */
     private function profileFields(array $acct): array
     {
-        $allow = 1;
-        if (($acct['customer_status'] ?? '') !== '' && ($acct['customer_status'] ?? '') !== 'active') {
-            $allow = 0;
-        }
+        $allow = \Ownswitch\Support\CustomerAccountStatus::allowsDialing(
+            (string) ($acct['customer_status'] ?? '')
+        ) ? 1 : 0;
         $mode = strtolower(trim((string) ($acct['caller_id_mode'] ?? '')));
         $cid = trim((string) ($acct['caller_id'] ?? ''));
         if ($mode === '' || $mode === 'auto') {

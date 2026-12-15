@@ -230,10 +230,9 @@ function diald_build_handler(): callable
                 DialHotCache::set($cacheKey, $out, 15);
                 return [$out, 1];
             }
-            $allow = 1;
-            if (($row['customer_status'] ?? '') !== '' && ($row['customer_status'] ?? '') !== 'active') {
-                $allow = 0;
-            }
+            $allow = \Ownswitch\Support\CustomerAccountStatus::allowsDialing(
+                (string) ($row['customer_status'] ?? '')
+            ) ? 1 : 0;
             $dncid = max(0, (int) ($row['dnc_group_id'] ?? 0));
             $mode = strtolower(trim((string) ($row['caller_id_mode'] ?? '')));
             $cid = trim((string) ($row['caller_id'] ?? ''));

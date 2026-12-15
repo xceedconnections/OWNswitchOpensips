@@ -18,14 +18,11 @@ $action = $base . '/' . (int) $existing['id'];
 $canWrite = $canWrite ?? true;
 $viewOnly = !$canWrite;
 $userName = (string) ($existing['name'] ?? $values['name'] ?? 'User');
-$status = (string) ($values['status'] ?? $existing['status'] ?? 'active');
-$statusLabel = match ($status) {
-    'active' => 'Active',
-    'suspended' => 'Inactive',
-    'closed' => 'Closed',
-    default => ucfirst($status),
-};
-$statusClass = $status === 'active' ? 'ok' : ($status === 'suspended' ? 'warn' : 'muted');
+$status = \Ownswitch\Support\CustomerAccountStatus::normalize(
+    (string) ($values['status'] ?? $existing['status'] ?? 'active')
+);
+$statusLabel = \Ownswitch\Support\CustomerAccountStatus::label($status);
+$statusClass = $status === 'active' ? 'ok' : ($status === 'suspended' ? 'danger' : 'muted');
 $currency = (string) ($customerCurrency ?? $existing['currency'] ?? 'USD');
 $balance = (string) ($customerBalance ?? '0');
 $reserved = (string) ($customerReserved ?? '0');

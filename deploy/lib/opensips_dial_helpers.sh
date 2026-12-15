@@ -50,6 +50,19 @@ if [[ -z "${OPENSIPS_PREPARE_DIAL_ROUTE:-}" ]]; then
 	$var(prep_out) = NULL;
 	$avp(os_rplan) = 0;
 	if (!exec("@@DIAL_INVITE_EXEC@@ $var(prep_user) $rU", , $var(prep_out))) {
+		if ($var(prep_out) =~ "account_closed") {
+			# Closed: reject with no ACC / no portal CDR
+			xlog("L_WARN", "Account Closed user=$var(prep_user) out=$var(prep_out)\n");
+			send_reply(403, "Account Closed");
+			exit;
+		}
+		if ($var(prep_out) =~ "account_suspended") {
+			xlog("L_WARN", "Account Suspended user=$var(prep_user) out=$var(prep_out)\n");
+			$acc_extra(talk) = 0;
+			acc_db_request("403 Account Suspended", "acc");
+			send_reply(403, "Account Suspended");
+			exit;
+		}
 		if ($var(prep_out) =~ "reserve_restricted") {
 			xlog("L_WARN", "Reserve Restricted user=$var(prep_user) out=$var(prep_out)\n");
 			$acc_extra(talk) = 0;
@@ -86,6 +99,18 @@ if [[ -z "${OPENSIPS_PREPARE_DIAL_ROUTE:-}" ]]; then
 	}
 	# Some exec builds ignore exit codes — never treat DENY* as a successful prepare.
 	if ($var(prep_out) != NULL && $(var(prep_out){s.len}) >= 4 && $var(prep_out) =~ "^DENY") {
+		if ($var(prep_out) =~ "account_closed") {
+			xlog("L_WARN", "Account Closed user=$var(prep_user) out=$var(prep_out)\n");
+			send_reply(403, "Account Closed");
+			exit;
+		}
+		if ($var(prep_out) =~ "account_suspended") {
+			xlog("L_WARN", "Account Suspended user=$var(prep_user) out=$var(prep_out)\n");
+			$acc_extra(talk) = 0;
+			acc_db_request("403 Account Suspended", "acc");
+			send_reply(403, "Account Suspended");
+			exit;
+		}
 		if ($var(prep_out) =~ "reserve_restricted") {
 			xlog("L_WARN", "Reserve Restricted user=$var(prep_user) out=$var(prep_out)\n");
 			$acc_extra(talk) = 0;

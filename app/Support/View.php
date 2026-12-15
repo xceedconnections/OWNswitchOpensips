@@ -24,6 +24,18 @@ final class View
         } catch (\Throwable) {
             $killSwitch = false;
         }
+        $customerAccountStatus = null;
+        if (is_array($user) && in_array($role, ['customer_owner', 'customer_tech'], true) && !empty($user['customer_id'])) {
+            try {
+                $st = App::db()->prepare('SELECT status FROM customers WHERE id = ? LIMIT 1');
+                $st->execute([(int) $user['customer_id']]);
+                $customerAccountStatus = \Ownswitch\Support\CustomerAccountStatus::normalize(
+                    (string) ($st->fetchColumn() ?: 'active')
+                );
+            } catch (\Throwable) {
+                $customerAccountStatus = 'active';
+            }
+        }
         $menuUser = is_array($user) ? $user : null;
         return self::capture($layout, $data + [
             'content' => $content,
@@ -31,6 +43,7 @@ final class View
             'menu'    => Menu::for($role, $menuUser),
             'menuSearch' => Menu::searchIndex($role, $menuUser),
             'killSwitch' => $killSwitch,
+            'customerAccountStatus' => $customerAccountStatus,
         ] + ['title' => 'ON Switch']);
     }
 

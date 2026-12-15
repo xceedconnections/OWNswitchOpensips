@@ -102,7 +102,19 @@ if ($user && in_array($user['role'] ?? '', ['customer_owner', 'customer_tech'], 
     })();
     </script>
 </head>
-<body class="os-body<?= $user ? ' os-app' : ' os-auth-body' ?>">
+<?php
+$customerAccountStatus = isset($customerAccountStatus) ? (string) $customerAccountStatus : null;
+$isCustomerSuspended = $customerAccountStatus === 'suspended';
+$isCustomerClosed = $customerAccountStatus === 'closed';
+$bodyExtra = '';
+if ($user && $isCustomerSuspended) {
+    $bodyExtra .= ' os-account-suspended';
+}
+if ($user && $isCustomerClosed) {
+    $bodyExtra .= ' os-account-closed';
+}
+?>
+<body class="os-body<?= $user ? ' os-app' : ' os-auth-body' ?><?= e($bodyExtra) ?>">
 <?php if ($user):
     $sideIcons = [
         'Clients' => 'bi-people',
@@ -347,14 +359,38 @@ if ($user && in_array($user['role'] ?? '', ['customer_owner', 'customer_tech'], 
             <?php endif; ?>
         </div>
     <?php endif; ?>
+    <?php if ($isCustomerSuspended): ?>
+        <div class="os-account-banner os-account-banner--suspended" role="alert">
+            <i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i>
+            <div>
+                <strong>Your account is suspended.</strong>
+                Please contact support.
+            </div>
+        </div>
+    <?php endif; ?>
     <?php foreach ($flashes as $f): ?>
         <div class="alert alert-<?= e(in_array($f['type'], ['success', 'danger', 'warning', 'info'], true) ? $f['type'] : 'info') ?> alert-dismissible fade show" role="alert">
             <?= e($f['message']) ?>
             <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
         </div>
     <?php endforeach; ?>
-    <?= $content ?>
+    <?php if (!$isCustomerClosed): ?>
+        <?= $content ?>
+    <?php endif; ?>
 </main>
+<?php if ($isCustomerClosed): ?>
+<div class="os-account-closed-lock" role="dialog" aria-modal="true" aria-labelledby="os-account-closed-title">
+    <div class="os-account-closed-card">
+        <div class="os-account-closed-icon" aria-hidden="true"><i class="bi bi-lock-fill"></i></div>
+        <h2 id="os-account-closed-title">Account is Closed</h2>
+        <p>Your account is Closed, please contact our support team.</p>
+        <form method="post" action="<?= e(url('/logout')) ?>" class="mt-3 mb-0">
+            <?= csrf_field() ?>
+            <button type="submit" class="btn btn-outline-light btn-sm">Sign out</button>
+        </form>
+    </div>
+</div>
+<?php endif; ?>
 <footer class="os-footer">
     <div class="os-footer-inner">
         <span class="os-footer-brand"><?= e($footerBrand) ?></span>

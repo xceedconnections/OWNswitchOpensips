@@ -264,7 +264,14 @@ final class OpensipsAccImporter
         $talk = $talkMs > 0 ? \Ownswitch\Services\Billing\RatingService::connectedSecondsFromMs($talkMs) : 0;
 
         $disposition = 'FAILED';
-        if ($table === 'missed_calls') {
+        $isSuspended = \Ownswitch\Support\CapBlockNote::isSuspended($reason)
+            || ($code === 403 && str_contains(strtolower($reason), 'account suspended'));
+        if ($isSuspended) {
+            $disposition = 'SUSPENDED';
+            if ($reason === '' || !\Ownswitch\Support\CapBlockNote::isSuspended($reason)) {
+                $reason = 'Account Suspended';
+            }
+        } elseif ($table === 'missed_calls') {
             $disposition = $code === 486 ? 'BUSY' : ($code === 487 ? 'CANCELLED' : 'NO_ANSWER');
             if ($code >= 500 || $code === 404 || $code === 403 || $code === 503) {
                 $disposition = 'FAILED';

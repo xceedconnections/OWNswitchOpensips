@@ -75,7 +75,17 @@ final class CustomerController extends CrudController
         }
         array_push($f,
             ['name' => 'billing_mode', 'label' => 'Type paid', 'type' => 'select', 'required' => true, 'options' => ['prepaid' => 'Prepaid', 'postpaid' => 'Postpaid'], 'list' => true, 'default' => 'prepaid', 'section' => 'Billing'],
-            ['name' => 'status', 'label' => 'Active', 'type' => 'select', 'required' => true, 'options' => ['active' => 'Active', 'suspended' => 'Inactive', 'closed' => 'Closed'], 'list' => true, 'default' => 'active', 'section' => 'Billing'],
+            [
+                'name' => 'status',
+                'label' => 'Status',
+                'type' => 'select',
+                'required' => true,
+                'options' => \Ownswitch\Support\CustomerAccountStatus::options(),
+                'list' => true,
+                'default' => 'active',
+                'help' => 'Active = normal dialing. Suspended = reject calls, CDR disposition Suspended. Closed = reject calls with no CDR; portal shows closed lockout.',
+                'section' => 'Billing',
+            ],
             ['name' => 'balance', 'label' => 'Balance', 'type' => 'number', 'list' => true, 'list_only' => true, 'section' => 'Billing'],
             ['name' => 'credit_limit', 'label' => 'Credit limit', 'type' => 'number', 'default' => '0', 'help' => 'Extra spend after balance hits 0 (prepaid and postpaid). Example: balance 100 + limit 10 allows calls until -10.', 'section' => 'Billing'],
             ['name' => 'reserve_balance', 'label' => 'Reserve balance', 'type' => 'number', 'default' => '0', 'list' => true, 'help' => 'Always held back for loss protection. New calls need balance above this amount (e.g. reserve 10 → can dial while balance is above 10). Running calls keep going and may use the reserve (balance can go below it or negative).', 'section' => 'Billing'],
@@ -664,6 +674,9 @@ final class CustomerController extends CrudController
             $data['recording_enabled'] = $data['recording_enabled'] ?? 0;
         }
         $data['is_demo'] = $existing['is_demo'] ?? 0;
+        $data['status'] = \Ownswitch\Support\CustomerAccountStatus::normalize(
+            (string) ($data['status'] ?? ($existing['status'] ?? 'active'))
+        );
         // Trunk groups belong on SIP users (override tariff), not on the account.
         if ($existing === null) {
             $data['routing_plan_id'] = null;
@@ -741,7 +754,8 @@ final class CustomerController extends CrudController
             return null;
         }
 
-        $sipStatus = $customerStatus === 'active' ? 'active' : 'disabled';
+        // Keep SIP peer Active — customer Suspended/Closed blocks dialing in prepare (CDR rules).
+        $sipStatus = 'active';
         $codecs = SipCodecs::defaultStorage($this->db());
 
         // Minimum Dynamic SIP peer — backtick `qualify` (MySQL reserved). Other NOT NULL cols use table defaults.

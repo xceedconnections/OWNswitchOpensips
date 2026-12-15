@@ -25,7 +25,7 @@ use PDO;
  */
 final class CdrIngestService
 {
-    private const DISPOSITIONS = ['ANSWERED', 'NO_ANSWER', 'BUSY', 'FAILED', 'CANCELLED'];
+    private const DISPOSITIONS = ['ANSWERED', 'NO_ANSWER', 'BUSY', 'FAILED', 'CANCELLED', 'SUSPENDED'];
 
     public function __construct(
         private PDO $pdo,

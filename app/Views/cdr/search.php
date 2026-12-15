@@ -195,10 +195,12 @@ if ($laterCdr && $periodLabel === '') {
             if ($blockCode === null && $sipCode === 402) {
                 $blockCode = \Ownswitch\Support\CapBlockNote::isReserveRestricted($why) ? 'R-R' : 'N-B';
             }
-            if ($blockCode !== null) {
+            if ($disp === 'SUSPENDED' || $blockCode === 'SUSP' || stripos($why, 'Account Suspended') !== false) {
+                $resultText = 'Suspended';
+            } elseif ($blockCode !== null) {
                 $resultText = ($c['result_label'] ?? '') !== ''
                     ? (string) $c['result_label']
-                    : ($blockCode === 'N-B' ? 'No Balance' : ($blockCode === 'R-R' ? 'Reserve Restricted' : $blockCode));
+                    : ($blockCode === 'N-B' ? 'No Balance' : ($blockCode === 'R-R' ? 'Reserve Restricted' : ($blockCode === 'SUSP' ? 'Suspended' : $blockCode)));
             } elseif ($why === 'CLI restricted' || stripos($why, 'CLI restricted') !== false) {
                 $resultText = 'CLI restricted';
             } elseif (stripos($why, 'Congestion') !== false) {
@@ -215,10 +217,10 @@ if ($laterCdr && $periodLabel === '') {
                 'BUSY' => 'warning',
                 'NO_ANSWER' => 'info',
                 'CANCELLED' => 'secondary',
-                'No Balance', 'N-B', 'Reserve Restricted', 'R-R', 'UCAP', 'TCAP', 'U-C', 'T-C', 'CLI restricted', 'Congestion', 'Unrated Destination', 'Account Unavailable' => 'danger',
+                'Suspended', 'No Balance', 'N-B', 'Reserve Restricted', 'R-R', 'UCAP', 'TCAP', 'U-C', 'T-C', 'CLI restricted', 'Congestion', 'Unrated Destination', 'Account Unavailable' => 'danger',
                 default => 'danger',
             };
-            $rowCls = $disp === 'ANSWERED' ? 'os-cdr-row--answered' : (in_array($disp, ['FAILED', 'BUSY', 'NO_ANSWER', 'CANCELLED'], true) ? 'os-cdr-row--failed' : '');
+            $rowCls = $disp === 'ANSWERED' ? 'os-cdr-row--answered' : (in_array($disp, ['FAILED', 'BUSY', 'NO_ANSWER', 'CANCELLED', 'SUSPENDED'], true) ? 'os-cdr-row--failed' : '');
             ?>
             <tr class="<?= e($rowCls) ?>">
                 <?php if ($canDelete): ?>

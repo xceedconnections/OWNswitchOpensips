@@ -165,9 +165,13 @@ final class UserRepository extends BaseRepository
             return ['ok' => false, 'detail' => 'That email is already used by another portal login.'];
         }
 
-        $portalStatus = in_array($status, ['active', 'suspended', 'closed'], true)
-            ? ($status === 'active' ? 'active' : 'disabled')
-            : 'active';
+        // Keep portal login available for Suspended / Closed so the user portal can show
+        // the red banner or closed lockout modal (dialing is blocked separately).
+        $norm = \Ownswitch\Support\CustomerAccountStatus::normalize($status);
+        $portalStatus = 'active';
+        if (!in_array($norm, ['active', 'suspended', 'closed'], true)) {
+            $portalStatus = 'active';
+        }
 
         if ($existing === null) {
             if ($plainPassword === null || $plainPassword === '') {
