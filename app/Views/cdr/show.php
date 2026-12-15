@@ -425,7 +425,9 @@ if ($sipTrace !== '' || $legs !== [] || $showDelayMetrics || $usedCodec || $vend
                     <?php endforeach; ?>
                 </div>
             <?php else: ?>
-                <pre class="os-siptrace-pre os-mono"><?= e($sipTrace) ?></pre>
+                <pre class="os-siptrace-pre os-mono"><?= e(\Ownswitch\Support\SipTracePresenter::friendlyCodecLines(
+                    (string) (($sipTraceView['raw'] ?? '') !== '' ? $sipTraceView['raw'] : $sipTrace)
+                )) ?></pre>
             <?php endif; ?>
         </div>
     <?php endif; ?>
