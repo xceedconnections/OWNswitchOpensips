@@ -72,6 +72,13 @@ $capCell = static function (array $su): string {
 
 $sipIpUsers = [];
 $sipDynamicUsers = [];
+// Header Total CC / CPS from SIP accounts (not customers.max_concurrent_calls).
+$sipCcUsing = 0;
+$sipCcAllowed = 0;
+$sipCcUnlimited = false;
+$sipCpsUsing = 0;
+$sipCpsAllowed = 0;
+$sipCpsUnlimited = false;
 foreach ($sipUsers as $su) {
     $mode = strtolower(trim((string) ($su['connection_mode'] ?? '')));
     if ($mode !== 'ip' && $mode !== 'dynamic') {
@@ -82,6 +89,27 @@ foreach ($sipUsers as $su) {
         $sipIpUsers[] = $su;
     } else {
         $sipDynamicUsers[] = $su;
+    }
+    if (($su['status'] ?? '') !== 'active') {
+        continue;
+    }
+    $sipCcUsing += (int) ($su['_live_cc'] ?? 0);
+    $sipCpsUsing += (int) ($su['_live_cps'] ?? 0);
+    $ch = (int) ($su['max_channels'] ?? 0);
+    if ($ch < 0 || !empty($su['_unlimited_cc'])) {
+        $sipCcUnlimited = true;
+    } else {
+        $sipCcAllowed += $ch;
+    }
+    $cps = (int) ($su['max_cps'] ?? 0);
+    if ($cps < 0 || !empty($su['_unlimited_cps'])) {
+        $sipCpsUnlimited = true;
+    } elseif ($cps === 0) {
+        if (1 > $sipCpsAllowed) {
+            $sipCpsAllowed = 1;
+        }
+    } elseif ($cps > $sipCpsAllowed) {
+        $sipCpsAllowed = $cps;
     }
 }
 
@@ -130,9 +158,13 @@ if ($tabQ !== '' && in_array($tabQ, $tabIds, true)) {
                 <span class="os-cx-pill os-cx-pill--<?= e($statusClass) ?>">Status: <?= e($statusLabel) ?></span>
                 <span class="os-cx-pill os-cx-pill--balance" data-os-cx-balance><?= e($fmtMoney($balance, $currency)) ?></span>
                 <span class="os-cx-pill os-cx-pill--reserve" data-os-cx-reserve>Reserve balance: <?= e($fmtMoney($reserved, $currency)) ?></span>
-                <span class="os-cx-pill os-cx-pill--cc" data-os-cx-cc title="Account live concurrent / customer call limit (all SIPs)">
-                    Account CC: <strong data-os-cx-cc-using><?= e((string) (int) ($cc['using'] ?? 0)) ?></strong>
-                    / <?= !empty($cc['unlimited']) ? '∞' : e((string) (int) ($cc['allowed'] ?? 0)) ?>
+                <span class="os-cx-pill os-cx-pill--cc" data-os-cx-cc title="Live concurrent across SIP users / sum of SIP channel limits (∞ if any SIP is unlimited)">
+                    Total CC: <strong data-os-cx-cc-using><?= e((string) $sipCcUsing) ?></strong>
+                    / <?= $sipCcUnlimited ? '∞' : e((string) $sipCcAllowed) ?>
+                </span>
+                <span class="os-cx-pill os-cx-pill--cps" data-os-cx-cps title="Live CPS across SIP users / highest SIP CPS (∞ if any SIP is unlimited)">
+                    Total CPS: <strong data-os-cx-cps-using><?= e((string) $sipCpsUsing) ?></strong>
+                    / <?= $sipCpsUnlimited ? '∞' : e((string) $sipCpsAllowed) ?>
                 </span>
                 <span class="os-cx-pill os-cx-pill--muted" title="SIP accounts under this user">
                     SIPs: <strong><?= e((string) count($sipUsers)) ?></strong>
