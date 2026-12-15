@@ -333,25 +333,82 @@ final class CustomerController extends CrudController
             error_log('[ownswitch] customer rates tab: ' . $e->getMessage());
         }
 
+        $latestSipId = (int) ($r->query('sip') ?? 0);
+        $latestTrunkId = (int) ($r->query('trunk_id') ?? 0);
+        $latestDisposition = strtoupper(trim((string) ($r->query('disposition') ?? '')));
+        $allowedDisp = ['ANSWERED', 'FAILED', 'BUSY', 'NO_ANSWER', 'CANCELLED'];
+        if (!in_array($latestDisposition, $allowedDisp, true)) {
+            $latestDisposition = '';
+        }
+        // Only allow SIP ids that belong to this customer.
+        $sipIdSet = [];
+        foreach ($sipUsers as $su) {
+            $sid = (int) ($su['id'] ?? 0);
+            if ($sid > 0) {
+                $sipIdSet[$sid] = true;
+            }
+        }
+        if ($latestSipId > 0 && !isset($sipIdSet[$latestSipId])) {
+            $latestSipId = 0;
+        }
+
         $cdrs = [];
+        $latestTrunkOptions = [];
         try {
-            $st = $pdo->prepare(
-                "SELECT c.id, c.setup_at, c.src, c.dst_raw, c.dst_normalized, c.disposition,
-                        c.duration_billable_customer, c.duration_actual, c.sip_response,
-                        c.customer_charge, c.currency, c.sip_trace, c.carrier_trunk_id,
-                        COALESCE(NULLIF(t.name, ''), '') AS trunk_name
-                 FROM cdrs c
-                 LEFT JOIN carrier_trunks t ON t.id = c.carrier_trunk_id
-                 WHERE c.customer_id = ?
-                 ORDER BY c.setup_at DESC, c.id DESC
-                 LIMIT 40"
-            );
-            $st->execute([$cid]);
-            $cdrs = [];
+            $sql = "SELECT c.id, c.setup_at, c.src, c.dst_raw, c.dst_normalized, c.disposition,
+                           c.duration_billable_customer, c.duration_actual, c.sip_response,
+                           c.customer_charge, c.currency, c.sip_trace, c.carrier_trunk_id, c.sip_account_id,
+                           COALESCE(NULLIF(t.name, ''), '') AS trunk_name,
+                           COALESCE(NULLIF(s.username, ''), '') AS sip_username
+                    FROM cdrs c
+                    LEFT JOIN carrier_trunks t ON t.id = c.carrier_trunk_id
+                    LEFT JOIN sip_accounts s ON s.id = c.sip_account_id
+                    WHERE c.customer_id = ?";
+            $params = [$cid];
+            if ($latestSipId > 0) {
+                $sql .= ' AND c.sip_account_id = ?';
+                $params[] = $latestSipId;
+            }
+            if ($latestTrunkId > 0) {
+                $sql .= ' AND c.carrier_trunk_id = ?';
+                $params[] = $latestTrunkId;
+            }
+            if ($latestDisposition !== '') {
+                $sql .= ' AND UPPER(c.disposition) = ?';
+                $params[] = $latestDisposition;
+            }
+            $sql .= ' ORDER BY c.setup_at DESC, c.id DESC LIMIT 40';
+            $st = $pdo->prepare($sql);
+            $st->execute($params);
             foreach ($st->fetchAll(\PDO::FETCH_ASSOC) ?: [] as $row) {
                 $trace = trim((string) ($row['sip_trace'] ?? ''));
                 $row['has_sip_trace'] = $trace !== '';
                 $cdrs[] = $row;
+            }
+
+            // Trunk filter choices: trunks this user has actually used (recent).
+            $st = $pdo->prepare(
+                "SELECT t.id, t.name, COUNT(*) AS n
+                 FROM cdrs c
+                 INNER JOIN carrier_trunks t ON t.id = c.carrier_trunk_id
+                 WHERE c.customer_id = ?
+                 GROUP BY t.id, t.name
+                 ORDER BY n DESC, t.name ASC
+                 LIMIT 100"
+            );
+            $st->execute([$cid]);
+            $latestTrunkOptions = $st->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+            if ($latestTrunkId > 0) {
+                $known = false;
+                foreach ($latestTrunkOptions as $opt) {
+                    if ((int) ($opt['id'] ?? 0) === $latestTrunkId) {
+                        $known = true;
+                        break;
+                    }
+                }
+                if (!$known) {
+                    $latestTrunkId = 0;
+                }
             }
         } catch (\Throwable) {
         }
@@ -427,6 +484,10 @@ final class CustomerController extends CrudController
             'customerRatePlan' => $ratePlanMeta,
             'customerRates' => $customerRates,
             'customerCdrs' => $cdrs,
+            'customerLatestSipId' => $latestSipId,
+            'customerLatestTrunkId' => $latestTrunkId,
+            'customerLatestDisposition' => $latestDisposition,
+            'customerLatestTrunkOptions' => $latestTrunkOptions,
             'customerDids' => $dids,
             'customerDialogs' => $dialogs,
             'customerDialogsError' => $dialogsError,

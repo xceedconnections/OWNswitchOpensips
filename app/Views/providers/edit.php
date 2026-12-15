@@ -491,6 +491,50 @@ $capCell = static function (array $tr): string {
                         <h2 class="os-cx-card-title">Latest Calls</h2>
                         <a class="btn btn-outline-secondary btn-sm" href="<?= e(url('/cdrs?carrier_id=' . $pid)) ?>">Open CDRs</a>
                     </div>
+                    <?php
+                    $latestTrunkId = (int) ($providerLatestTrunkId ?? 0);
+                    $latestDisposition = (string) ($providerLatestDisposition ?? '');
+                    $dispOptions = [
+                        '' => 'All dispositions',
+                        'ANSWERED' => 'ANSWERED',
+                        'FAILED' => 'FAILED',
+                        'BUSY' => 'BUSY',
+                        'NO_ANSWER' => 'NO_ANSWER',
+                        'CANCELLED' => 'CANCELLED',
+                    ];
+                    ?>
+                    <div class="os-cx-card-body border-bottom py-2 px-3">
+                        <form method="get" action="<?= e(url($base . '/' . $pid . '/edit')) ?>" class="os-cx-latest-filters">
+                            <input type="hidden" name="tab" value="latest">
+                            <label class="os-cx-latest-filter">
+                                <span>Trunk</span>
+                                <select name="trunk_id" class="form-select form-select-sm">
+                                    <option value="0">All trunks</option>
+                                    <?php foreach ($trunks as $tr):
+                                        $tid = (int) ($tr['id'] ?? 0);
+                                        if ($tid <= 0) {
+                                            continue;
+                                        }
+                                        $tname = trim((string) ($tr['name'] ?? ('#' . $tid)));
+                                        ?>
+                                        <option value="<?= e((string) $tid) ?>"<?= $latestTrunkId === $tid ? ' selected' : '' ?>><?= e($tname) ?></option>
+                                    <?php endforeach; ?>
+                                </select>
+                            </label>
+                            <label class="os-cx-latest-filter">
+                                <span>Disposition</span>
+                                <select name="disposition" class="form-select form-select-sm">
+                                    <?php foreach ($dispOptions as $val => $lbl): ?>
+                                        <option value="<?= e((string) $val) ?>"<?= $latestDisposition === (string) $val ? ' selected' : '' ?>><?= e($lbl) ?></option>
+                                    <?php endforeach; ?>
+                                </select>
+                            </label>
+                            <button type="submit" class="btn btn-sm btn-primary">Apply</button>
+                            <?php if ($latestTrunkId > 0 || $latestDisposition !== ''): ?>
+                                <a class="btn btn-sm btn-outline-secondary" href="<?= e(url($base . '/' . $pid . '/edit?tab=latest')) ?>">Clear</a>
+                            <?php endif; ?>
+                        </form>
+                    </div>
                     <div class="os-cx-card-body p-0">
                         <?php require __DIR__ . '/_cdr_table.php'; ?>
                     </div>

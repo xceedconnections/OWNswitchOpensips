@@ -820,20 +820,39 @@ final class CarrierController extends CrudController
         $capSummary = $this->providerCapPrefixSummary($trunks);
         $limitSummary = $this->providerLimitSummary($trunks);
 
+        $latestTrunkId = (int) ($r->query('trunk_id') ?? 0);
+        $latestDisposition = strtoupper(trim((string) ($r->query('disposition') ?? '')));
+        $allowedDisp = ['ANSWERED', 'FAILED', 'BUSY', 'NO_ANSWER', 'CANCELLED'];
+        if (!in_array($latestDisposition, $allowedDisp, true)) {
+            $latestDisposition = '';
+        }
+        if ($latestTrunkId > 0 && !isset($trunkIdSet[$latestTrunkId])) {
+            $latestTrunkId = 0;
+        }
+
         $cdrs = [];
         try {
-            $st = $pdo->prepare(
-                "SELECT c.id, c.setup_at, c.src, c.dst_raw, c.dst_normalized, c.disposition,
-                        c.duration_billable_carrier, c.duration_actual, c.carrier_cost, c.currency,
-                        c.sip_trace, c.carrier_trunk_id,
-                        COALESCE(NULLIF(t.name, ''), '') AS trunk_name
-                 FROM cdrs c
-                 LEFT JOIN carrier_trunks t ON t.id = c.carrier_trunk_id
-                 WHERE c.carrier_id = ?
-                 ORDER BY c.setup_at DESC, c.id DESC
-                 LIMIT 40"
-            );
-            $st->execute([$cid]);
+            $sql = "SELECT c.id, c.setup_at, c.src, c.dst_raw, c.dst_normalized, c.disposition,
+                           c.duration_billable_carrier, c.duration_actual, c.carrier_cost, c.currency,
+                           c.sip_trace, c.carrier_trunk_id, c.sip_account_id,
+                           COALESCE(NULLIF(t.name, ''), '') AS trunk_name,
+                           COALESCE(NULLIF(s.username, ''), '') AS sip_username
+                    FROM cdrs c
+                    LEFT JOIN carrier_trunks t ON t.id = c.carrier_trunk_id
+                    LEFT JOIN sip_accounts s ON s.id = c.sip_account_id
+                    WHERE c.carrier_id = ?";
+            $params = [$cid];
+            if ($latestTrunkId > 0) {
+                $sql .= ' AND c.carrier_trunk_id = ?';
+                $params[] = $latestTrunkId;
+            }
+            if ($latestDisposition !== '') {
+                $sql .= ' AND UPPER(c.disposition) = ?';
+                $params[] = $latestDisposition;
+            }
+            $sql .= ' ORDER BY c.setup_at DESC, c.id DESC LIMIT 40';
+            $st = $pdo->prepare($sql);
+            $st->execute($params);
             foreach ($st->fetchAll(\PDO::FETCH_ASSOC) ?: [] as $row) {
                 $trace = trim((string) ($row['sip_trace'] ?? ''));
                 $row['has_sip_trace'] = $trace !== '';
@@ -875,6 +894,8 @@ final class CarrierController extends CrudController
             'providerRates' => $rates,
             'providerPayments' => $payments,
             'providerCdrs' => $cdrs,
+            'providerLatestTrunkId' => $latestTrunkId,
+            'providerLatestDisposition' => $latestDisposition,
             'providerDialogs' => $dialogs,
             'providerDialogsError' => $dialogsError,
             'providerLiveCalls' => $liveCalls,

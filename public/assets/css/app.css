@@ -3895,6 +3895,28 @@ html[data-theme="dark"] .os-cx-pill--cps {
   border-color: rgba(13, 148, 136, .3);
   font-weight: 700;
 }
+.os-cx-latest-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .55rem .75rem;
+  align-items: flex-end;
+}
+.os-cx-latest-filter {
+  display: flex;
+  flex-direction: column;
+  gap: .2rem;
+  margin: 0;
+  min-width: 8.5rem;
+}
+.os-cx-latest-filter > span {
+  font-size: .72rem;
+  font-weight: 650;
+  color: var(--os-muted);
+  letter-spacing: .02em;
+}
+.os-cx-latest-filter .form-select {
+  min-width: 10rem;
+}
 html[data-theme="dark"] .os-cx-entity-m--media {
   background: rgba(13, 148, 136, .2);
   color: #5eead4;

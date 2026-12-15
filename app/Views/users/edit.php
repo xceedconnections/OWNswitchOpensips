@@ -576,6 +576,66 @@ if ($tabQ !== '' && in_array($tabQ, $tabIds, true)) {
                         <h2 class="os-cx-card-title">Latest Calls</h2>
                         <a class="btn btn-outline-secondary btn-sm" href="<?= e(url('/reports/latest-cdr?customer_id=' . $cid)) ?>">Open report</a>
                     </div>
+                    <?php
+                    $latestSipId = (int) ($customerLatestSipId ?? 0);
+                    $latestTrunkId = (int) ($customerLatestTrunkId ?? 0);
+                    $latestDisposition = (string) ($customerLatestDisposition ?? '');
+                    $latestTrunkOptions = is_array($customerLatestTrunkOptions ?? null) ? $customerLatestTrunkOptions : [];
+                    $dispOptions = [
+                        '' => 'All dispositions',
+                        'ANSWERED' => 'ANSWERED',
+                        'FAILED' => 'FAILED',
+                        'BUSY' => 'BUSY',
+                        'NO_ANSWER' => 'NO_ANSWER',
+                        'CANCELLED' => 'CANCELLED',
+                    ];
+                    ?>
+                    <div class="os-cx-card-body border-bottom py-2 px-3">
+                        <form method="get" action="<?= e(url($base . '/' . $cid . '/edit')) ?>" class="os-cx-latest-filters">
+                            <input type="hidden" name="tab" value="latest">
+                            <label class="os-cx-latest-filter">
+                                <span>SIP</span>
+                                <select name="sip" class="form-select form-select-sm">
+                                    <option value="0">All SIP users</option>
+                                    <?php foreach ($sipUsers as $su):
+                                        $sid = (int) ($su['id'] ?? 0);
+                                        if ($sid <= 0) {
+                                            continue;
+                                        }
+                                        ?>
+                                        <option value="<?= e((string) $sid) ?>"<?= $latestSipId === $sid ? ' selected' : '' ?>><?= e((string) ($su['username'] ?? ('#' . $sid))) ?></option>
+                                    <?php endforeach; ?>
+                                </select>
+                            </label>
+                            <label class="os-cx-latest-filter">
+                                <span>Trunk</span>
+                                <select name="trunk_id" class="form-select form-select-sm">
+                                    <option value="0">All trunks</option>
+                                    <?php foreach ($latestTrunkOptions as $opt):
+                                        $tid = (int) ($opt['id'] ?? 0);
+                                        if ($tid <= 0) {
+                                            continue;
+                                        }
+                                        $tname = trim((string) ($opt['name'] ?? ('#' . $tid)));
+                                        ?>
+                                        <option value="<?= e((string) $tid) ?>"<?= $latestTrunkId === $tid ? ' selected' : '' ?>><?= e($tname) ?></option>
+                                    <?php endforeach; ?>
+                                </select>
+                            </label>
+                            <label class="os-cx-latest-filter">
+                                <span>Disposition</span>
+                                <select name="disposition" class="form-select form-select-sm">
+                                    <?php foreach ($dispOptions as $val => $lbl): ?>
+                                        <option value="<?= e((string) $val) ?>"<?= $latestDisposition === (string) $val ? ' selected' : '' ?>><?= e($lbl) ?></option>
+                                    <?php endforeach; ?>
+                                </select>
+                            </label>
+                            <button type="submit" class="btn btn-sm btn-primary">Apply</button>
+                            <?php if ($latestSipId > 0 || $latestTrunkId > 0 || $latestDisposition !== ''): ?>
+                                <a class="btn btn-sm btn-outline-secondary" href="<?= e(url($base . '/' . $cid . '/edit?tab=latest')) ?>">Clear</a>
+                            <?php endif; ?>
+                        </form>
+                    </div>
                     <div class="os-cx-card-body p-0">
                         <?php require __DIR__ . '/_cdr_table.php'; ?>
                     </div>
