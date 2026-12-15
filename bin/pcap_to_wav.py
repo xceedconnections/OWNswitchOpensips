@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Convert an rtpengine eth-format RTP pcap (G.711 PCMU/PCMA) into a mixed WAV.
 
+Both RTP directions are mixed onto one timeline using pcap capture timestamps
+so agent/customer audio stays in conversational order (not naively jammed from t=0).
+
 Usage:
   pcap_to_wav.py INPUT.pcap OUTPUT.wav
 
@@ -10,7 +13,7 @@ from __future__ import annotations
 
 import warnings
 
-warnings.filterwarnings("ignore", category=DeprecationWarning, module="audioop")
+warnings.filterwarnings("ignore", category=DeprecationWarning)
 
 import audioop  # noqa: E402  # stdlib G.711 codec (removed in 3.13+)
 import struct
@@ -21,10 +24,7 @@ from collections import defaultdict
 PCAP_MAGIC_LE = 0xA1B2C3D4
 PCAP_MAGIC_BE = 0xD4C3B2A1
 PCAP_NS_LE = 0xA1B23C4D
-
-
-def _u16(b: bytes, off: int, le: bool) -> int:
-    return struct.unpack_from("<H" if le else ">H", b, off)[0]
+SAMPLE_RATE = 8000
 
 
 def _u32(b: bytes, off: int, le: bool) -> int:
@@ -44,8 +44,8 @@ def _decode_payload(pt: int, payload: bytes) -> bytes | None:
     return None
 
 
-def _parse_rtp_packets(pcap_path: str) -> dict[int, list[tuple[int, bytes]]]:
-    """Return {ssrc: [(seq, pcm16_bytes), ...]} for G.711 streams."""
+def _parse_rtp_packets(pcap_path: str) -> dict[int, list[tuple[float, int, bytes]]]:
+    """Return {ssrc: [(wall_sec, seq, pcm16_bytes), ...]} for G.711 streams."""
     with open(pcap_path, "rb") as fh:
         hdr = fh.read(24)
         if len(hdr) < 24:
@@ -53,26 +53,29 @@ def _parse_rtp_packets(pcap_path: str) -> dict[int, list[tuple[int, bytes]]]:
         magic = struct.unpack_from("<I", hdr, 0)[0]
         if magic in (PCAP_MAGIC_LE, PCAP_NS_LE):
             le = True
+            ns = magic == PCAP_NS_LE
         elif magic == PCAP_MAGIC_BE:
             le = False
+            ns = False
         else:
             raise ValueError(f"unsupported pcap magic {magic:#x}")
 
-        streams: dict[int, list[tuple[int, bytes]]] = defaultdict(list)
+        streams: dict[int, list[tuple[float, int, bytes]]] = defaultdict(list)
         while True:
             rec = fh.read(16)
             if len(rec) < 16:
                 break
+            ts_sec = _u32(rec, 0, le)
+            ts_frac = _u32(rec, 4, le)
             incl = _u32(rec, 8, le)
             pkt = fh.read(incl)
             if len(pkt) < incl:
                 break
-            off = 0
+            wall = float(ts_sec) + (ts_frac * 1e-9 if ns else ts_frac * 1e-6)
             if incl < 14:
                 continue
             ethertype = struct.unpack_from(">H", pkt, 12)[0]
             off = 14
-            # 802.1Q VLAN
             if ethertype == 0x8100 and incl >= 18:
                 ethertype = struct.unpack_from(">H", pkt, 16)[0]
                 off = 18
@@ -83,8 +86,7 @@ def _parse_rtp_packets(pcap_path: str) -> dict[int, list[tuple[int, bytes]]]:
             ihl = (pkt[off] & 0x0F) * 4
             if ihl < 20 or incl < off + ihl + 8:
                 continue
-            proto = pkt[off + 9]
-            if proto != 17:  # UDP
+            if pkt[off + 9] != 17:  # UDP
                 continue
             ip_off = off
             udp_off = ip_off + ihl
@@ -96,15 +98,13 @@ def _parse_rtp_packets(pcap_path: str) -> dict[int, list[tuple[int, bytes]]]:
             if len(rtp) < 12:
                 continue
             b0 = rtp[0]
-            version = b0 >> 6
-            if version != 2:
+            if (b0 >> 6) != 2:
                 continue
             cc = b0 & 0x0F
             pt = rtp[1] & 0x7F
             seq = struct.unpack_from(">H", rtp, 2)[0]
             ssrc = struct.unpack_from(">I", rtp, 8)[0]
             hdr_len = 12 + cc * 4
-            # skip one-byte padding extension bit lightly
             if b0 & 0x10:  # extension
                 if len(rtp) < hdr_len + 4:
                     continue
@@ -119,34 +119,56 @@ def _parse_rtp_packets(pcap_path: str) -> dict[int, list[tuple[int, bytes]]]:
                     payload = payload[:-pad]
             pcm = _decode_payload(pt, payload)
             if pcm:
-                streams[ssrc].append((seq, pcm))
+                streams[ssrc].append((wall, seq, pcm))
         return streams
 
 
-def _order_stream(packets: list[tuple[int, bytes]]) -> bytes:
-    packets = sorted(packets, key=lambda x: x[0])
-    return b"".join(p for _, p in packets)
-
-
-def _mix_pcm16(streams: list[bytes]) -> bytes:
-    if not streams:
+def _mix_timeline(streams: dict[int, list[tuple[float, int, bytes]]]) -> bytes:
+    """Place the two busiest SSRCs on a shared wall-clock timeline and sum them."""
+    ranked = sorted(streams.items(), key=lambda kv: len(kv[1]), reverse=True)
+    ranked = [(ssrc, pkts) for ssrc, pkts in ranked if pkts][:2]
+    if not ranked:
         return b""
-    if len(streams) == 1:
-        return streams[0]
-    max_len = max(len(s) for s in streams)
-    padded = [s + (b"\x00\x00" * ((max_len - len(s)) // 2)) for s in streams]
-    n = len(padded)
-    out = bytearray(max_len)
-    for i in range(0, max_len, 2):
-        total = 0
-        for s in padded:
-            total += struct.unpack_from("<h", s, i)[0]
-        sample = max(-32768, min(32767, total // n))
-        struct.pack_into("<h", out, i, sample)
+
+    t0 = min(pkts[0][0] for _, pkts in ranked)
+    # Estimate end from last packet + its frame duration.
+    end_sample = 0
+    placed: list[tuple[int, bytes]] = []  # (start_sample, pcm)
+    for _, pkts in ranked:
+        # Stable conversational order: wall time first, seq as tie-breaker.
+        ordered = sorted(pkts, key=lambda p: (p[0], p[1]))
+        for wall, _seq, pcm in ordered:
+            start = int(round((wall - t0) * SAMPLE_RATE))
+            if start < 0:
+                start = 0
+            placed.append((start, pcm))
+            end_sample = max(end_sample, start + (len(pcm) // 2))
+
+    if end_sample <= 0:
+        return b""
+
+    # Mix into int32 accumulator then clamp to int16.
+    acc = [0] * end_sample
+    for start, pcm in placed:
+        n = len(pcm) // 2
+        for i in range(n):
+            pos = start + i
+            if pos >= end_sample:
+                break
+            acc[pos] += struct.unpack_from("<h", pcm, i * 2)[0]
+
+    out = bytearray(end_sample * 2)
+    for i, sample in enumerate(acc):
+        # Average overlapping talk (2 legs) to avoid harsh clipping on double-talk.
+        # Single-talk stays near full level because the other side is ~0.
+        if sample > 32767 or sample < -32768:
+            sample = sample // 2
+        sample = max(-32768, min(32767, sample))
+        struct.pack_into("<h", out, i * 2, sample)
     return bytes(out)
 
 
-def _write_wav(path: str, pcm16: bytes, rate: int = 8000) -> None:
+def _write_wav(path: str, pcm16: bytes, rate: int = SAMPLE_RATE) -> None:
     data_size = len(pcm16)
     with open(path, "wb") as fh:
         fh.write(b"RIFF")
@@ -162,13 +184,7 @@ def convert(pcap_path: str, wav_path: str) -> int:
     streams = _parse_rtp_packets(pcap_path)
     if not streams:
         return 2
-    pcm_streams = [_order_stream(pkts) for pkts in streams.values() if pkts]
-    pcm_streams = [s for s in pcm_streams if s]
-    if not pcm_streams:
-        return 2
-    # Prefer the two longest SSRCs (typical bidirectional audio)
-    pcm_streams.sort(key=len, reverse=True)
-    mixed = _mix_pcm16(pcm_streams[:2])
+    mixed = _mix_timeline(streams)
     if not mixed:
         return 2
     _write_wav(wav_path, mixed)
