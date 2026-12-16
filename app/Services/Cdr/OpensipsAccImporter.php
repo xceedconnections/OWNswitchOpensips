@@ -16,6 +16,8 @@ final class OpensipsAccImporter
 {
     private static bool $stateTableReady = false;
     private static bool $attemptLegsReady = false;
+    /** @var array<string, list<string>> */
+    private static array $tableColumns = [];
 
     public function __construct(
         private PDO $portalDb,
@@ -104,12 +106,17 @@ final class OpensipsAccImporter
 
     private function importTable(PDO $os, string $table, int $limit): int
     {
-        try {
-            $cols = $os->query('SHOW COLUMNS FROM `' . str_replace('`', '', $table) . '`')->fetchAll(PDO::FETCH_COLUMN);
-        } catch (\Throwable) {
-            return 0;
+        $safe = str_replace('`', '', $table);
+        if (!isset(self::$tableColumns[$safe])) {
+            try {
+                $cols = $os->query('SHOW COLUMNS FROM `' . $safe . '`')->fetchAll(PDO::FETCH_COLUMN);
+                self::$tableColumns[$safe] = is_array($cols) ? array_values(array_map('strval', $cols)) : [];
+            } catch (\Throwable) {
+                self::$tableColumns[$safe] = [];
+            }
         }
-        if (!is_array($cols) || !in_array('id', $cols, true) || !in_array('callid', $cols, true)) {
+        $cols = self::$tableColumns[$safe];
+        if ($cols === [] || !in_array('id', $cols, true) || !in_array('callid', $cols, true)) {
             return 0;
         }
         $last = $this->lastId($table);

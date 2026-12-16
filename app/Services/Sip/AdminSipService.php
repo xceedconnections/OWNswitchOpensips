@@ -20,8 +20,13 @@ final class AdminSipService
     {
     }
 
+    private static bool $schemaReady = false;
+
     public function ensureSchema(): void
     {
+        if (self::$schemaReady) {
+            return;
+        }
         try {
             $st = $this->db->query(
                 "SELECT COUNT(*) FROM information_schema.COLUMNS
@@ -62,6 +67,7 @@ final class AdminSipService
         } catch (\Throwable $e) {
             error_log('[ownswitch] admin sip admin_phone_type: ' . $e->getMessage());
         }
+        self::$schemaReady = true;
     }
 
     public static function normalizePhoneType(string $type): string

@@ -31,7 +31,8 @@ use Ownswitch\Services\Media\RecordingService;
 use Ownswitch\Services\Settings\SettingsService;
 
 $loop = in_array('--loop', $argv, true);
-$limit = 200;
+// Smaller batches smooth MySQL CPU (avoid 2s idle → huge ingest spike).
+$limit = 80;
 foreach ($argv as $a) {
     if (preg_match('/^--limit=(\d{1,5})$/', $a, $m)) {
         $limit = max(1, (int) $m[1]);
@@ -52,21 +53,33 @@ foreach ([$spool, "$spool/done", "$spool/failed"] as $d) {
     }
 }
 
-$cycle = static function () use ($pdo, $ingest, $prepaid, $limit, $spool): int {
+$opensips = null;
+try {
+    $opensips = OpensipsProvisioner::fromConfig();
+} catch (\Throwable) {
+    $opensips = null;
+}
+$accImporter = ($opensips !== null && $opensips->enabled())
+    ? new OpensipsAccImporter($pdo, $opensips)
+    : null;
+
+$cycle = static function (int $cycleNum) use ($pdo, $ingest, $prepaid, $limit, $spool, $accImporter): int {
     $done = 0;
-    $prepaid->expireStale();
+    // Reservations expire rarely — every ~15s in loop mode, not every tick.
+    if ($cycleNum % 8 === 0) {
+        $prepaid->expireStale();
+    }
 
     // Import OpenSIPS accounting rows into the portal CDR queue when the opensips DB is configured.
-    try {
-        $os = OpensipsProvisioner::fromConfig();
-        if ($os->enabled()) {
-            $pulled = (new OpensipsAccImporter($pdo, $os))->import($limit);
+    if ($accImporter !== null) {
+        try {
+            $pulled = $accImporter->import($limit);
             if ($pulled > 0) {
                 echo gmdate('c') . " queued {$pulled} OpenSIPS acc row(s)\n";
             }
+        } catch (\Throwable $e) {
+            fwrite(STDERR, 'opensips acc import: ' . $e->getMessage() . "\n");
         }
-    } catch (\Throwable $e) {
-        fwrite(STDERR, 'opensips acc import: ' . $e->getMessage() . "\n");
     }
 
     $rows = $pdo->query("SELECT id, payload, source FROM cdr_ingest_queue WHERE status = 'pending' ORDER BY id LIMIT " . (int) $limit)->fetchAll();
@@ -91,16 +104,18 @@ $cycle = static function () use ($pdo, $ingest, $prepaid, $limit, $spool): int {
         }
     }
 
-    // Opportunistic purge of any leftover done/failed rows (legacy backlog).
-    try {
-        $purged = $pdo->exec(
-            "DELETE FROM cdr_ingest_queue WHERE status IN ('done','failed') ORDER BY id ASC LIMIT 5000"
-        );
-        if (is_int($purged) && $purged > 0) {
-            echo gmdate('c') . " purged {$purged} old queue row(s)\n";
+    // Legacy done/failed purge — rare; empty DELETE every tick still burns InnoDB.
+    if ($cycleNum % 30 === 0) {
+        try {
+            $purged = $pdo->exec(
+                "DELETE FROM cdr_ingest_queue WHERE status IN ('done','failed') ORDER BY id ASC LIMIT 2000"
+            );
+            if (is_int($purged) && $purged > 0) {
+                echo gmdate('c') . " purged {$purged} old queue row(s)\n";
+            }
+        } catch (\Throwable $e) {
+            fwrite(STDERR, 'queue purge: ' . $e->getMessage() . "\n");
         }
-    } catch (\Throwable $e) {
-        fwrite(STDERR, 'queue purge: ' . $e->getMessage() . "\n");
     }
 
     foreach (array_slice(glob($spool . '/*.json') ?: [], 0, $limit) as $file) {
@@ -121,23 +136,32 @@ $cycle = static function () use ($pdo, $ingest, $prepaid, $limit, $spool): int {
         }
     }
 
-    // Attach / convert pending media recordings (pcap → wav when kernel/proc unavailable).
-    try {
-        $linked = (new RecordingService($pdo))->syncPending(min(100, $limit));
-        if ($linked > 0) {
-            echo gmdate('c') . " linked {$linked} recording(s)\n";
+    // Recordings — every ~10 cycles so media work does not ride every ACC burst.
+    if ($cycleNum % 10 === 0) {
+        try {
+            $linked = (new RecordingService($pdo))->syncPending(min(40, $limit));
+            if ($linked > 0) {
+                echo gmdate('c') . " linked {$linked} recording(s)\n";
+            }
+        } catch (\Throwable $e) {
+            fwrite(STDERR, 'recording sync: ' . $e->getMessage() . "\n");
         }
-    } catch (\Throwable $e) {
-        fwrite(STDERR, 'recording sync: ' . $e->getMessage() . "\n");
     }
 
     return $done;
 };
 
+$cycleNum = 0;
 do {
-    $n = $cycle();
+    $n = $cycle($cycleNum);
     echo gmdate('c') . " processed {$n} CDR(s)\n";
+    $cycleNum++;
     if ($loop) {
-        sleep(2);
+        // Busy: short pause (smooth CPU). Idle: longer sleep.
+        if ($n > 0) {
+            usleep(80_000); // 80ms
+        } else {
+            usleep(1_500_000); // 1.5s
+        }
     }
 } while ($loop);

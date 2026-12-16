@@ -284,8 +284,14 @@ final class FeatureVisibilityService
         return $user !== null && !empty($user['is_vendor']);
     }
 
+    private static bool $schemaReady = false;
+
     public function ensureSchemaAndVendor(): void
     {
+        // Once per PHP process — information_schema / CREATE TABLE on every request caused MySQL spikes.
+        if (self::$schemaReady) {
+            return;
+        }
         try {
             $st = $this->pdo->query(
                 "SELECT COUNT(*) FROM information_schema.COLUMNS
@@ -319,6 +325,7 @@ final class FeatureVisibilityService
             (new \Ownswitch\Services\Sip\AdminSipService($this->pdo))->ensureSchema();
         } catch (\Throwable) {
         }
+        self::$schemaReady = true;
     }
 
     public function seedDefaults(): void

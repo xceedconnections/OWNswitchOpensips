@@ -261,10 +261,12 @@ final class RecordingService
     public function syncPending(int $limit = 100): int
     {
         $limit = max(1, min(500, $limit));
+        // Bound + status index — unbounded pending scan of all cdrs caused multi‑second MySQL spikes.
         $st = $this->pdo->query(
             "SELECT id, uuid, external_cdr_key, sip_call_id, customer_id, reseller_id, duration_actual
              FROM cdrs
              WHERE recording_status = 'pending' AND customer_id IS NOT NULL
+               AND setup_at >= (UTC_TIMESTAMP() - INTERVAL 3 DAY)
              ORDER BY id DESC
              LIMIT {$limit}"
         );

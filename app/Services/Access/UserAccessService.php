@@ -14,12 +14,17 @@ use PDO;
  */
 final class UserAccessService
 {
+    private static bool $schemaReady = false;
+
     public function __construct(private PDO $db)
     {
     }
 
     public function ensureSchema(): void
     {
+        if (self::$schemaReady) {
+            return;
+        }
         try {
             $st = $this->db->query(
                 "SELECT COUNT(*) FROM information_schema.COLUMNS
@@ -49,6 +54,7 @@ final class UserAccessService
         } catch (\Throwable $e) {
             error_log('[ownswitch] user_feature_access ensure: ' . $e->getMessage());
         }
+        self::$schemaReady = true;
     }
 
     /** Whether this portal user is a managed sub-admin (restricted grants apply). */
