@@ -54,10 +54,9 @@ $basePath = '/recordings';
             <input type="hidden" name="page" value="<?= e((string) $page) ?>">
             <?php if ($q !== ''): ?><input type="hidden" name="q" value="<?= e($q) ?>"><?php endif; ?>
             <div id="rec-bulk-ids"></div>
-            <button type="submit" class="btn btn-outline-danger btn-sm" id="rec-delete-selected" data-bulk="1" data-once disabled
-                data-confirm="Delete the selected recordings and their audio files permanently?">Delete selected</button>
+            <button type="submit" class="btn btn-outline-danger btn-sm" id="rec-delete-selected" data-bulk="1" data-once disabled>Delete selected</button>
         </form>
-        <span class="small text-muted" id="rec-selected-hint">Select rows, then delete — removes DB rows and WAV/pcap files</span>
+        <span class="small text-muted" id="rec-selected-hint">Select rows, then delete — click Delete twice to confirm (no popup)</span>
     </div>
     <?php endif; ?>
     <div class="table-responsive"><table class="table table-sm table-hover mb-0 os-table">
@@ -101,8 +100,7 @@ $basePath = '/recordings';
                         <a class="btn btn-outline-secondary btn-sm" href="<?= e($dlUrl) ?>" title="Download"><i class="bi bi-download"></i></a>
                     <?php endif; ?>
                     <?php if ($canDelete): ?>
-                        <form method="post" action="<?= e(url('/recordings/' . (int) $r['id'] . '/delete')) ?>" class="d-inline"
-                            data-confirm="Delete this recording and its file?">
+                        <form method="post" action="<?= e(url('/recordings/' . (int) $r['id'] . '/delete')) ?>" class="d-inline" data-rec-delete>
                             <?= csrf_field() ?>
                             <?php if ($q !== ''): ?><input type="hidden" name="q" value="<?= e($q) ?>"><?php endif; ?>
                             <button type="submit" class="btn btn-outline-danger btn-sm" data-once>Delete</button>

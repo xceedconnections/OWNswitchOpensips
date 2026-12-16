@@ -1517,13 +1517,20 @@
         syncBackup();
     }
 
-    // Recordings bulk delete — same pattern as Backup: checkboxes live outside the
-    // POST form; selected ids are copied into hidden inputs before submit.
+    // Recordings bulk delete — Backup-style hidden ids. NO window.confirm/alert:
+    // browsers "don't show dialogs again" make confirm() always return false and
+    // permanently block submit. Use a 2-click confirm on the button instead.
     var recForm = document.getElementById('rec-bulk-form');
     var recAll = document.getElementById('rec-check-all');
     var recBulk = document.getElementById('rec-delete-selected');
     var recIdsBox = document.getElementById('rec-bulk-ids');
     if (recForm && recIdsBox) {
+        var recArmed = false;
+        var recArmTimer = null;
+        var disarmRec = function () {
+            recArmed = false;
+            if (recArmTimer) { window.clearTimeout(recArmTimer); recArmTimer = null; }
+        };
         var syncRec = function () {
             var boxes = document.querySelectorAll('.rec-row-check');
             var n = 0;
@@ -1537,10 +1544,19 @@
                 inp.value = cb.value;
                 recIdsBox.appendChild(inp);
             });
+            if (n === 0) { disarmRec(); }
             if (recBulk) {
                 recBulk.disabled = n === 0;
                 recBulk.classList.toggle('disabled', n === 0);
-                recBulk.textContent = n > 0 ? ('Delete selected (' + n + ')') : 'Delete selected';
+                if (recArmed && n > 0) {
+                    recBulk.textContent = 'Click again to confirm (' + n + ')';
+                    recBulk.classList.add('btn-danger');
+                    recBulk.classList.remove('btn-outline-danger');
+                } else {
+                    recBulk.textContent = n > 0 ? ('Delete selected (' + n + ')') : 'Delete selected';
+                    recBulk.classList.add('btn-outline-danger');
+                    recBulk.classList.remove('btn-danger');
+                }
             }
             if (recAll) {
                 recAll.checked = boxes.length > 0 && n === boxes.length;
@@ -1548,14 +1564,19 @@
             }
             var hint = document.getElementById('rec-selected-hint');
             if (hint) {
-                hint.textContent = n > 0
-                    ? (n + ' selected — delete removes DB rows and WAV/pcap files')
-                    : 'Select rows, then delete — removes DB rows and WAV/pcap files';
+                if (recArmed && n > 0) {
+                    hint.textContent = 'Click Delete again to permanently remove ' + n + ' recording(s)';
+                } else if (n > 0) {
+                    hint.textContent = n + ' selected — click Delete selected, then click again to confirm';
+                } else {
+                    hint.textContent = 'Select rows, then delete — removes DB rows and WAV/pcap files';
+                }
             }
         };
         if (recAll) {
             recAll.addEventListener('change', function () {
                 document.querySelectorAll('.rec-row-check').forEach(function (cb) { cb.checked = recAll.checked; });
+                disarmRec();
                 syncRec();
             });
         }
@@ -1564,30 +1585,70 @@
             recSelectAllBtn.addEventListener('click', function () {
                 document.querySelectorAll('.rec-row-check').forEach(function (cb) { cb.checked = true; });
                 if (recAll) { recAll.checked = true; recAll.indeterminate = false; }
+                disarmRec();
                 syncRec();
             });
         }
         document.querySelectorAll('.rec-row-check').forEach(function (cb) {
-            cb.addEventListener('change', syncRec);
+            cb.addEventListener('change', function () { disarmRec(); syncRec(); });
         });
         syncRec();
         recForm.addEventListener('submit', function (ev) {
             syncRec();
-            var btn = ev.submitter || recBulk;
-            if (btn && btn.getAttribute && btn.getAttribute('data-bulk') === '1'
-                && !document.querySelector('.rec-row-check:checked')) {
+            if (!document.querySelector('.rec-row-check:checked')) {
                 ev.preventDefault();
                 ev.stopImmediatePropagation();
-                window.alert('Select at least one recording first.');
+                disarmRec();
+                syncRec();
+                var hint = document.getElementById('rec-selected-hint');
+                if (hint) { hint.textContent = 'Select at least one recording first.'; }
                 return;
             }
-            var msg = btn && btn.getAttribute ? btn.getAttribute('data-confirm') : null;
-            if (msg && !window.confirm(msg)) {
+            // First click arms; second click within 8s actually deletes (no native dialog).
+            if (!recArmed) {
                 ev.preventDefault();
                 ev.stopImmediatePropagation();
+                recArmed = true;
+                syncRec();
+                if (recArmTimer) { window.clearTimeout(recArmTimer); }
+                recArmTimer = window.setTimeout(function () { disarmRec(); syncRec(); }, 8000);
+                return;
             }
+            disarmRec();
+            // Let the POST proceed — do not call window.confirm.
         });
     }
+
+    // Recordings per-row delete: 2-click confirm (no window.confirm — blocked dialogs break it).
+    document.querySelectorAll('form[data-rec-delete]').forEach(function (form) {
+        var armed = false;
+        var timer = null;
+        var btn = form.querySelector('button[type="submit"]');
+        form.addEventListener('submit', function (ev) {
+            if (armed) {
+                armed = false;
+                if (timer) { window.clearTimeout(timer); timer = null; }
+                return; // allow POST
+            }
+            ev.preventDefault();
+            ev.stopImmediatePropagation();
+            armed = true;
+            if (btn) {
+                btn.textContent = 'Confirm?';
+                btn.classList.add('btn-danger');
+                btn.classList.remove('btn-outline-danger');
+            }
+            if (timer) { window.clearTimeout(timer); }
+            timer = window.setTimeout(function () {
+                armed = false;
+                if (btn) {
+                    btn.textContent = 'Delete';
+                    btn.classList.add('btn-outline-danger');
+                    btn.classList.remove('btn-danger');
+                }
+            }, 8000);
+        });
+    });
 
     var bulkAll = document.getElementById('os-bulk-all');
     var bulkBoxes = document.querySelectorAll('.os-bulk-id');
