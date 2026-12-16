@@ -11,7 +11,7 @@ $basePath = '/recordings';
 <div class="os-page-head">
     <div>
         <h1 class="os-page-title">Recordings <span class="os-count"><?= e($result['total']) ?></span></h1>
-        <p class="os-page-sub">Call recordings when media policy is record</p>
+        <p class="os-page-sub">Audio captured while SIP media is Record — open this page to refresh from disk</p>
     </div>
 </div>
 
@@ -43,7 +43,7 @@ $basePath = '/recordings';
         <div><?php if ($q !== ''): ?>
             No recordings match <strong><?= e($q) ?></strong>.
         <?php else: ?>
-            Set the SIP user media policy to <strong>Record</strong>. The file appears here after the call ends. Access is audited.
+            Set the SIP user media policy to <strong>Record</strong>. After calls end (or when you switch back to Direct), files show up here. Access is audited.
         <?php endif; ?></div></div>
 <?php else: ?>
     <form method="post" action="<?= e(url('/recordings/delete')) ?>" id="rec-bulk-form">

@@ -14,6 +14,7 @@ use Ownswitch\Services\Routing\OpensipsRoutingSync;
 use Ownswitch\Services\Sip\SharedSipIpService;
 use Ownswitch\Services\Sip\SipOptionsProbe;
 use Ownswitch\Services\Sip\SipPresenceService;
+use Ownswitch\Services\Media\RecordingService;
 use Ownswitch\Services\StirShaken\StirShakenCertificateService;
 use Ownswitch\Support\Crypto;
 use Ownswitch\Support\DstFormat;
@@ -911,6 +912,25 @@ final class SipUserController extends CrudController
                         'warning',
                         'SIP saved, but route sync warning: ' . mb_substr(implode(' | ', $sync['warnings']), 0, 240)
                     );
+                }
+            }
+
+            // Record → Direct/Relay: OpenSIPS stops recording; pick up WAVs into Recordings menu.
+            if (is_array($existing)) {
+                try {
+                    $prevMedia = MediaPolicy::resolve(
+                        isset($existing['media_policy']) ? (string) $existing['media_policy'] : null,
+                        $this->db()
+                    );
+                    $newMedia = MediaPolicy::resolve(
+                        isset($row['media_policy']) ? (string) $row['media_policy'] : null,
+                        $this->db()
+                    );
+                    if ($prevMedia === 'record' && $newMedia !== 'record') {
+                        (new RecordingService($this->db()))->discoverFromDisk(200);
+                    }
+                } catch (\Throwable $e) {
+                    error_log('[ownswitch] recording discover after media change: ' . $e->getMessage());
                 }
             }
         }

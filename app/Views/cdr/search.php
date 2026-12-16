@@ -231,17 +231,6 @@ if ($laterCdr && $periodLabel === '') {
                         <i class="bi bi-diagram-3"></i>
                     </a>
                     <?php if (!empty($c['is_demo'])): ?> <span class="badge text-bg-warning">DEMO</span><?php endif; ?>
-                    <?php if (!empty($c['recording_id'])):
-                        $playUrl = url('/recordings/' . (int) $c['recording_id'] . '/play');
-                        $dlUrl = url('/recordings/' . (int) $c['recording_id'] . '/play?download=1');
-                        $playLabel = trim((string) ($c['src'] ?? '')) . ' → ' . trim((string) ($c['dst_normalized'] ?? ''));
-                        ?>
-                        <button type="button" class="btn btn-link btn-sm p-0 align-baseline text-decoration-none ms-1" title="Play recording"
-                            data-os-play data-src="<?= e($playUrl) ?>" data-download="<?= e($dlUrl) ?>" data-label="<?= e($playLabel) ?>">
-                            <i class="bi bi-play-circle"></i>
-                        </button>
-                        <a href="<?= e($dlUrl) ?>" class="text-decoration-none ms-1" title="Download recording"><i class="bi bi-download"></i></a>
-                    <?php endif; ?>
                 </td>
                 <td class="os-mono"><?= e(fmt_local((string) $c['setup_at'])) ?></td>
                 <?php if ($customers): ?><td><?= e($c['customer_name'] ?? '—') ?></td><?php endif; ?>

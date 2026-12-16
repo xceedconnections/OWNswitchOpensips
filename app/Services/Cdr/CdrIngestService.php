@@ -245,32 +245,8 @@ final class CdrIngestService
             );
         }
 
-        if (($row['recording_status'] ?? '') === 'pending' && $customer !== null) {
-            try {
-                $rec = new \Ownswitch\Services\Media\RecordingService($this->pdo);
-                $payload = [
-                    'id' => $id,
-                    'uuid' => (string) ($row['uuid'] ?? ''),
-                    'external_cdr_key' => $key,
-                    'sip_call_id' => (string) ($row['sip_call_id'] ?? $callId ?? ''),
-                    'customer_id' => (int) $customer['id'],
-                    'reseller_id' => $customer['reseller_id'] ?? null,
-                    'duration_actual' => $duration,
-                ];
-                $rec->ensureWavFromPcap($payload);
-                // Immediate link when WAV already on disk; otherwise park on the tiny link queue
-                // (worker + CDR/Recordings UI drain that queue — no full cdrs pending scan).
-                if (!$rec->attachCdrRow($payload)) {
-                    $rec->enqueueLink($id);
-                }
-            } catch (\Throwable $e) {
-                error_log('[ownswitch] recording attach: ' . $e->getMessage());
-                try {
-                    (new \Ownswitch\Services\Media\RecordingService($this->pdo))->enqueueLink($id);
-                } catch (\Throwable) {
-                }
-            }
-        }
+        // Recordings are discovered from disk on the Recordings page / when media leaves Record.
+        // Do not attach, enqueue, or scan CDRs for WAV files during ingest.
 
         // Attach failover attempt legs (UNO 401 → Peer 200, etc.) to this CDR by Call-ID.
         try {

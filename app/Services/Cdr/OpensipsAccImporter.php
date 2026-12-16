@@ -393,7 +393,7 @@ final class OpensipsAccImporter
             'sip_response' => $code > 0 ? $code : null,
             'failure_reason' => $reason !== '' ? mb_substr($reason, 0, 190) : ($code > 0 ? ('SIP ' . $code) : 'opensips_acc'),
         ];
-        // Mark answered record-policy CDRs so RecordingService can attach the WAV.
+        // Informational only — Recordings menu discovers WAVs from disk (no CDR scan/link).
         if ($disposition === 'ANSWERED' && $mediaActual === 'record') {
             $payload['recording_status'] = 'pending';
         }

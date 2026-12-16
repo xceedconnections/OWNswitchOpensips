@@ -139,17 +139,6 @@ $sections[] = [
     </div>
     <div class="d-flex gap-2 align-items-center flex-wrap">
         <span class="os-cdr-disp os-cdr-disp--<?= e($dispTone) ?>"><?= e($disp !== '' ? $disp : '—') ?></span>
-        <?php if (!empty($cdr['recording_id'])):
-            $playUrl = url('/recordings/' . (int) $cdr['recording_id'] . '/play');
-            $dlUrl = url('/recordings/' . (int) $cdr['recording_id'] . '/play?download=1');
-            $playLabel = trim((string) ($cdr['src'] ?? '')) . ' → ' . trim((string) ($cdr['dst_normalized'] ?? ''));
-            ?>
-            <button type="button" class="btn btn-outline-primary btn-sm" title="Play recording"
-                data-os-play data-src="<?= e($playUrl) ?>" data-download="<?= e($dlUrl) ?>" data-label="<?= e($playLabel) ?>">
-                <i class="bi bi-play-circle me-1"></i>Play
-            </button>
-            <a class="btn btn-outline-secondary btn-sm" href="<?= e($dlUrl) ?>" title="Download recording"><i class="bi bi-download"></i></a>
-        <?php endif; ?>
         <a class="btn btn-outline-secondary btn-sm" href="<?= e(url($backUrl)) ?>"><i class="bi bi-arrow-left me-1"></i>Back</a>
     </div>
 </div>

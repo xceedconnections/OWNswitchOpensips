@@ -27,7 +27,6 @@ use Ownswitch\Services\Billing\RateResolver;
 use Ownswitch\Services\Billing\RatingService;
 use Ownswitch\Services\Cdr\CdrIngestService;
 use Ownswitch\Services\Cdr\OpensipsAccImporter;
-use Ownswitch\Services\Media\RecordingService;
 use Ownswitch\Services\Settings\SettingsService;
 
 $loop = in_array('--loop', $argv, true);
@@ -136,21 +135,8 @@ $cycle = static function (int $cycleNum) use ($pdo, $ingest, $prepaid, $limit, $
         }
     }
 
-    // Recordings — only when the tiny link-queue has work (scam-monitor "record a few calls" path).
-    // Never scans all cdrs for recording_status=pending.
-    if ($cycleNum % 3 === 0) {
-        try {
-            $rec = new RecordingService($pdo);
-            if ($rec->hasLinkWork()) {
-                $linked = $rec->processLinkQueue(min(40, $limit));
-                if ($linked > 0) {
-                    echo gmdate('c') . " linked {$linked} recording(s)\n";
-                }
-            }
-        } catch (\Throwable $e) {
-            fwrite(STDERR, 'recording sync: ' . $e->getMessage() . "\n");
-        }
-    }
+    // Recordings are filesystem-discovered on the Recordings page / SIP media Record→Direct.
+    // Worker must not scan CDRs or drain a recording link queue.
 
     return $done;
 };
