@@ -627,7 +627,8 @@ final class RecordingService
     private function callIdFromPcapName(string $basename): ?string
     {
         $stem = preg_replace('/\.pcap$/i', '', $basename) ?? $basename;
-        // rtpengine may append -N for multi-part.
+        // rtpengine appends -<hex tag> (and sometimes -N). Strip that before matching Call-ID.
+        $stem = preg_replace('/-[0-9a-fA-F]{6,}$/', '', $stem) ?? $stem;
         $stem = preg_replace('/-\d+$/', '', $stem) ?? $stem;
         $stem = trim($stem);
         if ($stem === '' || strlen($stem) < 8) {
