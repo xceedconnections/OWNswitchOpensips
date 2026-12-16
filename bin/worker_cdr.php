@@ -81,13 +81,26 @@ $cycle = static function () use ($pdo, $ingest, $prepaid, $limit, $spool): int {
             if ($res['status'] === 'invalid') {
                 throw new \RuntimeException(implode('; ', $res['errors'] ?? []));
             }
-            $pdo->prepare("UPDATE cdr_ingest_queue SET status = 'done', processed_at = UTC_TIMESTAMP(), attempts = attempts + 1 WHERE id = ?")->execute([$row['id']]);
+            // Delete finished rows — keeping status=done forever blew MySQL to multi‑GB and high CPU.
+            $pdo->prepare('DELETE FROM cdr_ingest_queue WHERE id = ?')->execute([(int) $row['id']]);
             $done++;
         } catch (\Throwable $e) {
             $pdo->prepare("UPDATE cdr_ingest_queue SET status = IF(attempts >= 4, 'failed', 'pending'), attempts = attempts + 1, last_error = ? WHERE id = ?")
                 ->execute([mb_substr($e->getMessage(), 0, 480), $row['id']]);
             fwrite(STDERR, "queue #{$row['id']} error: {$e->getMessage()}\n");
         }
+    }
+
+    // Opportunistic purge of any leftover done/failed rows (legacy backlog).
+    try {
+        $purged = $pdo->exec(
+            "DELETE FROM cdr_ingest_queue WHERE status IN ('done','failed') ORDER BY id ASC LIMIT 5000"
+        );
+        if (is_int($purged) && $purged > 0) {
+            echo gmdate('c') . " purged {$purged} old queue row(s)\n";
+        }
+    } catch (\Throwable $e) {
+        fwrite(STDERR, 'queue purge: ' . $e->getMessage() . "\n");
     }
 
     foreach (array_slice(glob($spool . '/*.json') ?: [], 0, $limit) as $file) {

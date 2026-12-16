@@ -335,7 +335,17 @@ if ($sipTrace !== '' || $legs !== [] || $showDelayMetrics || $usedCodec || $vend
         <div class="os-siptrace-section">
             <div class="os-siptrace-section-title">Trunk attempts</div>
             <div class="os-siptrace-legs">
-                <?php foreach ($legs as $i => $leg):
+                <?php
+                $legTrunkIds = [];
+                foreach ($legs as $_leg) {
+                    $tid = (int) ($_leg['carrier_trunk_id'] ?? 0);
+                    if ($tid > 0) {
+                        $legTrunkIds[$tid] = true;
+                    }
+                }
+                // Only say "Failover" when 2+ different trunks were tried.
+                $isMultiTrunkFailover = count($legTrunkIds) > 1;
+                foreach ($legs as $i => $leg):
                     $legWhy = trim((string) ($leg['sip_reason'] ?? ''));
                     $legCap = \Ownswitch\Support\CapBlockNote::code($legWhy);
                     $legIsCap = ($leg['disposition'] ?? '') === 'CAP' || $legCap !== null;
@@ -354,7 +364,11 @@ if ($sipTrace !== '' || $legs !== [] || $showDelayMetrics || $usedCodec || $vend
                         default => '',
                     };
                     $attemptNo = (int) ($leg['attempt_no'] ?? ($i + 1));
-                    $role = $attemptNo <= 1 ? 'Primary' : ('Failover #' . ($attemptNo - 1));
+                    if (!$isMultiTrunkFailover) {
+                        $role = $attemptNo <= 1 ? 'Primary' : ('Attempt #' . $attemptNo);
+                    } else {
+                        $role = $attemptNo <= 1 ? 'Primary' : ('Failover #' . ($attemptNo - 1));
+                    }
                     $endpoint = \Ownswitch\Support\SipCallPathSummary::endpoint(
                         (string) ($leg['trunk_host'] ?? ''),
                         (int) ($leg['trunk_port'] ?? 0)

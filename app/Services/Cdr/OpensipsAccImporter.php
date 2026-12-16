@@ -533,8 +533,12 @@ final class OpensipsAccImporter
                 $disp,
                 $occurred,
             ]);
-            // Keep attempt_no ordered after late inserts.
-            $this->renumberAttemptLegs(mb_substr($callid, 0, 190));
+            // Renumber only when this Call-ID has multiple legs (failover path).
+            $legCnt = $this->portalDb->prepare('SELECT COUNT(*) FROM cdr_attempt_legs WHERE sip_call_id = ?');
+            $legCnt->execute([mb_substr($callid, 0, 190)]);
+            if ((int) $legCnt->fetchColumn() > 1) {
+                $this->renumberAttemptLegs(mb_substr($callid, 0, 190));
+            }
         } catch (\Throwable $e) {
             error_log('[ownswitch] attempt leg: ' . $e->getMessage());
         }
@@ -554,9 +558,13 @@ final class OpensipsAccImporter
                    id ASC'
             );
             $st->execute([$callid]);
+            $ids = $st->fetchAll(PDO::FETCH_COLUMN) ?: [];
+            if (count($ids) <= 1) {
+                return;
+            }
             $n = 0;
             $upd = $this->portalDb->prepare('UPDATE cdr_attempt_legs SET attempt_no = ? WHERE id = ?');
-            foreach ($st->fetchAll(PDO::FETCH_COLUMN) ?: [] as $id) {
+            foreach ($ids as $id) {
                 $n++;
                 $upd->execute([$n, (int) $id]);
             }
