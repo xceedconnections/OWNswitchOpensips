@@ -8,8 +8,10 @@
 #   ownswitch-system-tools cron-list
 #   ownswitch-system-tools cron-set-backup <HH:MM> [Asia/Karachi]
 #   ownswitch-system-tools cron-set-report <minutes>
+#   ownswitch-system-tools cron-set-db-retention <0|1> <acc_days> <legs_days> <HH:MM> [Timezone]
 #   ownswitch-system-tools cron-run-backup
 #   ownswitch-system-tools cron-run-report
+#   ownswitch-system-tools cron-run-db-retention
 #   ownswitch-system-tools binlog-status
 #   ownswitch-system-tools binlog-prune
 set -euo pipefail
@@ -17,6 +19,9 @@ set -euo pipefail
 CMD="${1:-status}"
 ARG2="${2:-}"
 ARG3="${3:-}"
+ARG4="${4:-}"
+ARG5="${5:-}"
+ARG6="${6:-}"
 
 BACKUP_DIR="${OWNSWITCH_BACKUP_DIR:-/var/lib/ownswitch/backups}"
 LOG_DIR="${OWNSWITCH_LOG_DIR:-/var/log/ownswitch}"
@@ -25,6 +30,8 @@ TIMER_DROPIN_DIR="/etc/systemd/system/ownswitch-backup.timer.d"
 TIMER_DROPIN="${TIMER_DROPIN_DIR}/schedule.conf"
 REPORT_CONF="/etc/ownswitch/report-rollup.conf"
 REPORT_CRON="/etc/cron.d/ownswitch-report-rollup"
+DBRET_CONF="/etc/ownswitch/db-retention.conf"
+DBRET_CRON="/etc/cron.d/ownswitch-db-retention"
 PHP_BIN="/usr/bin/php"
 APP_BIN="/opt/ownswitch/current/bin"
 
@@ -236,6 +243,37 @@ cron_list() {
   kv report_next_epoch "${next_epoch}"
   kv report_next_utc "$(date -u -d "@${next_epoch}" '+%Y-%m-%d %H:%M:%S UTC' 2>/dev/null || true)"
 
+  # DB retention (ACC / unlinked legs)
+  local dbret_enabled="1" dbret_acc="3" dbret_legs="3" dbret_hm="03:30" dbret_tz="Asia/Karachi"
+  if [[ -f "$DBRET_CONF" ]]; then
+    dbret_enabled="$(grep -E '^ENABLED=' "$DBRET_CONF" | tail -1 | cut -d= -f2- || echo 1)"
+    dbret_acc="$(grep -E '^ACC_DAYS=' "$DBRET_CONF" | tail -1 | cut -d= -f2- || echo 3)"
+    dbret_legs="$(grep -E '^LEGS_DAYS=' "$DBRET_CONF" | tail -1 | cut -d= -f2- || echo 3)"
+    dbret_hm="$(grep -E '^TIME_HM=' "$DBRET_CONF" | tail -1 | cut -d= -f2- || echo 03:30)"
+    dbret_tz="$(grep -E '^TIMEZONE=' "$DBRET_CONF" | tail -1 | cut -d= -f2- || echo Asia/Karachi)"
+  fi
+  # Bootstrap cron when enabled and missing
+  if [[ "$dbret_enabled" == "1" && ! -f "$DBRET_CRON" ]]; then
+    write_db_retention_cron "$dbret_enabled" "$dbret_acc" "$dbret_legs" "$dbret_hm" "$dbret_tz" || true
+  fi
+  kv db_retention_enabled "${dbret_enabled}"
+  kv db_retention_acc_days "${dbret_acc}"
+  kv db_retention_legs_days "${dbret_legs}"
+  kv db_retention_time_hm "${dbret_hm}"
+  kv db_retention_timezone "${dbret_tz}"
+  if [[ "$dbret_enabled" != "1" ]]; then
+    kv db_retention_cron_active "disabled"
+  elif [[ -f "$DBRET_CRON" ]]; then
+    kv db_retention_cron_active "active"
+  else
+    kv db_retention_cron_active "missing"
+  fi
+  local dbret_last=""
+  if [[ -f /var/log/ownswitch/db-retention.log ]]; then
+    dbret_last="$(tail -n 40 /var/log/ownswitch/db-retention.log 2>/dev/null | grep -E 'DB retention purge' | tail -1 || true)"
+  fi
+  kv db_retention_last_line "${dbret_last}"
+
   # Scheduler + autotune
   kv scheduler_active "$(systemctl is-active ownswitch-scheduler.timer 2>/dev/null || echo unknown)"
   kv scheduler_next "$(systemctl show ownswitch-scheduler.timer -p NextElapseUSecRealtime --value 2>/dev/null || true)"
@@ -251,6 +289,41 @@ cron_list() {
 
   kv ok 1
   kv message "Cron / timer status collected."
+}
+
+write_db_retention_cron() {
+  local enabled="${1:-1}"
+  local acc_days="${2:-3}"
+  local legs_days="${3:-3}"
+  local hm="${4:-03:30}"
+  local tz="${5:-Asia/Karachi}"
+  local hh mm
+  hh="$(printf '%02d' "$(echo "$hm" | cut -d: -f1)")"
+  mm="$(printf '%02d' "$(echo "$hm" | cut -d: -f2)")"
+  install -d -m 0755 /etc/ownswitch /var/log/ownswitch
+  cat >"$DBRET_CONF" <<EOF
+# Managed by Ownswitch System Tools → Cron (DB retention)
+ENABLED=${enabled}
+ACC_DAYS=${acc_days}
+LEGS_DAYS=${legs_days}
+TIME_HM=${hh}:${mm}
+TIMEZONE=${tz}
+UPDATED_AT_UTC=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+EOF
+  chmod 0644 "$DBRET_CONF"
+  if [[ "$enabled" != "1" ]]; then
+    rm -f "$DBRET_CRON"
+    return 0
+  fi
+  cat >"$DBRET_CRON" <<EOF
+# Managed by Ownswitch System Tools → Cron (DB retention: ACC/missed + unlinked legs)
+# Daily at ${hh}:${mm} ${tz} — keep ACC ${acc_days}d, unlinked legs ${legs_days}d
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+CRON_TZ=${tz}
+${mm} ${hh} * * * ownswitch env OWNSWITCH_ENV_FILE=/etc/ownswitch/ownswitch.env ${PHP_BIN} ${APP_BIN}/purge_db_retention.php >>/var/log/ownswitch/db-retention.log 2>&1
+EOF
+  chmod 0644 "$DBRET_CRON"
 }
 
 cron_set_backup() {
@@ -299,6 +372,49 @@ cron_set_report() {
   kv message "Report rollup schedule saved: $(human_report_interval "$mins")."
 }
 
+cron_set_db_retention() {
+  local enabled="${ARG2:-1}"
+  local acc_days="${ARG3:-3}"
+  local legs_days="${ARG4:-3}"
+  local hm="${ARG5:-03:30}"
+  local tz="${ARG6:-Asia/Karachi}"
+  case "$enabled" in
+    0|1) ;;
+    *)
+      kv ok 0
+      kv message "Invalid enabled flag. Use 0 or 1."
+      exit 1
+      ;;
+  esac
+  if [[ ! "$acc_days" =~ ^[0-9]+$ || "$acc_days" -lt 1 || "$acc_days" -gt 30 ]]; then
+    kv ok 0
+    kv message "ACC keep days must be 1–30."
+    exit 1
+  fi
+  if [[ ! "$legs_days" =~ ^[0-9]+$ || "$legs_days" -lt 1 || "$legs_days" -gt 30 ]]; then
+    kv ok 0
+    kv message "Unlinked legs keep days must be 1–30."
+    exit 1
+  fi
+  if [[ ! "$hm" =~ ^([01]?[0-9]|2[0-3]):([0-5][0-9])$ ]]; then
+    kv ok 0
+    kv message "Invalid time. Use HH:MM (24-hour)."
+    exit 1
+  fi
+  if [[ ! -f "/usr/share/zoneinfo/$tz" && "$tz" != "UTC" ]]; then
+    kv ok 0
+    kv message "Unknown timezone: $tz"
+    exit 1
+  fi
+  write_db_retention_cron "$enabled" "$acc_days" "$legs_days" "$hm" "$tz"
+  cron_list
+  if [[ "$enabled" == "1" ]]; then
+    kv message "DB retention saved: daily ${hm} ${tz}; keep ACC ${acc_days}d, unlinked legs ${legs_days}d."
+  else
+    kv message "DB retention disabled (cron removed)."
+  fi
+}
+
 cron_run_backup() {
   if [[ ! -x /usr/local/sbin/ownswitch-backup ]]; then
     kv ok 0
@@ -328,6 +444,26 @@ cron_run_report() {
   echo "$out" >>/var/log/ownswitch/rollup.log || true
   kv ok 1
   kv message "Report rollup finished. $(echo "$out" | tr '\n' ' ' | cut -c1-240)"
+}
+
+cron_run_db_retention() {
+  local script="${APP_BIN}/purge_db_retention.php"
+  if [[ ! -f "$script" ]]; then
+    kv ok 0
+    kv message "purge_db_retention.php not found at $script"
+    exit 1
+  fi
+  install -d -m 0755 /var/log/ownswitch
+  local out
+  if ! out="$(OWNSWITCH_ENV_FILE=/etc/ownswitch/ownswitch.env $PHP_BIN "$script" --force 2>&1)"; then
+    kv ok 0
+    kv message "DB retention purge failed: $(echo "$out" | tr '\n' ' ' | cut -c1-300)"
+    echo "$out" >>/var/log/ownswitch/db-retention.log || true
+    exit 1
+  fi
+  echo "$out" >>/var/log/ownswitch/db-retention.log || true
+  kv ok 1
+  kv message "$(echo "$out" | tr '\n' ' ' | cut -c1-280)"
 }
 
 binlog_prune_quiet() {
@@ -390,8 +526,17 @@ case "$CMD" in
     [[ -n "$ARG2" ]] || { kv ok 0; kv message "Usage: cron-set-report MINUTES"; exit 1; }
     cron_set_report
     ;;
+  cron-set-db-retention)
+    [[ -n "$ARG2" && -n "$ARG3" && -n "$ARG4" && -n "$ARG5" ]] || {
+      kv ok 0
+      kv message "Usage: cron-set-db-retention 0|1 ACC_DAYS LEGS_DAYS HH:MM [Timezone]"
+      exit 1
+    }
+    cron_set_db_retention
+    ;;
   cron-run-backup) cron_run_backup ;;
   cron-run-report) cron_run_report ;;
+  cron-run-db-retention) cron_run_db_retention ;;
   binlog-status) binlog_status ;;
   binlog-prune) binlog_prune ;;
   *)

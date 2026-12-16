@@ -84,6 +84,7 @@ final class SystemToolsService
                 'jobs' => $this->fallbackJobs($reportMin, $viewerTz),
                 'binlog' => [],
                 'report_interval_min' => $reportMin,
+                'db_retention' => (new DbRetentionPurgeService(App::db()))->config(),
                 'viewer_timezone' => $viewerTz,
             ];
         }
@@ -140,6 +141,7 @@ final class SystemToolsService
             'editable' => '1',
             'runnable' => '1',
         ];
+        $jobs[] = $this->dbRetentionJob($viewerTz, $f);
         $jobs[] = [
             'id' => 'scheduler',
             'name' => 'Portal scheduler',
@@ -170,8 +172,8 @@ final class SystemToolsService
         if ($cronFiles !== '') {
             foreach (explode(',', $cronFiles) as $cf) {
                 $cf = trim($cf);
-                if ($cf === '' || $cf === 'ownswitch-report-rollup') {
-                    continue; // already shown as report_rollup job
+                if ($cf === '' || $cf === 'ownswitch-report-rollup' || $cf === 'ownswitch-db-retention') {
+                    continue; // already shown as dedicated jobs
                 }
                 $jobs[] = [
                     'id' => 'cron_' . $cf,
@@ -209,6 +211,7 @@ final class SystemToolsService
             'binlog' => $binlog,
             'fields' => $f,
             'report_interval_min' => $reportMin,
+            'db_retention' => (new DbRetentionPurgeService(App::db()))->config(),
             'viewer_timezone' => $viewerTz,
         ];
     }
@@ -285,6 +288,107 @@ final class SystemToolsService
         } catch (\Throwable $e) {
             return ['ok' => false, 'detail' => 'Report rollup failed: ' . mb_substr($e->getMessage(), 0, 300)];
         }
+    }
+
+    /**
+     * @param array<string,mixed> $in
+     * @return array{ok:bool,detail:string}
+     */
+    public function setDbRetentionSchedule(array $in): array
+    {
+        $svc = new DbRetentionPurgeService(App::db());
+        $saved = $svc->save($in);
+        if (!$saved['ok']) {
+            return ['ok' => false, 'detail' => $saved['detail']];
+        }
+        $cfg = $saved['config'];
+        if (!is_file(self::BIN)) {
+            return [
+                'ok' => true,
+                'detail' => $saved['detail'] . ' Install System Tools helper so /etc/cron.d is updated on the server.',
+            ];
+        }
+        $res = SudoHelper::run(self::BIN, [
+            'cron-set-db-retention',
+            !empty($cfg['enabled']) ? '1' : '0',
+            (string) (int) $cfg['acc_days'],
+            (string) (int) $cfg['legs_days'],
+            (string) $cfg['time_hm'],
+            (string) $cfg['timezone'],
+        ]);
+        if ($res['ok']) {
+            return ['ok' => true, 'detail' => $res['detail'] !== '' ? $res['detail'] : $saved['detail']];
+        }
+        return [
+            'ok' => false,
+            'detail' => $res['detail'] . ' (portal setting was still saved.)',
+        ];
+    }
+
+    /** @return array{ok:bool,detail:string} */
+    public function runDbRetentionNow(): array
+    {
+        @set_time_limit(0);
+        if (is_file(self::BIN)) {
+            $res = SudoHelper::run(self::BIN, ['cron-run-db-retention']);
+            if ($res['ok']) {
+                return ['ok' => true, 'detail' => $res['detail']];
+            }
+            // Fall through if helper is outdated.
+        }
+        try {
+            $r = (new DbRetentionPurgeService(App::db()))->run(['enabled' => true]);
+            return ['ok' => !empty($r['ok']), 'detail' => (string) ($r['detail'] ?? 'Done')];
+        } catch (\Throwable $e) {
+            return ['ok' => false, 'detail' => 'DB retention purge failed: ' . mb_substr($e->getMessage(), 0, 300)];
+        }
+    }
+
+    /**
+     * @param array<string,string> $helperFields
+     * @return array<string,string>
+     */
+    private function dbRetentionJob(string $viewerTz, array $helperFields = []): array
+    {
+        $svc = new DbRetentionPurgeService(App::db());
+        $cfg = $svc->config();
+        $hm = (string) ($cfg['time_hm'] ?? DbRetentionPurgeService::DEFAULT_TIME_HM);
+        $tz = (string) ($cfg['timezone'] ?? $viewerTz);
+        $enabled = !empty($cfg['enabled']);
+        $schedule = sprintf(
+            'Daily %s %s — ACC/missed %dd, unlinked legs %dd',
+            $hm,
+            $tz,
+            (int) $cfg['acc_days'],
+            (int) $cfg['legs_days']
+        );
+        $active = (string) ($helperFields['db_retention_cron_active'] ?? '');
+        if ($active === '') {
+            $active = is_file('/etc/cron.d/ownswitch-db-retention') ? 'active' : ($enabled ? 'pending' : 'disabled');
+        }
+        if (!$enabled) {
+            $active = 'disabled';
+        }
+        $last = $svc->lastRunDisplay($viewerTz);
+        if ($last === '' && trim((string) ($helperFields['db_retention_last_line'] ?? '')) !== '') {
+            $last = trim((string) $helperFields['db_retention_last_line']);
+        }
+        return [
+            'id' => 'db_retention',
+            'name' => 'DB retention (ACC / legs)',
+            'schedule' => $schedule,
+            'timezone' => $tz,
+            'time_hm' => $hm,
+            'active' => $active,
+            'enabled' => $enabled ? '1' : '0',
+            'next' => $svc->nextRunDisplay($viewerTz),
+            'last' => $last,
+            'editable' => '1',
+            'runnable' => '1',
+            'acc_days' => (string) (int) $cfg['acc_days'],
+            'legs_days' => (string) (int) $cfg['legs_days'],
+            'last_result' => (string) ($cfg['last_result'] ?? ''),
+        ];
     }
 
     /** Last successful CDR→Reports rollup, shown in the admin's profile timezone. */
@@ -393,6 +497,7 @@ final class SystemToolsService
                 'editable' => '1',
                 'runnable' => '1',
             ],
+            $this->dbRetentionJob($viewerTz),
         ];
     }
 

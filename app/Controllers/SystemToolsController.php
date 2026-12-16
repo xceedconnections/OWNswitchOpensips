@@ -98,6 +98,9 @@ final class SystemToolsController extends BaseController
             'cron' => $cron,
             'reportIntervals' => SystemToolsService::REPORT_INTERVALS,
             'reportIntervalMin' => (int) ($cron['report_interval_min'] ?? 5),
+            'dbRetention' => is_array($cron['db_retention'] ?? null)
+                ? $cron['db_retention']
+                : (new \Ownswitch\Services\System\DbRetentionPurgeService($this->db()))->config(),
             'viewerTimezone' => $viewerTz,
             'restartStatus' => $restart,
             'apiEnabled' => $apiEnabled,
@@ -381,6 +384,32 @@ final class SystemToolsController extends BaseController
                 $res['ok'] ? 'success' : 'danger'
             );
         }
+        if ($job === 'db_retention' || $job === 'retention') {
+            $tz = trim((string) $r->input('db_retention_timezone', ''));
+            if ($tz === '') {
+                $tz = $this->userTimezone($r);
+            }
+            $res = $tools->setDbRetentionSchedule([
+                'enabled' => (string) $r->input('db_retention_enabled', '0') === '1',
+                'acc_days' => (int) $r->input('db_retention_acc_days', 3),
+                'legs_days' => (int) $r->input('db_retention_legs_days', 3),
+                'time_hm' => trim((string) $r->input('db_retention_time', '03:30')),
+                'timezone' => $tz,
+            ]);
+            try {
+                $this->audit($r, 'system_tools_cron_save', 'system', null, null, [
+                    'job' => 'db_retention',
+                    'ok' => $res['ok'],
+                ]);
+            } catch (\Throwable) {
+            }
+            return $this->redirect(
+                $r,
+                '/settings/system-tools?tab=cron',
+                $res['detail'],
+                $res['ok'] ? 'success' : 'danger'
+            );
+        }
 
         $hm = trim((string) $r->input('backup_time', ''));
         // Prefer posted TZ; otherwise the admin's profile timezone (Karachi / London / US…).
@@ -431,6 +460,22 @@ final class SystemToolsController extends BaseController
             try {
                 $this->audit($r, 'system_tools_cron_run', 'system', null, null, [
                     'job' => 'report',
+                    'ok' => $res['ok'],
+                ]);
+            } catch (\Throwable) {
+            }
+            return $this->redirect(
+                $r,
+                '/settings/system-tools?tab=cron',
+                $res['detail'],
+                $res['ok'] ? 'success' : 'danger'
+            );
+        }
+        if ($job === 'db_retention' || $job === 'retention') {
+            $res = $tools->runDbRetentionNow();
+            try {
+                $this->audit($r, 'system_tools_cron_run', 'system', null, null, [
+                    'job' => 'db_retention',
                     'ok' => $res['ok'],
                 ]);
             } catch (\Throwable) {

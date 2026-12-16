@@ -21,6 +21,7 @@ $opensipsState = (string) ($rs['opensips_state'] ?? 'unknown');
 $uptime = (string) ($rs['host_uptime'] ?? '');
 $backupJob = null;
 $reportJob = null;
+$retentionJob = null;
 foreach ($jobs as $j) {
     if (($j['id'] ?? '') === 'backup') {
         $backupJob = $j;
@@ -28,7 +29,29 @@ foreach ($jobs as $j) {
     if (($j['id'] ?? '') === 'report_rollup') {
         $reportJob = $j;
     }
+    if (($j['id'] ?? '') === 'db_retention') {
+        $retentionJob = $j;
+    }
 }
+$dbRetention = is_array($dbRetention ?? null) ? $dbRetention : [];
+if ($dbRetention === [] && is_array($retentionJob)) {
+    $dbRetention = [
+        'enabled' => (($retentionJob['enabled'] ?? '') === '1'),
+        'acc_days' => (int) ($retentionJob['acc_days'] ?? 3),
+        'legs_days' => (int) ($retentionJob['legs_days'] ?? 3),
+        'time_hm' => (string) ($retentionJob['time_hm'] ?? '03:30'),
+        'timezone' => (string) ($retentionJob['timezone'] ?? ''),
+        'last_result' => (string) ($retentionJob['last_result'] ?? ''),
+    ];
+}
+$retEnabled = !empty($dbRetention['enabled']);
+$retAccDays = max(1, min(30, (int) ($dbRetention['acc_days'] ?? 3)));
+$retLegsDays = max(1, min(30, (int) ($dbRetention['legs_days'] ?? 3)));
+$retHm = (string) ($dbRetention['time_hm'] ?? '03:30');
+if ($retHm === '') {
+    $retHm = '03:30';
+}
+$retTz = (string) ($dbRetention['timezone'] ?? '');
 $viewerTimezone = \Ownswitch\Support\Timezone::normalize((string) ($viewerTimezone ?? user_timezone()));
 $backupHm = (string) ($backupJob['time_hm'] ?? '12:00');
 $backupTz = (string) ($backupJob['timezone'] ?? '');
@@ -304,12 +327,23 @@ sudo bash /opt/ownswitch-src/deploy/install-disk-clean-helper.sh</pre>
                             </td>
                             <td class="text-end">
                                 <?php if (!empty($j['runnable'])): ?>
+                                    <?php
+                                    $runJob = (string) ($j['id'] ?? '');
+                                    if ($runJob === 'report_rollup') {
+                                        $runJob = 'report';
+                                    }
+                                    $runConfirm = match ($runJob) {
+                                        'backup' => 'Create a full backup now?',
+                                        'db_retention' => 'Purge old ACC/missed and unlinked attempt legs now?',
+                                        default => 'Pull CDRs into report summaries now?',
+                                    };
+                                    ?>
                                     <form method="post" action="<?= e(url('/settings/system-tools/cron/run')) ?>" class="d-inline">
                                         <?= csrf_field() ?>
-                                        <input type="hidden" name="job" value="<?= e((string) ($j['id'] === 'report_rollup' ? 'report' : $j['id'])) ?>">
+                                        <input type="hidden" name="job" value="<?= e($runJob) ?>">
                                         <button type="submit" class="btn btn-sm btn-outline-primary" title="Run now"
                                                 data-once
-                                                data-confirm="<?= e(($j['id'] ?? '') === 'backup' ? 'Create a full backup now?' : 'Pull CDRs into report summaries now?') ?>">
+                                                data-confirm="<?= e($runConfirm) ?>">
                                             <i class="bi bi-play-fill"></i>
                                         </button>
                                     </form>
@@ -424,6 +458,89 @@ sudo bash /opt/ownswitch-src/deploy/install-disk-clean-helper.sh</pre>
                 <?php endif; ?>
             </div>
         </div>
+    </div>
+
+    <div class="os-panel p-3 mb-3">
+        <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-2">
+            <div>
+                <h2 class="h6 mb-1">DB retention (ACC / unlinked legs)</h2>
+                <p class="small text-muted mb-0">
+                    Daily purge of old OpenSIPS <span class="os-mono">acc</span> / <span class="os-mono">missed_calls</span>
+                    and unlinked <span class="os-mono">cdr_attempt_legs</span> (<span class="os-mono">cdr_id IS NULL</span>).
+                    Keeps MySQL CPU lower as tables grow.
+                </p>
+            </div>
+            <form method="post" action="<?= e(url('/settings/system-tools/cron/run')) ?>" class="d-inline">
+                <?= csrf_field() ?>
+                <input type="hidden" name="job" value="db_retention">
+                <button type="submit" class="btn btn-sm btn-outline-primary" title="Run now" data-once
+                        data-confirm="Purge old ACC/missed and unlinked attempt legs now?">
+                    <i class="bi bi-play-fill me-1"></i>Run now
+                </button>
+            </form>
+        </div>
+        <?php if ($retentionJob): ?>
+            <p class="small mb-3">
+                <?php if (($retentionJob['last'] ?? '') !== ''): ?>
+                    <span class="text-muted">Last run:</span> <span class="os-mono"><?= e((string) $retentionJob['last']) ?></span>
+                    <br>
+                <?php endif; ?>
+                <?php if (($retentionJob['next'] ?? '') !== ''): ?>
+                    <span class="text-muted">Next run:</span> <span class="os-mono"><?= e((string) $retentionJob['next']) ?></span>
+                <?php endif; ?>
+                <?php if (($dbRetention['last_result'] ?? '') !== ''): ?>
+                    <br><span class="text-muted">Last result:</span> <span class="small"><?= e((string) $dbRetention['last_result']) ?></span>
+                <?php endif; ?>
+            </p>
+        <?php endif; ?>
+        <?php
+        if ($retTz === '' || !isset(\Ownswitch\Support\Timezone::OPTIONS[$retTz])) {
+            $retTz = $viewerTimezone;
+        }
+        ?>
+        <form method="post" action="<?= e(url('/settings/system-tools/cron')) ?>">
+            <?= csrf_field() ?>
+            <input type="hidden" name="job" value="db_retention">
+            <div class="row g-2 align-items-end">
+                <div class="col-sm-2">
+                    <div class="form-check mt-4">
+                        <input class="form-check-input" type="checkbox" value="1" id="db_retention_enabled"
+                               name="db_retention_enabled"<?= $retEnabled ? ' checked' : '' ?>>
+                        <label class="form-check-label small" for="db_retention_enabled">Enabled</label>
+                    </div>
+                </div>
+                <div class="col-sm-2">
+                    <label class="form-label small mb-1" for="db_retention_acc_days">ACC keep (days)</label>
+                    <input class="form-control" type="number" min="1" max="30" id="db_retention_acc_days"
+                           name="db_retention_acc_days" value="<?= (int) $retAccDays ?>" required>
+                </div>
+                <div class="col-sm-2">
+                    <label class="form-label small mb-1" for="db_retention_legs_days">Unlinked legs (days)</label>
+                    <input class="form-control" type="number" min="1" max="30" id="db_retention_legs_days"
+                           name="db_retention_legs_days" value="<?= (int) $retLegsDays ?>" required>
+                </div>
+                <div class="col-sm-2">
+                    <label class="form-label small mb-1" for="db_retention_time">Time (24h)</label>
+                    <input class="form-control" type="time" id="db_retention_time" name="db_retention_time"
+                           value="<?= e($retHm) ?>" required>
+                </div>
+                <div class="col-sm-2">
+                    <label class="form-label small mb-1" for="db_retention_timezone">Timezone</label>
+                    <select class="form-select" id="db_retention_timezone" name="db_retention_timezone">
+                        <?php foreach (\Ownswitch\Support\Timezone::GROUPS as $group => $opts): ?>
+                            <optgroup label="<?= e((string) $group) ?>">
+                                <?php foreach ($opts as $k => $label): ?>
+                                    <option value="<?= e((string) $k) ?>"<?= $retTz === $k ? ' selected' : '' ?>><?= e((string) $label) ?></option>
+                                <?php endforeach; ?>
+                            </optgroup>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+                <div class="col-sm-2">
+                    <button type="submit" class="btn btn-primary w-100" data-once>Save</button>
+                </div>
+            </div>
+        </form>
     </div>
 
     <div class="os-panel p-3">
