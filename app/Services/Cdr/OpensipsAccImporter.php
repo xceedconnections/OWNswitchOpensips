@@ -425,6 +425,11 @@ final class OpensipsAccImporter
         if ($hangLine !== null) {
             $traceNotes[] = $hangLine;
         }
+        // Stamp Recording once into SIP Trace when media was record (ingest may refine).
+        if ($disposition === 'ANSWERED' && $mediaActual === 'record') {
+            $recDst = trim((string) $dst);
+            $traceNotes[] = 'Recording: yes' . ($recDst !== '' ? ' · ' . $recDst : '');
+        }
         if ($traceNotes !== []) {
             $payload['sip_trace'] = implode("\n", $traceNotes);
         }

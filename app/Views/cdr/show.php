@@ -252,28 +252,27 @@ if ($sipTrace !== '' || $legs !== [] || $showDelayMetrics || $usedCodec || $vend
             <span class="v"><?= e($mediaPolicy !== '' ? $mediaPolicy : '—') ?></span>
         </div>
         <?php
-        $recMeta = is_array($recordingMeta ?? null) ? $recordingMeta : null;
-        $recStatus = strtolower(trim((string) ($recMeta['status'] ?? ($cdr['recording_status'] ?? ''))));
+        // Prefer Recording: line stamped once into sip_trace at CDR save (no live recordings lookup).
+        $recFromTrace = '';
+        if (preg_match('/(?:^|\n)\s*Recording:\s*([^\r\n]+)/i', (string) ($cdr['sip_trace'] ?? ''), $recM)) {
+            $recFromTrace = trim($recM[1]);
+        }
         $dialledForRec = trim((string) ($cdr['dst_normalized'] ?? $cdr['dst_raw'] ?? ''));
-        $showRecChip = $mediaPolicy === 'record'
-            || ($recMeta !== null)
-            || in_array($recStatus, ['pending', 'available', 'missing'], true);
+        if ($dialledForRec === '' && $recFromTrace !== '' && preg_match('/·\s*(\S+)\s*$/u', $recFromTrace, $dm)) {
+            $dialledForRec = trim($dm[1]);
+        }
+        $showRecChip = $recFromTrace !== '' || $mediaPolicy === 'record'
+            || in_array(strtolower(trim((string) ($cdr['recording_status'] ?? ''))), ['pending', 'available'], true);
         if ($showRecChip):
-            $recLabel = match ($recStatus) {
-                'available' => 'present',
-                'pending' => 'pending',
-                'missing' => 'missing',
-                'deleted' => 'deleted',
-                default => ($mediaPolicy === 'record' ? 'expected' : $recStatus),
-            };
+            $recLabel = $recFromTrace !== '' ? $recFromTrace : ('yes' . ($dialledForRec !== '' ? ' · ' . $dialledForRec : ''));
             $recHref = $dialledForRec !== ''
                 ? url('/recordings?' . http_build_query(['q' => $dialledForRec]))
                 : url('/recordings');
             ?>
-        <div class="os-siptrace-chip" title="Open Recordings filtered by dialled number (play/download only there)">
+        <div class="os-siptrace-chip" title="Stamped at CDR save — open Recordings by dialled number">
             <span class="k">Recording</span>
             <span class="v">
-                <a href="<?= e($recHref) ?>" class="text-decoration-none"><?= e($recLabel) ?><?php if ($dialledForRec !== ''): ?> · <?= e($dialledForRec) ?><?php endif; ?></a>
+                <a href="<?= e($recHref) ?>" class="text-decoration-none"><?= e($recLabel) ?></a>
             </span>
         </div>
         <?php endif; ?>

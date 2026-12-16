@@ -202,13 +202,20 @@ final class CdrIngestService
             $row['carrier_id'] = $this->carrierOfTrunk($d['carrier_trunk_id']);
         }
 
-        // Always stamp Delay BYE / MCD / Codec / Hangup on sip_trace (including 0s → not applied).
+        // Always stamp Delay BYE / MCD / Codec / Hangup / Recording on sip_trace once at save.
+        $recNote = null;
+        $mediaActual = strtolower(trim((string) ($row['media_policy_actual'] ?? $d['media_policy_actual'] ?? '')));
+        if ($answered && ($mediaActual === 'record' || ($row['recording_status'] ?? '') === 'pending')) {
+            $recDst = trim((string) ($row['dst_normalized'] ?? $d['dst_normalized'] ?? $row['dst_raw'] ?? $d['dst_raw'] ?? ''));
+            $recNote = ['status' => 'yes', 'dst' => $recDst];
+        }
         $row['sip_trace'] = $this->annotateSipTrace(
             isset($row['sip_trace']) ? (string) $row['sip_trace'] : ($d['sip_trace'] ?? null),
             $duration,
             $d['carrier_trunk_id'] ?? null,
             isset($row['codec']) ? (string) $row['codec'] : ($d['codec'] ?? null),
-            isset($row['hangup_initiator']) ? (string) $row['hangup_initiator'] : ($d['hangup_initiator'] ?? null)
+            isset($row['hangup_initiator']) ? (string) $row['hangup_initiator'] : ($d['hangup_initiator'] ?? null),
+            $recNote
         );
 
         // Persist CDR + ledger atomically so a crash can never leave a charge without a CDR (or vice versa).
@@ -550,13 +557,24 @@ final class CdrIngestService
         return DelayedBye::carrierDuration($actual, $mcd, $extra, true);
     }
 
-    /** Merge Delay BYE / MCD / Codec / Hangup annotation into sip_trace for CDR detail. */
-    private function annotateSipTrace(?string $trace, int $actual, ?int $trunkId, ?string $codec = null, ?string $hangup = null): ?string
-    {
+    /**
+     * Merge Delay BYE / MCD / Codec / Hangup / Recording into sip_trace once at CDR save.
+     * Recording is stamped here — CDR detail must not re-query recordings/SIP Trace for it.
+     *
+     * @param array{status?:string,dst?:string}|null $recording
+     */
+    private function annotateSipTrace(
+        ?string $trace,
+        int $actual,
+        ?int $trunkId,
+        ?string $codec = null,
+        ?string $hangup = null,
+        ?array $recording = null
+    ): ?string {
         $base = trim((string) $trace);
-        // Drop prior annotation lines so corrected values win.
+        // Drop prior annotation lines so corrected values win (single stamp per save).
         $base = trim((string) preg_replace(
-            '/(?:^|\n)(?:Delay BYE|Delay MCD|Hold added|Delay applied|Buy uses hold|Codec|Vendor dial|Hangup):[^\n]*/i',
+            '/(?:^|\n)(?:Delay BYE|Delay MCD|Hold added|Delay applied|Buy uses hold|Codec|Vendor dial|Hangup|Recording):[^\n]*/i',
             '',
             $base
         ));
@@ -571,6 +589,14 @@ final class CdrIngestService
         $hangLine = \Ownswitch\Support\HangupSide::traceLine($hangup);
         if ($hangLine !== null) {
             $notes[] = $hangLine;
+        }
+        if (is_array($recording)) {
+            $st = strtolower(trim((string) ($recording['status'] ?? 'yes')));
+            if ($st === '') {
+                $st = 'yes';
+            }
+            $dst = trim((string) ($recording['dst'] ?? ''));
+            $notes[] = 'Recording: ' . $st . ($dst !== '' ? ' · ' . $dst : '');
         }
         if ($trunkId !== null && $trunkId > 0) {
             try {
