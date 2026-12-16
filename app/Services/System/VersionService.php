@@ -225,8 +225,22 @@ final class VersionService
     {
         $sha = '';
         $date = '';
-        // Prefer full git SHA from source checkout
-        if (is_dir(self::SRC . '/.git')) {
+        // Prefer the live release symlink (what nginx/PHP actually serves).
+        // Src HEAD can move during a failed/partial update and hide "Update available".
+        $link = @readlink(self::CURRENT);
+        if (is_string($link) && preg_match('/-([0-9a-f]{7,40})$/i', basename($link), $m)) {
+            $sha = strtolower($m[1]);
+            if (is_dir(self::SRC . '/.git') && preg_match('/^[0-9a-f]{7,40}$/', $sha)) {
+                $dout = [];
+                exec(
+                    'git -C ' . escapeshellarg(self::SRC)
+                    . ' show -s --format=%ci ' . escapeshellarg($sha) . ' 2>/dev/null',
+                    $dout
+                );
+                $date = trim($dout[0] ?? '');
+            }
+        }
+        if ($sha === '' && is_dir(self::SRC . '/.git')) {
             $out = [];
             $code = 0;
             exec('git -C ' . escapeshellarg(self::SRC) . ' rev-parse HEAD 2>/dev/null', $out, $code);
@@ -235,12 +249,6 @@ final class VersionService
                 $dout = [];
                 exec('git -C ' . escapeshellarg(self::SRC) . ' show -s --format=%ci HEAD 2>/dev/null', $dout);
                 $date = trim($dout[0] ?? '');
-            }
-        }
-        if ($sha === '') {
-            $link = @readlink(self::CURRENT);
-            if (is_string($link) && preg_match('/-([0-9a-f]{7,40})$/i', basename($link), $m)) {
-                $sha = strtolower($m[1]);
             }
         }
         return [

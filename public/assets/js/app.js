@@ -2,22 +2,61 @@
 (function () {
     'use strict';
 
-    document.addEventListener('submit', function (ev) {
-        var msg = ev.target && ev.target.getAttribute ? ev.target.getAttribute('data-confirm') : null;
-        if (msg && !window.confirm(msg)) {
-            ev.preventDefault();
-        }
-    });
-
-    document.querySelectorAll('form[data-submitter-confirm]').forEach(function (form) {
-        form.addEventListener('submit', function (ev) {
-            var btn = ev.submitter;
-            var msg = btn && btn.getAttribute ? btn.getAttribute('data-confirm') : null;
-            if (msg && !window.confirm(msg)) {
-                ev.preventDefault();
+    // data-confirm: two-click arm (no window.confirm). Browsers that block dialogs
+    // ("don't show again") make confirm() always false and permanently stop submit.
+    (function () {
+        var disarmTimers = new WeakMap();
+        var armConfirm = function (form, btn, msg) {
+            form.setAttribute('data-confirm-armed', '1');
+            if (btn) {
+                if (!btn.getAttribute('data-confirm-orig')) {
+                    btn.setAttribute('data-confirm-orig', (btn.textContent || '').trim());
+                }
+                btn.textContent = 'Click again to confirm';
+                btn.classList.add('btn-warning');
+                btn.title = msg || 'Click again to confirm';
             }
+            var prev = disarmTimers.get(form);
+            if (prev) { window.clearTimeout(prev); }
+            disarmTimers.set(form, window.setTimeout(function () {
+                form.removeAttribute('data-confirm-armed');
+                if (btn && btn.getAttribute('data-confirm-orig')) {
+                    btn.textContent = btn.getAttribute('data-confirm-orig');
+                    btn.classList.remove('btn-warning');
+                    btn.removeAttribute('title');
+                }
+            }, 8000));
+        };
+        document.addEventListener('submit', function (ev) {
+            var form = ev.target;
+            if (!form || !form.getAttribute) { return; }
+            var msg = form.getAttribute('data-confirm');
+            if (!msg) { return; }
+            if (form.getAttribute('data-confirm-armed') === '1') {
+                form.removeAttribute('data-confirm-armed');
+                var t = disarmTimers.get(form);
+                if (t) { window.clearTimeout(t); }
+                return;
+            }
+            ev.preventDefault();
+            ev.stopImmediatePropagation();
+            armConfirm(form, ev.submitter || form.querySelector('button[type="submit"]'), msg);
+        }, true);
+        document.querySelectorAll('form[data-submitter-confirm]').forEach(function (form) {
+            form.addEventListener('submit', function (ev) {
+                var btn = ev.submitter;
+                var msg = btn && btn.getAttribute ? btn.getAttribute('data-confirm') : null;
+                if (!msg) { return; }
+                if (form.getAttribute('data-confirm-armed') === '1') {
+                    form.removeAttribute('data-confirm-armed');
+                    return;
+                }
+                ev.preventDefault();
+                ev.stopImmediatePropagation();
+                armConfirm(form, btn, msg);
+            }, true);
         });
-    });
+    })();
     document.querySelectorAll('[data-check-all]').forEach(function (master) {
         master.addEventListener('change', function () {
             var root = master.closest('form') || document;

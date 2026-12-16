@@ -75,11 +75,11 @@ $can = !empty($s['can_update']) || !empty($s['helper']);
 
     <form method="post" action="<?= e(url('/settings/version/update')) ?>" data-confirm="Update / redeploy Ownswitch from GitHub now? Stay on this page until it finishes (can take 1–2 minutes).">
         <?= csrf_field() ?>
-        <button type="submit" class="btn btn-primary" data-once<?= !$can ? ' disabled' : '' ?>>
+        <button type="submit" class="btn btn-primary"<?= !$can ? ' disabled' : '' ?>>
             <i class="bi bi-cloud-download me-1"></i><?= $upd ? 'Update now' : 'Redeploy now' ?>
         </button>
         <a class="btn btn-outline-secondary" href="<?= e(url('/settings/version')) ?>"><i class="bi bi-arrow-clockwise me-1"></i>Check again</a>
-        <div class="form-text mt-2 mb-0">Uses a normal browser submit (not AJAX) so PHP-FPM reload during deploy does not strand the request.</div>
+        <div class="form-text mt-2 mb-0">First click arms the button; click again to confirm (no browser dialog). Stay on this page until it finishes (1–2 minutes).</div>
     </form>
 
     <?php if (!$can): ?>
