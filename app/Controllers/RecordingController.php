@@ -13,8 +13,11 @@ final class RecordingController extends BaseController
     public function index(Request $r, array $p = []): Response
     {
         $svc = new RecordingService($this->db());
+        // Drain only the small link-queue (CDRs you set to record) — no full cdrs scan.
         try {
-            $svc->syncPending();
+            if ($svc->hasLinkWork()) {
+                $svc->processLinkQueue(50);
+            }
         } catch (\Throwable $e) {
             error_log('[ownswitch] recordings sync: ' . $e->getMessage());
         }

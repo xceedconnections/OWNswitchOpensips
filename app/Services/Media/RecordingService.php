@@ -13,6 +13,7 @@ use PDO;
 final class RecordingService
 {
     private BaseRepository $repo;
+    private static bool $linkQueueReady = false;
 
     public function __construct(private PDO $pdo, private ?string $baseDir = null, private ?string $spoolDir = null)
     {
@@ -254,33 +255,179 @@ final class RecordingService
     }
 
     /**
-     * Link pending record-policy CDRs to wav files (Call-ID or UUID names).
-     * Also converts rtpengine pcap spool files when the recording daemon cannot
-     * (userspace/pcap mode without kernel module).
+     * Drain the tiny recording_link_queue (cdr ids that still need a WAV).
+     * Never full-scans cdrs — only the few "record" calls you turned on.
      */
-    public function syncPending(int $limit = 100): int
+    public function processLinkQueue(int $limit = 40): int
     {
-        $limit = max(1, min(500, $limit));
-        // Bound + status index — unbounded pending scan of all cdrs caused multi‑second MySQL spikes.
+        $this->ensureLinkQueue();
+        $limit = max(1, min(200, $limit));
         $st = $this->pdo->query(
-            "SELECT id, uuid, external_cdr_key, sip_call_id, customer_id, reseller_id, duration_actual
-             FROM cdrs
-             WHERE recording_status = 'pending' AND customer_id IS NOT NULL
-               AND setup_at >= (UTC_TIMESTAMP() - INTERVAL 3 DAY)
-             ORDER BY id DESC
+            "SELECT q.cdr_id, q.attempts, c.uuid, c.external_cdr_key, c.sip_call_id,
+                    c.customer_id, c.reseller_id, c.duration_actual, c.recording_status, c.end_at
+             FROM recording_link_queue q
+             INNER JOIN cdrs c ON c.id = q.cdr_id
+             WHERE q.next_try_at <= UTC_TIMESTAMP(3)
+             ORDER BY q.next_try_at ASC, q.cdr_id ASC
              LIMIT {$limit}"
         );
         $linked = 0;
         foreach ($st ? ($st->fetchAll(PDO::FETCH_ASSOC) ?: []) : [] as $row) {
-            $this->ensureWavFromPcap($row);
-            if ($this->attachCdrRow($row)) {
-                $linked++;
-            } elseif ($this->shouldMarkMissing($row)) {
-                $this->pdo->prepare("UPDATE cdrs SET recording_status = 'missing' WHERE id = ? AND recording_status = 'pending'")
-                    ->execute([(int) $row['id']]);
+            $cdrId = (int) ($row['cdr_id'] ?? 0);
+            if ($cdrId <= 0) {
+                continue;
+            }
+            $status = strtolower(trim((string) ($row['recording_status'] ?? '')));
+            if ($status === 'available' || $status === 'deleted') {
+                $this->dequeueLink($cdrId);
+                continue;
+            }
+            if ($status !== 'pending' || (int) ($row['customer_id'] ?? 0) <= 0) {
+                $this->dequeueLink($cdrId);
+                continue;
+            }
+            $payload = [
+                'id' => $cdrId,
+                'uuid' => (string) ($row['uuid'] ?? ''),
+                'external_cdr_key' => (string) ($row['external_cdr_key'] ?? ''),
+                'sip_call_id' => (string) ($row['sip_call_id'] ?? ''),
+                'customer_id' => (int) $row['customer_id'],
+                'reseller_id' => $row['reseller_id'] ?? null,
+                'duration_actual' => (int) ($row['duration_actual'] ?? 0),
+            ];
+            try {
+                $this->ensureWavFromPcap($payload);
+                if ($this->attachCdrRow($payload)) {
+                    $linked++;
+                    continue;
+                }
+                // Already linked on a prior pass.
+                $exists = $this->pdo->prepare('SELECT id FROM recordings WHERE cdr_id = ? LIMIT 1');
+                $exists->execute([$cdrId]);
+                if ($exists->fetchColumn()) {
+                    $this->pdo->prepare("UPDATE cdrs SET recording_status = 'available' WHERE id = ? AND recording_status = 'pending'")
+                        ->execute([$cdrId]);
+                    $this->dequeueLink($cdrId);
+                    $linked++;
+                    continue;
+                }
+                if ($this->shouldMarkMissing($payload + ['end_at' => $row['end_at'] ?? null])) {
+                    $this->pdo->prepare("UPDATE cdrs SET recording_status = 'missing' WHERE id = ? AND recording_status = 'pending'")
+                        ->execute([$cdrId]);
+                    $this->dequeueLink($cdrId);
+                    continue;
+                }
+                $this->bumpLinkAttempt($cdrId, (int) ($row['attempts'] ?? 0));
+            } catch (\Throwable $e) {
+                $this->bumpLinkAttempt($cdrId, (int) ($row['attempts'] ?? 0), mb_substr($e->getMessage(), 0, 180));
             }
         }
         return $linked;
+    }
+
+    /** @deprecated Use processLinkQueue — kept for call sites / older workers. */
+    public function syncPending(int $limit = 100): int
+    {
+        return $this->processLinkQueue($limit);
+    }
+
+    /** True when at least one CDR is waiting for a WAV (cheap; empty = no MySQL work). */
+    public function hasLinkWork(): bool
+    {
+        $this->ensureLinkQueue();
+        try {
+            $st = $this->pdo->query(
+                'SELECT 1 FROM recording_link_queue WHERE next_try_at <= UTC_TIMESTAMP(3) LIMIT 1'
+            );
+            return (bool) ($st && $st->fetchColumn());
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
+    /** Enqueue a CDR after ingest if the WAV was not ready yet. */
+    public function enqueueLink(int $cdrId): void
+    {
+        $cdrId = (int) $cdrId;
+        if ($cdrId <= 0) {
+            return;
+        }
+        $this->ensureLinkQueue();
+        try {
+            $this->pdo->prepare(
+                'INSERT IGNORE INTO recording_link_queue (cdr_id, attempts, next_try_at)
+                 VALUES (?, 0, UTC_TIMESTAMP(3))'
+            )->execute([$cdrId]);
+        } catch (\Throwable) {
+        }
+    }
+
+    public function dequeueLink(int $cdrId): void
+    {
+        $cdrId = (int) $cdrId;
+        if ($cdrId <= 0) {
+            return;
+        }
+        $this->ensureLinkQueue();
+        try {
+            $this->pdo->prepare('DELETE FROM recording_link_queue WHERE cdr_id = ?')->execute([$cdrId]);
+        } catch (\Throwable) {
+        }
+    }
+
+    /**
+     * One-shot link for CDR detail / recordings UI (no table scan).
+     * @return bool true when a recording row is now available for this CDR
+     */
+    public function tryLinkCdr(int $cdrId): bool
+    {
+        $cdrId = (int) $cdrId;
+        if ($cdrId <= 0) {
+            return false;
+        }
+        $st = $this->pdo->prepare(
+            "SELECT id, uuid, external_cdr_key, sip_call_id, customer_id, reseller_id,
+                    duration_actual, recording_status, end_at
+             FROM cdrs WHERE id = ? LIMIT 1"
+        );
+        $st->execute([$cdrId]);
+        $row = $st->fetch(PDO::FETCH_ASSOC);
+        if (!$row) {
+            return false;
+        }
+        $status = strtolower(trim((string) ($row['recording_status'] ?? '')));
+        if ($status === 'available') {
+            $ex = $this->pdo->prepare('SELECT id FROM recordings WHERE cdr_id = ? LIMIT 1');
+            $ex->execute([$cdrId]);
+            return (bool) $ex->fetchColumn();
+        }
+        if ($status !== 'pending' || (int) ($row['customer_id'] ?? 0) <= 0) {
+            $this->dequeueLink($cdrId);
+            return false;
+        }
+        $payload = [
+            'id' => $cdrId,
+            'uuid' => (string) ($row['uuid'] ?? ''),
+            'external_cdr_key' => (string) ($row['external_cdr_key'] ?? ''),
+            'sip_call_id' => (string) ($row['sip_call_id'] ?? ''),
+            'customer_id' => (int) $row['customer_id'],
+            'reseller_id' => $row['reseller_id'] ?? null,
+            'duration_actual' => (int) ($row['duration_actual'] ?? 0),
+        ];
+        $this->ensureWavFromPcap($payload);
+        if ($this->attachCdrRow($payload)) {
+            return true;
+        }
+        $ex = $this->pdo->prepare('SELECT id FROM recordings WHERE cdr_id = ? LIMIT 1');
+        $ex->execute([$cdrId]);
+        if ($ex->fetchColumn()) {
+            $this->pdo->prepare("UPDATE cdrs SET recording_status = 'available' WHERE id = ?")->execute([$cdrId]);
+            $this->dequeueLink($cdrId);
+            return true;
+        }
+        // Keep waiting — ensure it stays on the small queue for the worker.
+        $this->enqueueLink($cdrId);
+        return false;
     }
 
     /**
@@ -295,10 +442,17 @@ final class RecordingService
         if ($this->findPcapForCall((string) ($row['sip_call_id'] ?? '')) !== null) {
             return false; // pcap present but convert failed; keep pending for retry
         }
-        // Only mark missing once the CDR is old enough that late pcap close is unlikely.
         $id = (int) ($row['id'] ?? 0);
         if ($id <= 0) {
             return false;
+        }
+        // Prefer end_at when present; else created_at-ish via queue age handled by attempts.
+        if (!empty($row['end_at'])) {
+            try {
+                $end = new \DateTimeImmutable((string) $row['end_at'], new \DateTimeZone('UTC'));
+                return $end < new \DateTimeImmutable('-5 minutes', new \DateTimeZone('UTC'));
+            } catch (\Throwable) {
+            }
         }
         $st = $this->pdo->prepare(
             "SELECT 1 FROM cdrs WHERE id = ? AND recording_status = 'pending'
@@ -306,6 +460,57 @@ final class RecordingService
         );
         $st->execute([$id]);
         return (bool) $st->fetchColumn();
+    }
+
+    private function bumpLinkAttempt(int $cdrId, int $attempts, ?string $err = null): void
+    {
+        $attempts = max(0, $attempts) + 1;
+        // Short early retries (WAV often lands in seconds), then back off.
+        $delaySec = match (true) {
+            $attempts <= 2 => 10,
+            $attempts <= 5 => 30,
+            $attempts <= 10 => 120,
+            $attempts <= 20 => 300,
+            default => 900,
+        };
+        if ($attempts >= 48) { // ~few hours of retries → give up
+            try {
+                $this->pdo->prepare("UPDATE cdrs SET recording_status = 'missing' WHERE id = ? AND recording_status = 'pending'")
+                    ->execute([$cdrId]);
+            } catch (\Throwable) {
+            }
+            $this->dequeueLink($cdrId);
+            return;
+        }
+        try {
+            $this->pdo->prepare(
+                'UPDATE recording_link_queue
+                 SET attempts = ?, next_try_at = DATE_ADD(UTC_TIMESTAMP(3), INTERVAL ? SECOND), last_error = ?
+                 WHERE cdr_id = ?'
+            )->execute([$attempts, $delaySec, $err, $cdrId]);
+        } catch (\Throwable) {
+        }
+    }
+
+    private function ensureLinkQueue(): void
+    {
+        if (self::$linkQueueReady) {
+            return;
+        }
+        try {
+            $this->pdo->exec(
+                'CREATE TABLE IF NOT EXISTS recording_link_queue (
+                    cdr_id BIGINT UNSIGNED NOT NULL PRIMARY KEY,
+                    attempts SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+                    next_try_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+                    last_error VARCHAR(190) NULL,
+                    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+                    KEY ix_rec_link_next (next_try_at, attempts)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
+            );
+        } catch (\Throwable) {
+        }
+        self::$linkQueueReady = true;
     }
 
     /** @param array<string,mixed> $row */
@@ -321,7 +526,8 @@ final class RecordingService
         if ($exists->fetchColumn()) {
             $this->pdo->prepare("UPDATE cdrs SET recording_status = 'available' WHERE id = ? AND recording_status = 'pending'")
                 ->execute([$cdrId]);
-            return false;
+            $this->dequeueLink($cdrId);
+            return true;
         }
 
         $relative = $this->findExistingRelative($row);
@@ -340,6 +546,7 @@ final class RecordingService
         $reseller = isset($row['reseller_id']) && $row['reseller_id'] !== null ? (int) $row['reseller_id'] : null;
         $this->register($customerId, $reseller, $cdrId, $relative, (int) ($row['duration_actual'] ?? 0), $days);
         $this->pdo->prepare("UPDATE cdrs SET recording_status = 'available' WHERE id = ?")->execute([$cdrId]);
+        $this->dequeueLink($cdrId);
         return true;
     }
 

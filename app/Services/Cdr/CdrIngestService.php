@@ -258,9 +258,17 @@ final class CdrIngestService
                     'duration_actual' => $duration,
                 ];
                 $rec->ensureWavFromPcap($payload);
-                $rec->attachCdrRow($payload);
+                // Immediate link when WAV already on disk; otherwise park on the tiny link queue
+                // (worker + CDR/Recordings UI drain that queue — no full cdrs pending scan).
+                if (!$rec->attachCdrRow($payload)) {
+                    $rec->enqueueLink($id);
+                }
             } catch (\Throwable $e) {
                 error_log('[ownswitch] recording attach: ' . $e->getMessage());
+                try {
+                    (new \Ownswitch\Services\Media\RecordingService($this->pdo))->enqueueLink($id);
+                } catch (\Throwable) {
+                }
             }
         }
 

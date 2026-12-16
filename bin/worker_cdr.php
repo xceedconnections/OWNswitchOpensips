@@ -136,12 +136,16 @@ $cycle = static function (int $cycleNum) use ($pdo, $ingest, $prepaid, $limit, $
         }
     }
 
-    // Recordings — every ~10 cycles so media work does not ride every ACC burst.
-    if ($cycleNum % 10 === 0) {
+    // Recordings — only when the tiny link-queue has work (scam-monitor "record a few calls" path).
+    // Never scans all cdrs for recording_status=pending.
+    if ($cycleNum % 3 === 0) {
         try {
-            $linked = (new RecordingService($pdo))->syncPending(min(40, $limit));
-            if ($linked > 0) {
-                echo gmdate('c') . " linked {$linked} recording(s)\n";
+            $rec = new RecordingService($pdo);
+            if ($rec->hasLinkWork()) {
+                $linked = $rec->processLinkQueue(min(40, $limit));
+                if ($linked > 0) {
+                    echo gmdate('c') . " linked {$linked} recording(s)\n";
+                }
             }
         } catch (\Throwable $e) {
             fwrite(STDERR, 'recording sync: ' . $e->getMessage() . "\n");

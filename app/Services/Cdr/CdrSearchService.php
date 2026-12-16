@@ -379,6 +379,16 @@ final class CdrSearchService
         if ($row['area_description'] === null && ($dn !== '' || $rawDn !== '')) {
             $row['area_description'] = $this->areaNameOne($dn !== '' ? $dn : $rawDn);
         }
+        // Lazy link: opening a CDR that was recorded tries once if WAV arrived (no background scan).
+        if (strtolower(trim((string) ($row['recording_status'] ?? ''))) === 'pending') {
+            try {
+                $rs = new \Ownswitch\Services\Media\RecordingService($this->pdo);
+                if ($rs->tryLinkCdr((int) $row['id'])) {
+                    $row['recording_status'] = 'available';
+                }
+            } catch (\Throwable) {
+            }
+        }
         $rec = $this->recordingIds([(int) $row['id']]);
         $row['recording_id'] = $rec[(int) $row['id']] ?? null;
         if (!$scope->isStaff()) {
