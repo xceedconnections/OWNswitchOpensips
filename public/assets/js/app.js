@@ -1527,9 +1527,19 @@
             boxes.forEach(function (cb) { if (cb.checked) { n++; } });
             if (recBulk) {
                 recBulk.disabled = n === 0;
-                recBulk.textContent = n > 0 ? 'Delete selected (' + n + ')' : 'Delete selected';
+                // textContent keeps a plain label (no child nodes to wipe).
+                recBulk.textContent = n > 0 ? ('Delete selected (' + n + ')') : 'Delete selected';
             }
-            if (recAll) { recAll.checked = boxes.length > 0 && n === boxes.length; }
+            if (recAll) {
+                recAll.checked = boxes.length > 0 && n === boxes.length;
+                recAll.indeterminate = n > 0 && n < boxes.length;
+            }
+            var hint = document.getElementById('rec-selected-hint');
+            if (hint) {
+                hint.textContent = n > 0
+                    ? (n + ' selected — delete removes DB rows and WAV/pcap files')
+                    : 'Select rows, then delete — removes DB rows and WAV/pcap files';
+            }
         };
         if (recAll) {
             recAll.addEventListener('change', function () {
@@ -1541,22 +1551,31 @@
         if (recSelectAllBtn) {
             recSelectAllBtn.addEventListener('click', function () {
                 recForm.querySelectorAll('.rec-row-check').forEach(function (cb) { cb.checked = true; });
-                if (recAll) { recAll.checked = true; }
+                if (recAll) { recAll.checked = true; recAll.indeterminate = false; }
                 syncRec();
             });
         }
-        recForm.querySelectorAll('.rec-row-check').forEach(function (cb) {
-            cb.addEventListener('change', syncRec);
+        // Delegation so rows still sync if the table is re-rendered.
+        recForm.addEventListener('change', function (ev) {
+            if (ev.target && ev.target.classList && ev.target.classList.contains('rec-row-check')) {
+                syncRec();
+            }
         });
         syncRec();
         recForm.addEventListener('submit', function (ev) {
-            var btn = ev.submitter;
-            if (btn && btn.getAttribute('data-bulk') === '1' && !recForm.querySelector('.rec-row-check:checked')) {
-                ev.preventDefault();
-                ev.stopImmediatePropagation();
-                return;
+            var btn = ev.submitter || document.activeElement;
+            var isBulk = btn && btn.getAttribute && btn.getAttribute('data-bulk') === '1';
+            // Single-row Delete uses formaction — do not require checkboxes.
+            if (isBulk) {
+                var checked = recForm.querySelectorAll('.rec-row-check:checked');
+                if (!checked.length) {
+                    ev.preventDefault();
+                    ev.stopImmediatePropagation();
+                    window.alert('Select at least one recording first.');
+                    return;
+                }
             }
-            var msg = btn && btn.getAttribute('data-confirm');
+            var msg = btn && btn.getAttribute ? btn.getAttribute('data-confirm') : null;
             if (msg && !window.confirm(msg)) {
                 ev.preventDefault();
                 ev.stopImmediatePropagation();

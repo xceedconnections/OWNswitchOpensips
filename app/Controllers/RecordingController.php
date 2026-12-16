@@ -14,10 +14,14 @@ final class RecordingController extends BaseController
     {
         $svc = new RecordingService($this->db());
         // Drain Recordings pending/missing + disk files — never scan CDRs for recording_status.
-        try {
-            $svc->refreshRecordingsMenu(150);
-        } catch (\Throwable $e) {
-            error_log('[ownswitch] recordings refresh: ' . $e->getMessage());
+        // Skip right after a delete so removed rows are not immediately rediscovered in the same click.
+        $skipRefresh = (string) $r->query('deleted', '') === '1';
+        if (!$skipRefresh) {
+            try {
+                $svc->refreshRecordingsMenu(150);
+            } catch (\Throwable $e) {
+                error_log('[ownswitch] recordings refresh: ' . $e->getMessage());
+            }
         }
         $sort = is_string($r->query('sort')) ? (string) $r->query('sort') : 'id';
         $dir = is_string($r->query('dir')) ? (string) $r->query('dir') : 'desc';
@@ -53,7 +57,11 @@ final class RecordingController extends BaseController
             $this->audit($r, 'recording_delete', 'recordings', $id, null, null);
         }
         $q = trim((string) $r->input('q', $r->query('q') ?? ''));
-        $back = '/recordings' . ($q !== '' ? ('?' . http_build_query(['q' => $q])) : '');
+        $params = ['deleted' => '1'];
+        if ($q !== '') {
+            $params['q'] = $q;
+        }
+        $back = '/recordings?' . http_build_query($params);
         return $this->redirect(
             $r,
             $back,
@@ -72,24 +80,25 @@ final class RecordingController extends BaseController
         $ids = [];
         if (is_array($raw)) {
             $ids = array_map('intval', $raw);
+        } elseif (is_string($raw) && $raw !== '') {
+            foreach (preg_split('/[\s,;]+/', $raw) ?: [] as $part) {
+                $ids[] = (int) $part;
+            }
         }
-        $ids = array_values(array_filter($ids, static fn (int $id): bool => $id > 0));
+        $ids = array_values(array_unique(array_filter($ids, static fn (int $id): bool => $id > 0)));
         if (count($ids) > 200) {
             $ids = array_slice($ids, 0, 200);
         }
-        $page = max(1, (int) $r->input('page', 1));
         $q = trim((string) $r->input('q', ''));
-        $params = [];
-        if ($page > 1) {
-            $params['page'] = (string) $page;
-        }
+        $params = ['deleted' => '1'];
         if ($q !== '') {
             $params['q'] = $q;
         }
-        $back = '/recordings' . ($params !== [] ? ('?' . http_build_query($params)) : '');
+        $back = '/recordings?' . http_build_query($params);
         if ($ids === []) {
             return $this->redirect($r, $back, 'Select at least one recording.', 'danger');
         }
+        @set_time_limit(120);
         $n = (new RecordingService($this->db()))->deleteMany($ids, $this->scope($r));
         $this->audit($r, 'recording_delete', 'recordings', null, null, ['count' => $n, 'ids' => $ids]);
         return $this->redirect(

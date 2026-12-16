@@ -53,9 +53,10 @@ $basePath = '/recordings';
         <?php if ($canDelete): ?>
         <div class="d-flex flex-wrap gap-2 align-items-center px-3 py-2 border-bottom">
             <button type="button" class="btn btn-outline-secondary btn-sm" id="rec-select-all-btn">Select all on page</button>
-            <button type="submit" class="btn btn-outline-danger btn-sm" id="rec-delete-selected" data-bulk="1" data-once disabled
+            <button type="submit" class="btn btn-outline-danger btn-sm" id="rec-delete-selected" name="bulk_delete" value="1"
+                data-bulk="1" data-once disabled
                 data-confirm="Delete the selected recordings and their audio files permanently?">Delete selected</button>
-            <span class="small text-muted">Select all, then delete — removes DB rows and WAV files</span>
+            <span class="small text-muted" id="rec-selected-hint">Select rows, then delete — removes DB rows and WAV/pcap files</span>
         </div>
         <?php endif; ?>
     <div class="table-responsive"><table class="table table-sm table-hover mb-0 os-table">
