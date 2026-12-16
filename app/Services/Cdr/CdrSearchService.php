@@ -568,12 +568,18 @@ final class CdrSearchService
         $this->freezeSummariesBeforeDelete($ids);
         [$where, $params] = $this->where($scope, []);
         $ph = implode(',', array_fill(0, count($ids), '?'));
-        // where() aliases table as c — use subquery for DELETE
-        $sql = "DELETE FROM cdrs WHERE id IN ({$ph}) AND id IN (SELECT id FROM (SELECT c.id FROM cdrs c WHERE {$where}) AS scoped)";
-        $st = $this->pdo->prepare($sql);
-        $st->execute([...$ids, ...$params]);
-        $n = $st->rowCount();
+        // Resolve scoped ids first so dependents (SIP trace / ACC) can be wiped before parent rows.
+        $scoped = $this->pdo->prepare("SELECT c.id FROM cdrs c WHERE {$where} AND c.id IN ({$ph})");
+        $scoped->execute([...$params, ...$ids]);
+        $ids = array_values(array_unique(array_map('intval', $scoped->fetchAll(PDO::FETCH_COLUMN) ?: [])));
+        if ($ids === []) {
+            return 0;
+        }
+        $ph = implode(',', array_fill(0, count($ids), '?'));
         $this->deleteCdrDependents($ids, $ph);
+        $st = $this->pdo->prepare("DELETE FROM cdrs WHERE id IN ({$ph})");
+        $st->execute($ids);
+        $n = $st->rowCount();
         return $n > 0 ? $n : count($ids);
     }
 
@@ -615,15 +621,117 @@ final class CdrSearchService
     /** @param list<int> $ids */
     private function deleteCdrDependents(array $ids, string $ph): void
     {
+        // Collect Call-IDs while CDR rows still exist — SIP Trace UI + OpenSIPS ACC are keyed by these.
+        $callIds = $this->sipCallIdsForCdrIds($ids, $ph);
+
         try {
             $this->pdo->prepare("DELETE FROM cdr_attempt_legs WHERE cdr_id IN ({$ph})")->execute($ids);
         } catch (\Throwable) {
         }
+        // Also wipe unlinked legs for the same Call-IDs (failed attempts never attached to a CDR).
+        $this->deleteAttemptLegsByCallIds($callIds);
+
         // Drop apply ledger rows for deleted CDRs so a later --force rebuild cannot double-count,
         // but do not change existing cdr_summary_* totals.
         try {
             $this->pdo->prepare("DELETE FROM cdr_summary_applied WHERE cdr_id IN ({$ph})")->execute($ids);
         } catch (\Throwable) {
+        }
+
+        // Portal SIP Trace text lives on cdrs.sip_trace (removed with the CDR row).
+        // Also drop OpenSIPS ACC / missed_calls rows for these Call-IDs so signalling
+        // for deleted numbers cannot linger or re-import into a new CDR.
+        $this->deleteOpensipsAccByCallIds($callIds);
+
+        // Pending ingest queue payloads for these Call-IDs (if any) should not revive the CDR.
+        $this->deleteIngestQueueByCallIds($callIds);
+    }
+
+    /**
+     * @param list<int> $ids
+     * @return list<string>
+     */
+    private function sipCallIdsForCdrIds(array $ids, string $ph): array
+    {
+        if ($ids === []) {
+            return [];
+        }
+        try {
+            $st = $this->pdo->prepare(
+                "SELECT DISTINCT sip_call_id FROM cdrs WHERE id IN ({$ph}) AND sip_call_id IS NOT NULL AND sip_call_id != ''"
+            );
+            $st->execute($ids);
+            $out = [];
+            foreach ($st->fetchAll(PDO::FETCH_COLUMN) ?: [] as $cid) {
+                $cid = trim((string) $cid);
+                if ($cid !== '') {
+                    $out[$cid] = $cid;
+                }
+            }
+            return array_values($out);
+        } catch (\Throwable) {
+            return [];
+        }
+    }
+
+    /** @param list<string> $callIds */
+    private function deleteAttemptLegsByCallIds(array $callIds): void
+    {
+        if ($callIds === []) {
+            return;
+        }
+        try {
+            foreach (array_chunk($callIds, 200) as $chunk) {
+                $ph = implode(',', array_fill(0, count($chunk), '?'));
+                $this->pdo->prepare("DELETE FROM cdr_attempt_legs WHERE sip_call_id IN ({$ph})")->execute($chunk);
+            }
+        } catch (\Throwable) {
+        }
+    }
+
+    /** @param list<string> $callIds */
+    private function deleteOpensipsAccByCallIds(array $callIds): void
+    {
+        if ($callIds === []) {
+            return;
+        }
+        try {
+            $os = \Ownswitch\Integrations\OpenSIPS\OpensipsProvisioner::fromConfig()->pdo();
+            if ($os === null) {
+                return;
+            }
+            foreach (array_chunk($callIds, 200) as $chunk) {
+                $ph = implode(',', array_fill(0, count($chunk), '?'));
+                try {
+                    $os->prepare("DELETE FROM acc WHERE callid IN ({$ph})")->execute($chunk);
+                } catch (\Throwable) {
+                }
+                try {
+                    $os->prepare("DELETE FROM missed_calls WHERE callid IN ({$ph})")->execute($chunk);
+                } catch (\Throwable) {
+                }
+            }
+        } catch (\Throwable $e) {
+            error_log('[ownswitch] CDR delete OpenSIPS ACC cleanup: ' . $e->getMessage());
+        }
+    }
+
+    /** @param list<string> $callIds */
+    private function deleteIngestQueueByCallIds(array $callIds): void
+    {
+        if ($callIds === []) {
+            return;
+        }
+        try {
+            foreach (array_chunk($callIds, 200) as $chunk) {
+                $ph = implode(',', array_fill(0, count($chunk), '?'));
+                $this->pdo->prepare(
+                    "DELETE FROM cdr_ingest_queue
+                     WHERE JSON_UNQUOTE(JSON_EXTRACT(payload, '$.sip_call_id')) IN ({$ph})"
+                )->execute($chunk);
+            }
+        } catch (\Throwable) {
+            // Older MySQL / non-JSON payload — skip; queue is already purged on success path.
         }
     }
 
