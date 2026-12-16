@@ -38,20 +38,38 @@ final class MediaPolicy
                 return $v;
             }
         }
+        // Always prefer Settings → Default media policy (SIP "Default" inherits this).
+        if ($pdo === null) {
+            try {
+                $pdo = \Ownswitch\App::db();
+            } catch (\Throwable) {
+                $pdo = null;
+            }
+        }
         if ($pdo !== null) {
             $cacheKey = 'set:default_media_policy';
             $cached = \Ownswitch\Services\Dial\DialHotCache::get($cacheKey);
             if (is_string($cached) && in_array($cached, self::CHOICES, true)) {
                 return $cached;
             }
-            $fromSettings = (new SettingsService($pdo))->get('default_media_policy', 'relay');
+            $fromSettings = (new SettingsService($pdo))->get('default_media_policy', 'direct');
             if (in_array((string) $fromSettings, self::CHOICES, true)) {
                 \Ownswitch\Services\Dial\DialHotCache::set($cacheKey, (string) $fromSettings, 60);
                 return (string) $fromSettings;
             }
         }
-        $cfg = \Ownswitch\App::config('app.defaults.media_policy', 'relay');
-        $cfg = is_string($cfg) ? $cfg : 'relay';
-        return in_array($cfg, self::CHOICES, true) ? $cfg : 'relay';
+        $cfg = \Ownswitch\App::config('app.defaults.media_policy', 'direct');
+        $cfg = is_string($cfg) ? $cfg : 'direct';
+        return in_array($cfg, self::CHOICES, true) ? $cfg : 'direct';
+    }
+
+    /** Short label for the Settings default (e.g. Direct) — for SIP user "Default" UI. */
+    public static function defaultLabel(?PDO $pdo = null): string
+    {
+        return match (self::resolve(null, $pdo)) {
+            'direct' => 'Direct',
+            'record' => 'Record',
+            default => 'Relay',
+        };
     }
 }

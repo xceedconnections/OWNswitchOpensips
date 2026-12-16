@@ -798,13 +798,18 @@ final class CustomerController extends CrudController
                     'caller_id_mode' => 'passthrough',
                     'dtmf_pass' => 'yes',
                     'dst_format' => 'as_is',
-                    'media_policy' => 'relay',
+                    'media_policy' => null, // inherit Settings → Default media policy
                     'codecs' => $codecs,
                     '_plain_password' => $plainPassword,
-                    '_effective_media' => 'relay',
                 ];
+                $effective = \Ownswitch\Support\MediaPolicy::resolve(null, $this->db());
                 $prov->upsertSubscriber($username, $domain, $ha1, $ha1b, $row);
-                $prov->syncSipPeerProfile($username, 'relay', 2, $row);
+                $prov->syncSipPeerProfile(
+                    $username,
+                    $effective === 'record' ? 'record' : $effective,
+                    2,
+                    $row
+                );
                 $prov->reloadAddresses();
             } catch (\Throwable $e) {
                 error_log('[ownswitch] auto SIP provision: ' . $e->getMessage());

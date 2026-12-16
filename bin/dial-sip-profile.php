@@ -66,10 +66,10 @@ try {
         App::db()
     );
 } catch (\Throwable) {
-    $media = 'relay';
+    $media = 'direct';
 }
 if (!in_array($media, ['direct', 'relay', 'record'], true)) {
-    $media = 'relay';
+    $media = 'direct';
 }
 $dtmf = strtolower(trim((string) ($row['dtmf_pass'] ?? 'yes')));
 $dtmfBit = in_array($dtmf, ['0', 'no', 'false', 'off'], true) ? 0 : 1;

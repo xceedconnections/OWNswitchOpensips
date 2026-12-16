@@ -108,6 +108,11 @@ $cell = static function (array $f, mixed $v): string {
     }
     if (($f['name'] ?? '') === 'media_policy') {
         $key = ($v === null || $v === '') ? '' : (string) $v;
+        // Empty/default → show effective Settings policy (e.g. Default (Direct)).
+        if ($key === '' || $key === 'default' || $key === 'inherit') {
+            $eff = \Ownswitch\Support\MediaPolicy::defaultLabel();
+            return e('Default (' . $eff . ')');
+        }
         $labels = $f['list_options'] ?? [
             '' => 'Default',
             'direct' => 'Direct',

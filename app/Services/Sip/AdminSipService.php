@@ -287,7 +287,7 @@ final class AdminSipService
         try {
             $row['_plain_password'] = $plainPassword;
             $row['_effective_media'] = MediaPolicy::resolve(
-                isset($row['media_policy']) ? (string) $row['media_policy'] : 'relay',
+                isset($row['media_policy']) ? (string) $row['media_policy'] : null,
                 $this->db
             );
             $prov->upsertSubscriber(

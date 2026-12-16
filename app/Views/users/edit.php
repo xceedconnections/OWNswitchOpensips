@@ -75,6 +75,13 @@ $rndCell = static function (array $su): string {
 $mediaLabel = static function (array $su): string {
     $raw = isset($su['media_policy']) ? (string) $su['media_policy'] : '';
     $eff = \Ownswitch\Support\MediaPolicy::resolve($raw !== '' ? $raw : null);
+    if ($raw === '' || strtolower($raw) === 'default' || strtolower($raw) === 'inherit') {
+        return 'Default (' . match ($eff) {
+            'direct' => 'Direct',
+            'record' => 'Record',
+            default => 'Relay',
+        } . ')';
+    }
     return match ($eff) {
         'direct' => 'Direct',
         'record' => 'Record',

@@ -331,20 +331,22 @@ final class SipUserController extends CrudController
                 'label' => 'Media / record',
                 'type' => 'select',
                 'options' => [
-                    '' => 'Default (Settings)',
+                    '' => 'Default (' . MediaPolicy::defaultLabel($this->db()) . ' — Settings)',
                     'direct' => 'Direct (direct media — peer RTP)',
                     'relay' => 'Relay (media via OpenSIPS / RTPengine)',
                     'record' => 'Record (relay + recording)',
                 ],
                 'list_options' => [
-                    '' => 'Default',
+                    '' => 'Default (' . MediaPolicy::defaultLabel($this->db()) . ')',
                     'direct' => 'Direct',
                     'relay' => 'Relay',
                     'record' => 'Record',
                 ],
                 'default' => '',
                 'list' => true,
-                'help' => 'OpenSIPS: Direct = direct media (phone↔carrier RTP). Relay = RTP through this switch. Record = Relay + wav under recordings/. Use Direct to keep the switch out of SDP; use Relay if you get one-way audio.',
+                'help' => 'Default follows Settings → Default media policy (currently '
+                    . MediaPolicy::defaultLabel($this->db())
+                    . '). Direct = peer RTP. Relay = RTP via OpenSIPS/RTPengine. Record = Relay + WAV under recordings/.',
                 'section' => 'Routing & media',
             ],
             [
