@@ -1517,17 +1517,29 @@
         syncBackup();
     }
 
+    // Recordings bulk delete — same pattern as Backup: checkboxes live outside the
+    // POST form; selected ids are copied into hidden inputs before submit.
     var recForm = document.getElementById('rec-bulk-form');
     var recAll = document.getElementById('rec-check-all');
     var recBulk = document.getElementById('rec-delete-selected');
-    if (recForm) {
+    var recIdsBox = document.getElementById('rec-bulk-ids');
+    if (recForm && recIdsBox) {
         var syncRec = function () {
-            var boxes = recForm.querySelectorAll('.rec-row-check');
+            var boxes = document.querySelectorAll('.rec-row-check');
             var n = 0;
-            boxes.forEach(function (cb) { if (cb.checked) { n++; } });
+            recIdsBox.innerHTML = '';
+            boxes.forEach(function (cb) {
+                if (!cb.checked) { return; }
+                n++;
+                var inp = document.createElement('input');
+                inp.type = 'hidden';
+                inp.name = 'ids[]';
+                inp.value = cb.value;
+                recIdsBox.appendChild(inp);
+            });
             if (recBulk) {
                 recBulk.disabled = n === 0;
-                // textContent keeps a plain label (no child nodes to wipe).
+                recBulk.classList.toggle('disabled', n === 0);
                 recBulk.textContent = n > 0 ? ('Delete selected (' + n + ')') : 'Delete selected';
             }
             if (recAll) {
@@ -1543,37 +1555,31 @@
         };
         if (recAll) {
             recAll.addEventListener('change', function () {
-                recForm.querySelectorAll('.rec-row-check').forEach(function (cb) { cb.checked = recAll.checked; });
+                document.querySelectorAll('.rec-row-check').forEach(function (cb) { cb.checked = recAll.checked; });
                 syncRec();
             });
         }
         var recSelectAllBtn = document.getElementById('rec-select-all-btn');
         if (recSelectAllBtn) {
             recSelectAllBtn.addEventListener('click', function () {
-                recForm.querySelectorAll('.rec-row-check').forEach(function (cb) { cb.checked = true; });
+                document.querySelectorAll('.rec-row-check').forEach(function (cb) { cb.checked = true; });
                 if (recAll) { recAll.checked = true; recAll.indeterminate = false; }
                 syncRec();
             });
         }
-        // Delegation so rows still sync if the table is re-rendered.
-        recForm.addEventListener('change', function (ev) {
-            if (ev.target && ev.target.classList && ev.target.classList.contains('rec-row-check')) {
-                syncRec();
-            }
+        document.querySelectorAll('.rec-row-check').forEach(function (cb) {
+            cb.addEventListener('change', syncRec);
         });
         syncRec();
         recForm.addEventListener('submit', function (ev) {
-            var btn = ev.submitter || document.activeElement;
-            var isBulk = btn && btn.getAttribute && btn.getAttribute('data-bulk') === '1';
-            // Single-row Delete uses formaction — do not require checkboxes.
-            if (isBulk) {
-                var checked = recForm.querySelectorAll('.rec-row-check:checked');
-                if (!checked.length) {
-                    ev.preventDefault();
-                    ev.stopImmediatePropagation();
-                    window.alert('Select at least one recording first.');
-                    return;
-                }
+            syncRec();
+            var btn = ev.submitter || recBulk;
+            if (btn && btn.getAttribute && btn.getAttribute('data-bulk') === '1'
+                && !document.querySelector('.rec-row-check:checked')) {
+                ev.preventDefault();
+                ev.stopImmediatePropagation();
+                window.alert('Select at least one recording first.');
+                return;
             }
             var msg = btn && btn.getAttribute ? btn.getAttribute('data-confirm') : null;
             if (msg && !window.confirm(msg)) {

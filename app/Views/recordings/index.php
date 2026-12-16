@@ -46,19 +46,20 @@ $basePath = '/recordings';
             Set the SIP user media policy to <strong>Record</strong>. After calls end (or when you switch back to Direct), files show up here. Access is audited.
         <?php endif; ?></div></div>
 <?php else: ?>
-    <form method="post" action="<?= e(url('/recordings/delete')) ?>" id="rec-bulk-form">
-        <?= csrf_field() ?>
-        <input type="hidden" name="page" value="<?= e((string) $page) ?>">
-        <?php if ($q !== ''): ?><input type="hidden" name="q" value="<?= e($q) ?>"><?php endif; ?>
-        <?php if ($canDelete): ?>
-        <div class="d-flex flex-wrap gap-2 align-items-center px-3 py-2 border-bottom">
-            <button type="button" class="btn btn-outline-secondary btn-sm" id="rec-select-all-btn">Select all on page</button>
-            <button type="submit" class="btn btn-outline-danger btn-sm" id="rec-delete-selected" name="bulk_delete" value="1"
-                data-bulk="1" data-once disabled
+    <?php if ($canDelete): ?>
+    <div class="d-flex flex-wrap gap-2 align-items-center px-3 py-2 border-bottom">
+        <button type="button" class="btn btn-outline-secondary btn-sm" id="rec-select-all-btn">Select all on page</button>
+        <form method="post" action="<?= e(url('/recordings/delete')) ?>" id="rec-bulk-form" class="d-inline">
+            <?= csrf_field() ?>
+            <input type="hidden" name="page" value="<?= e((string) $page) ?>">
+            <?php if ($q !== ''): ?><input type="hidden" name="q" value="<?= e($q) ?>"><?php endif; ?>
+            <div id="rec-bulk-ids"></div>
+            <button type="submit" class="btn btn-outline-danger btn-sm" id="rec-delete-selected" data-bulk="1" data-once disabled
                 data-confirm="Delete the selected recordings and their audio files permanently?">Delete selected</button>
-            <span class="small text-muted" id="rec-selected-hint">Select rows, then delete — removes DB rows and WAV/pcap files</span>
-        </div>
-        <?php endif; ?>
+        </form>
+        <span class="small text-muted" id="rec-selected-hint">Select rows, then delete — removes DB rows and WAV/pcap files</span>
+    </div>
+    <?php endif; ?>
     <div class="table-responsive"><table class="table table-sm table-hover mb-0 os-table">
         <thead><tr>
             <?php if ($canDelete): ?><th style="width:2rem"><input type="checkbox" id="rec-check-all" aria-label="Select all"></th><?php endif; ?>
@@ -80,7 +81,7 @@ $basePath = '/recordings';
             ?>
             <tr>
                 <?php if ($canDelete): ?>
-                <td><input type="checkbox" name="ids[]" value="<?= e((string) $r['id']) ?>" class="rec-row-check"></td>
+                <td><input type="checkbox" class="rec-row-check" value="<?= e((string) $r['id']) ?>" aria-label="Select recording <?= e((string) $r['id']) ?>"></td>
                 <?php endif; ?>
                 <td class="os-mono"><?= e($r['id']) ?></td>
                 <td class="os-mono"><?= e(substr((string) $r['created_at'], 0, 19)) ?></td>
@@ -100,15 +101,17 @@ $basePath = '/recordings';
                         <a class="btn btn-outline-secondary btn-sm" href="<?= e($dlUrl) ?>" title="Download"><i class="bi bi-download"></i></a>
                     <?php endif; ?>
                     <?php if ($canDelete): ?>
-                        <button type="submit" class="btn btn-outline-danger btn-sm" data-once
-                            formaction="<?= e(url('/recordings/' . (int) $r['id'] . '/delete')) ?>"
-                            data-confirm="Delete this recording and its file?">Delete</button>
+                        <form method="post" action="<?= e(url('/recordings/' . (int) $r['id'] . '/delete')) ?>" class="d-inline"
+                            data-confirm="Delete this recording and its file?">
+                            <?= csrf_field() ?>
+                            <?php if ($q !== ''): ?><input type="hidden" name="q" value="<?= e($q) ?>"><?php endif; ?>
+                            <button type="submit" class="btn btn-outline-danger btn-sm" data-once>Delete</button>
+                        </form>
                     <?php endif; ?>
                 </td>
             </tr>
         <?php endforeach; ?></tbody>
     </table></div>
-    </form>
     <?php include __DIR__ . '/../partials/pagination.php'; ?>
 <?php endif; ?>
 </div>
