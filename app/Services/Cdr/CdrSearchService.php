@@ -334,6 +334,14 @@ final class CdrSearchService
         // IDs already tenant-scoped by SELECT — skip the heavy scoped subquery on DELETE.
         $deleted = $this->deleteIdsRaw($chunk);
         $shortBatch = count($chunk) < $batch;
+        // After each chunk, drop legs whose parent CDR is already gone.
+        $this->deleteDanglingAttemptLegs($batch);
+        if ($shortBatch) {
+            // Final pass: wipe attempt legs in the same date window (orphans / unlinked)
+            // so filtered deletes do not leave cdr_attempt_legs behind. Summaries stay.
+            $this->deleteAttemptLegsForDateFilters($filters, $batch);
+            $this->deleteDanglingAttemptLegs($batch);
+        }
         return [
             'ok' => true,
             'detail' => "Deleted {$deleted}.",
@@ -547,6 +555,7 @@ final class CdrSearchService
         $st = $this->pdo->prepare("DELETE FROM cdrs WHERE id IN ({$ph})");
         $st->execute($ids);
         $n = $st->rowCount();
+        $this->deleteDanglingAttemptLegs();
         return $n > 0 ? $n : count($ids);
     }
 
@@ -599,7 +608,7 @@ final class CdrSearchService
         $this->deleteAttemptLegsByCallIds($callIds);
 
         // Drop apply ledger rows for deleted CDRs so a later --force rebuild cannot double-count,
-        // but do not change existing cdr_summary_* totals.
+        // but do not change existing cdr_summary_* totals (cdr_summary_day / day_* stay intact).
         try {
             $this->pdo->prepare("DELETE FROM cdr_summary_applied WHERE cdr_id IN ({$ph})")->execute($ids);
         } catch (\Throwable) {
@@ -612,6 +621,87 @@ final class CdrSearchService
 
         // Pending ingest queue payloads for these Call-IDs (if any) should not revive the CDR.
         $this->deleteIngestQueueByCallIds($callIds);
+    }
+
+    /**
+     * Remove cdr_attempt_legs whose cdr_id points at a deleted/missing CDR.
+     * Does not touch report summary tables.
+     */
+    private function deleteDanglingAttemptLegs(int $batch = 5000): void
+    {
+        $batch = max(500, min(10000, $batch));
+        try {
+            // Repeat a few rounds so large orphan backlogs clear within one request.
+            for ($i = 0; $i < 20; $i++) {
+                $st = $this->pdo->query(
+                    "SELECT l.id FROM cdr_attempt_legs l
+                     WHERE l.cdr_id IS NOT NULL
+                       AND NOT EXISTS (SELECT 1 FROM cdrs c WHERE c.id = l.cdr_id)
+                     LIMIT " . (int) $batch
+                );
+                $ids = array_map('intval', $st ? ($st->fetchAll(PDO::FETCH_COLUMN) ?: []) : []);
+                if ($ids === []) {
+                    return;
+                }
+                $ph = implode(',', array_fill(0, count($ids), '?'));
+                $this->pdo->prepare("DELETE FROM cdr_attempt_legs WHERE id IN ({$ph})")->execute($ids);
+                if (count($ids) < $batch) {
+                    return;
+                }
+            }
+        } catch (\Throwable $e) {
+            error_log('[ownswitch] CDR dangling leg cleanup: ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * After a date-filtered CDR delete finishes, also remove attempt legs in that
+     * same setup window that have no surviving parent CDR (orphans / unlinked).
+     * Report summaries (cdr_summary_day*) are never modified here.
+     *
+     * @param array<string,mixed> $filters
+     */
+    private function deleteAttemptLegsForDateFilters(array $filters, int $batch = 5000): void
+    {
+        $from = $this->date($filters['from'] ?? null);
+        $to = $this->date($filters['to'] ?? null);
+        if ($from === null || $to === null) {
+            return;
+        }
+        $tz = \Ownswitch\Support\Timezone::normalize(
+            is_string($filters['tz'] ?? null) ? (string) $filters['tz'] : 'UTC'
+        );
+        [$fromUtc, $toUtc] = \Ownswitch\Support\Timezone::localDayRangeToUtc($from, $to, $tz);
+        $batch = max(500, min(10000, $batch));
+        $legTime = 'COALESCE(l.occurred_at, l.created_at)';
+        try {
+            $this->pdo->query('SELECT occurred_at FROM cdr_attempt_legs LIMIT 0');
+        } catch (\Throwable) {
+            $legTime = 'l.created_at';
+        }
+        try {
+            for ($i = 0; $i < 50; $i++) {
+                $st = $this->pdo->prepare(
+                    "SELECT l.id FROM cdr_attempt_legs l
+                     LEFT JOIN cdrs c ON c.id = l.cdr_id
+                     WHERE c.id IS NULL
+                       AND {$legTime} >= ? AND {$legTime} < ?
+                     LIMIT " . (int) $batch
+                );
+                $st->execute([$fromUtc, $toUtc]);
+                $ids = array_map('intval', $st->fetchAll(PDO::FETCH_COLUMN) ?: []);
+                if ($ids === []) {
+                    return;
+                }
+                $ph = implode(',', array_fill(0, count($ids), '?'));
+                $this->pdo->prepare("DELETE FROM cdr_attempt_legs WHERE id IN ({$ph})")->execute($ids);
+                if (count($ids) < $batch) {
+                    return;
+                }
+            }
+        } catch (\Throwable $e) {
+            error_log('[ownswitch] CDR date-range leg cleanup: ' . $e->getMessage());
+        }
     }
 
     /**
