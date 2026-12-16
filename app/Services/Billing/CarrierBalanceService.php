@@ -15,12 +15,17 @@ final class CarrierBalanceService
 {
     public const TYPES = ['topup', 'adjustment', 'refund', 'call_charge', 'reversal'];
 
+    private static bool $schemaReady = false;
+
     public function __construct(private PDO $pdo)
     {
     }
 
     public function ensureSchema(): void
     {
+        if (self::$schemaReady) {
+            return;
+        }
         try {
             $this->pdo->exec(
                 'CREATE TABLE IF NOT EXISTS carrier_balances (
@@ -49,6 +54,7 @@ final class CarrierBalanceService
                     KEY ix_carrier_ledger_carrier (carrier_id, created_at)
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
             );
+            self::$schemaReady = true;
         } catch (\Throwable $e) {
             error_log('[ownswitch] carrier balance schema: ' . $e->getMessage());
         }

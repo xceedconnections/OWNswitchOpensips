@@ -14,6 +14,9 @@ use PDO;
  */
 final class OpensipsAccImporter
 {
+    private static bool $stateTableReady = false;
+    private static bool $attemptLegsReady = false;
+
     public function __construct(
         private PDO $portalDb,
         private OpensipsProvisioner $opensips,
@@ -39,6 +42,9 @@ final class OpensipsAccImporter
 
     private function ensureStateTable(): void
     {
+        if (self::$stateTableReady) {
+            return;
+        }
         $this->portalDb->exec(
             'CREATE TABLE IF NOT EXISTS opensips_acc_import_state (
                 source_table VARCHAR(64) NOT NULL PRIMARY KEY,
@@ -46,6 +52,37 @@ final class OpensipsAccImporter
                 updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4'
         );
+        self::$stateTableReady = true;
+    }
+
+    private function ensureAttemptLegsTable(): void
+    {
+        if (self::$attemptLegsReady) {
+            return;
+        }
+        $this->portalDb->exec(
+            'CREATE TABLE IF NOT EXISTS cdr_attempt_legs (
+                id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                sip_call_id VARCHAR(191) NOT NULL,
+                cdr_id BIGINT UNSIGNED NULL,
+                attempt_no SMALLINT UNSIGNED NOT NULL DEFAULT 1,
+                carrier_trunk_id BIGINT UNSIGNED NULL,
+                trunk_name VARCHAR(120) NULL,
+                sip_code SMALLINT UNSIGNED NULL,
+                sip_reason VARCHAR(190) NULL,
+                disposition VARCHAR(32) NULL,
+                occurred_at DATETIME(3) NULL,
+                created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+                KEY ix_leg_callid (sip_call_id),
+                KEY ix_leg_cdr (cdr_id)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4'
+        );
+        try {
+            $this->portalDb->exec('ALTER TABLE cdr_attempt_legs ADD COLUMN occurred_at DATETIME(3) NULL AFTER disposition');
+        } catch (\Throwable) {
+            // column already exists
+        }
+        self::$attemptLegsReady = true;
     }
 
     private function lastId(string $table): int
@@ -454,28 +491,7 @@ final class OpensipsAccImporter
             return;
         }
         try {
-            $this->portalDb->exec(
-                'CREATE TABLE IF NOT EXISTS cdr_attempt_legs (
-                    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
-                    sip_call_id VARCHAR(191) NOT NULL,
-                    cdr_id BIGINT UNSIGNED NULL,
-                    attempt_no SMALLINT UNSIGNED NOT NULL DEFAULT 1,
-                    carrier_trunk_id BIGINT UNSIGNED NULL,
-                    trunk_name VARCHAR(120) NULL,
-                    sip_code SMALLINT UNSIGNED NULL,
-                    sip_reason VARCHAR(190) NULL,
-                    disposition VARCHAR(32) NULL,
-                    occurred_at DATETIME(3) NULL,
-                    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-                    KEY ix_leg_callid (sip_call_id),
-                    KEY ix_leg_cdr (cdr_id)
-                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4'
-            );
-            try {
-                $this->portalDb->exec('ALTER TABLE cdr_attempt_legs ADD COLUMN occurred_at DATETIME(3) NULL AFTER disposition');
-            } catch (\Throwable) {
-                // column already exists
-            }
+            $this->ensureAttemptLegsTable();
             $trunkId = isset($payload['carrier_trunk_id']) ? (int) $payload['carrier_trunk_id'] : null;
             $trunkName = null;
             if ($trunkId !== null) {
