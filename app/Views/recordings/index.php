@@ -11,7 +11,7 @@ $basePath = '/recordings';
 <div class="os-page-head">
     <div>
         <h1 class="os-page-title">Recordings <span class="os-count"><?= e($result['total']) ?></span></h1>
-        <p class="os-page-sub">Audio captured while SIP media is Record — open this page to refresh from disk</p>
+        <p class="os-page-sub">Calls recorded while SIP media is Record — play/download here (CDR stays log-only)</p>
     </div>
 </div>
 
@@ -89,7 +89,7 @@ $basePath = '/recordings';
                 <td><?php if ($r['cdr_id']): ?><a href="<?= e(url('/cdrs/' . (int) $r['cdr_id'])) ?>" class="os-mono"><?= e($r['cdr_id']) ?></a><?php else: ?>—<?php endif; ?></td>
                 <td class="os-num os-mono"><?= e(fmt_duration($r['duration_sec'] ?? 0)) ?></td>
                 <td class="os-num"><?= e(number_format((int) $r['size_bytes'] / 1024, 1)) ?> KB</td>
-                <td><span class="badge text-bg-<?= $r['status'] === 'available' ? 'success' : 'secondary' ?>"><?= e($r['status']) ?></span></td>
+                <td><span class="badge text-bg-<?= $r['status'] === 'available' ? 'success' : ($r['status'] === 'pending' ? 'warning' : 'secondary') ?>"><?= e($r['status']) ?></span></td>
                 <td class="text-end text-nowrap">
                     <?php if ($r['status'] === 'available'): ?>
                         <button type="button" class="btn btn-outline-secondary btn-sm" title="Play"

@@ -927,7 +927,7 @@ final class SipUserController extends CrudController
                         $this->db()
                     );
                     if ($prevMedia === 'record' && $newMedia !== 'record') {
-                        (new RecordingService($this->db()))->discoverFromDisk(200);
+                        (new RecordingService($this->db()))->refreshRecordingsMenu(200);
                     }
                 } catch (\Throwable $e) {
                     error_log('[ownswitch] recording discover after media change: ' . $e->getMessage());

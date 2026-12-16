@@ -13,11 +13,11 @@ final class RecordingController extends BaseController
     public function index(Request $r, array $p = []): Response
     {
         $svc = new RecordingService($this->db());
-        // Filesystem discovery only — no CDR pending scans or play links on CDR.
+        // Drain Recordings pending/missing + disk files — never scan CDRs for recording_status.
         try {
-            $svc->discoverFromDisk(150);
+            $svc->refreshRecordingsMenu(150);
         } catch (\Throwable $e) {
-            error_log('[ownswitch] recordings discover: ' . $e->getMessage());
+            error_log('[ownswitch] recordings refresh: ' . $e->getMessage());
         }
         $sort = is_string($r->query('sort')) ? (string) $r->query('sort') : 'id';
         $dir = is_string($r->query('dir')) ? (string) $r->query('dir') : 'desc';

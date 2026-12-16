@@ -233,6 +233,15 @@ final class CdrController extends BaseController
             $sipTraceView['codec_label'] = $friendly !== '' ? $friendly : $usedCodec;
         }
 
+        // Point-lookup only (no CDR pending scan) — SIP Trace links to Recordings by dialled number.
+        $recordingMeta = null;
+        try {
+            $recordingMeta = (new \Ownswitch\Services\Media\RecordingService($this->db()))
+                ->findMetaForCdr((int) $row['id']);
+        } catch (\Throwable) {
+            $recordingMeta = null;
+        }
+
         return $this->view('cdr/show', [
             'title' => 'CDR #' . $row['id'],
             'cdr' => $row,
@@ -243,6 +252,7 @@ final class CdrController extends BaseController
             'sipTraceView' => $sipTraceView,
             'vendorDial' => $vendorDial,
             'usedCodec' => $usedCodec,
+            'recordingMeta' => $recordingMeta,
         ]);
     }
 

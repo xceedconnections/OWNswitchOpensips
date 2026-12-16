@@ -115,7 +115,7 @@ $techPairs = [
     [$cell('Failure reason', $cdr['failure_reason'] ?? '-'), $showCost ? $cell('SIP code', $sipCodeShow) : $cell('Codec', $codecShow)],
     [$cell('Caller IP', $sigIp !== '' ? $sigIp : '—'), $cell('Signalling IP', $sigIp !== '' ? $sigIp : '—')],
     [$cell('Media IP', $mediaIp), $cell('Codec', $codecShow)],
-    [$cell('Recording', $cdr['recording_status'] ?? '-')],
+    [$cell('Recording status', $cdr['recording_status'] ?? '—')],
 ];
 if ($showCost) {
     $techPairs[] = [$cell('Media policy (requested / actual)', ($cdr['media_policy_requested'] ?? '-') . ' / ' . ($cdr['media_policy_actual'] ?? '-')), $cell('Rating discrepancy', !empty($cdr['rating_discrepancy']) ? 'YES - investigate' : 'no')];
@@ -251,6 +251,32 @@ if ($sipTrace !== '' || $legs !== [] || $showDelayMetrics || $usedCodec || $vend
             <span class="k">Media</span>
             <span class="v"><?= e($mediaPolicy !== '' ? $mediaPolicy : '—') ?></span>
         </div>
+        <?php
+        $recMeta = is_array($recordingMeta ?? null) ? $recordingMeta : null;
+        $recStatus = strtolower(trim((string) ($recMeta['status'] ?? ($cdr['recording_status'] ?? ''))));
+        $dialledForRec = trim((string) ($cdr['dst_normalized'] ?? $cdr['dst_raw'] ?? ''));
+        $showRecChip = $mediaPolicy === 'record'
+            || ($recMeta !== null)
+            || in_array($recStatus, ['pending', 'available', 'missing'], true);
+        if ($showRecChip):
+            $recLabel = match ($recStatus) {
+                'available' => 'present',
+                'pending' => 'pending',
+                'missing' => 'missing',
+                'deleted' => 'deleted',
+                default => ($mediaPolicy === 'record' ? 'expected' : $recStatus),
+            };
+            $recHref = $dialledForRec !== ''
+                ? url('/recordings?' . http_build_query(['q' => $dialledForRec]))
+                : url('/recordings');
+            ?>
+        <div class="os-siptrace-chip" title="Open Recordings filtered by dialled number (play/download only there)">
+            <span class="k">Recording</span>
+            <span class="v">
+                <a href="<?= e($recHref) ?>" class="text-decoration-none"><?= e($recLabel) ?><?php if ($dialledForRec !== ''): ?> · <?= e($dialledForRec) ?><?php endif; ?></a>
+            </span>
+        </div>
+        <?php endif; ?>
         <div class="os-siptrace-chip">
             <span class="k">Media IP</span>
             <span class="v os-mono"><?= e($mediaIp !== '' ? $mediaIp : '—') ?></span>

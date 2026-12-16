@@ -139,6 +139,11 @@ final class RecordingService
         $this->pdo->prepare('DELETE FROM recordings WHERE id = ?')->execute([$id]);
         if ($cdrId > 0) {
             $this->pdo->prepare("UPDATE cdrs SET recording_status = 'deleted' WHERE id = ?")->execute([$cdrId]);
+            // Drop any legacy link-queue row so nothing remains to sync.
+            try {
+                $this->pdo->prepare('DELETE FROM recording_link_queue WHERE cdr_id = ?')->execute([$cdrId]);
+            } catch (\Throwable) {
+            }
         }
         return true;
     }
@@ -254,6 +259,148 @@ final class RecordingService
     }
 
     /**
+     * Recordings-menu refresh: drain pending/missing rows in `recordings`, then pick up
+     * untracked WAV/pcap files. Never scans `cdrs` for recording_status.
+     */
+    public function refreshRecordingsMenu(int $limit = 150): int
+    {
+        $limit = max(1, min(500, $limit));
+        $n = 0;
+        if ($this->hasPendingRecordingWork()) {
+            $n += $this->syncPendingRecordings($limit);
+        }
+        $n += $this->discoverFromDisk($limit);
+        return $n;
+    }
+
+    /** Cheap: true only when the Recordings table still has work. */
+    public function hasPendingRecordingWork(): bool
+    {
+        try {
+            $st = $this->pdo->query(
+                "SELECT 1 FROM recordings WHERE status IN ('pending','missing') LIMIT 1"
+            );
+            return (bool) ($st && $st->fetchColumn());
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
+    /**
+     * Scan Recordings rows (not CDRs) for pending/missing and promote when WAV lands.
+     */
+    public function syncPendingRecordings(int $limit = 50): int
+    {
+        $limit = max(1, min(200, $limit));
+        try {
+            $st = $this->pdo->query(
+                "SELECT id, cdr_id, file_path, customer_id, reseller_id, duration_sec, created_at, status
+                 FROM recordings
+                 WHERE status IN ('pending','missing')
+                 ORDER BY id ASC
+                 LIMIT {$limit}"
+            );
+        } catch (\Throwable) {
+            return 0;
+        }
+        $done = 0;
+        foreach ($st ? ($st->fetchAll(PDO::FETCH_ASSOC) ?: []) : [] as $rec) {
+            $recId = (int) ($rec['id'] ?? 0);
+            $cdrId = (int) ($rec['cdr_id'] ?? 0);
+            if ($recId <= 0 || $cdrId <= 0) {
+                continue;
+            }
+            $cdr = $this->lookupCdrById($cdrId);
+            if ($cdr === null) {
+                // CDR gone — drop the Recordings log so sync stays empty.
+                $this->pdo->prepare('DELETE FROM recording_access_logs WHERE recording_id = ?')->execute([$recId]);
+                $this->pdo->prepare('DELETE FROM recordings WHERE id = ?')->execute([$recId]);
+                continue;
+            }
+            if (strtolower(trim((string) ($cdr['recording_status'] ?? ''))) === 'deleted') {
+                $this->deleteRecordingFiles((string) ($rec['file_path'] ?? ''));
+                $this->pdo->prepare('DELETE FROM recording_access_logs WHERE recording_id = ?')->execute([$recId]);
+                $this->pdo->prepare('DELETE FROM recordings WHERE id = ?')->execute([$recId]);
+                continue;
+            }
+            $payload = [
+                'id' => $cdrId,
+                'uuid' => (string) ($cdr['uuid'] ?? ''),
+                'external_cdr_key' => (string) ($cdr['external_cdr_key'] ?? ''),
+                'sip_call_id' => (string) ($cdr['sip_call_id'] ?? ''),
+                'customer_id' => (int) ($cdr['customer_id'] ?? $rec['customer_id'] ?? 0),
+                'reseller_id' => $cdr['reseller_id'] ?? $rec['reseller_id'] ?? null,
+                'duration_actual' => (int) ($cdr['duration_actual'] ?? $rec['duration_sec'] ?? 0),
+            ];
+            try {
+                $this->ensureWavFromPcap($payload);
+                if ($this->promoteRecordingRow($recId, $payload)) {
+                    $done++;
+                    continue;
+                }
+                // Age out stuck pending → missing (still listed on Recordings; no CDR scan).
+                $created = (string) ($rec['created_at'] ?? '');
+                if ($created !== '' && strtolower((string) ($rec['status'] ?? '')) === 'pending') {
+                    try {
+                        $at = new \DateTimeImmutable($created, new \DateTimeZone('UTC'));
+                        if ($at < new \DateTimeImmutable('-10 minutes', new \DateTimeZone('UTC'))) {
+                            $this->pdo->prepare("UPDATE recordings SET status = 'missing' WHERE id = ? AND status = 'pending'")
+                                ->execute([$recId]);
+                        }
+                    } catch (\Throwable) {
+                    }
+                }
+            } catch (\Throwable $e) {
+                error_log('[ownswitch] recording sync pending: ' . $e->getMessage());
+            }
+        }
+        return $done;
+    }
+
+    /**
+     * Create a Recordings-menu log row when a call used media=record (ingest path).
+     * Status starts pending until WAV is found — no CDR pending table scan.
+     *
+     * @param array<string,mixed> $row CDR fields: id, uuid, external_cdr_key, sip_call_id, customer_id, reseller_id, duration_actual
+     */
+    public function enqueuePendingLog(array $row): void
+    {
+        $cdrId = (int) ($row['id'] ?? 0);
+        $customerId = (int) ($row['customer_id'] ?? 0);
+        if ($cdrId <= 0 || $customerId <= 0) {
+            return;
+        }
+        if ($this->recordingForCdrExists($cdrId)) {
+            // Already logged — try promote if WAV ready.
+            $this->ensureWavFromPcap($row);
+            $this->attachCdrRow($row);
+            return;
+        }
+        $this->ensureWavFromPcap($row);
+        if ($this->attachCdrRow($row)) {
+            return;
+        }
+        $uuid = $this->cdrUuid($row);
+        $path = $uuid !== null ? ($uuid . '.wav') : ('pending-' . $cdrId . '.wav');
+        $reseller = isset($row['reseller_id']) && $row['reseller_id'] !== null ? (int) $row['reseller_id'] : null;
+        try {
+            $this->repo->insert([
+                'customer_id' => $customerId,
+                'reseller_id' => $reseller,
+                'cdr_id' => $cdrId,
+                'file_path' => $path,
+                'sha256' => null,
+                'size_bytes' => 0,
+                'duration_sec' => (int) ($row['duration_actual'] ?? 0),
+                'status' => 'pending',
+                'retention_until' => gmdate('Y-m-d', time() + $this->retentionDays() * 86400),
+            ]);
+        } catch (\Throwable $e) {
+            error_log('[ownswitch] recording enqueue pending: ' . $e->getMessage());
+        }
+    }
+
+    /**
      * Discover WAV/pcap files on disk and register them into the Recordings menu.
      * Point-lookups CDR by uuid / Call-ID only — never scans cdrs for recording_status.
      */
@@ -265,22 +412,22 @@ final class RecordingService
         return $n;
     }
 
-    /** @deprecated Prefer discoverFromDisk. */
+    /** @deprecated Prefer refreshRecordingsMenu. */
     public function syncPending(int $limit = 100): int
     {
-        return $this->discoverFromDisk($limit);
+        return $this->refreshRecordingsMenu($limit);
     }
 
-    /** @deprecated No longer used — kept as no-op for older call sites. */
+    /** @deprecated Prefer refreshRecordingsMenu. */
     public function processLinkQueue(int $limit = 40): int
     {
-        return $this->discoverFromDisk($limit);
+        return $this->refreshRecordingsMenu($limit);
     }
 
-    /** @deprecated */
+    /** @deprecated Prefer hasPendingRecordingWork. */
     public function hasLinkWork(): bool
     {
-        return false;
+        return $this->hasPendingRecordingWork();
     }
 
     /** @deprecated */
@@ -293,10 +440,29 @@ final class RecordingService
     {
     }
 
-    /** @deprecated Prefer discoverFromDisk. */
+    /** @deprecated Prefer refreshRecordingsMenu. */
     public function tryLinkCdr(int $cdrId): bool
     {
         return false;
+    }
+
+    /**
+     * Point-lookup for SIP Trace: recording row for one CDR (no table scan).
+     * @return array{id:int,status:string}|null
+     */
+    public function findMetaForCdr(int $cdrId): ?array
+    {
+        $cdrId = (int) $cdrId;
+        if ($cdrId <= 0) {
+            return null;
+        }
+        $st = $this->pdo->prepare('SELECT id, status FROM recordings WHERE cdr_id = ? LIMIT 1');
+        $st->execute([$cdrId]);
+        $row = $st->fetch(PDO::FETCH_ASSOC);
+        if (!$row) {
+            return null;
+        }
+        return ['id' => (int) $row['id'], 'status' => (string) ($row['status'] ?? '')];
     }
 
     /** Register untracked *.wav under the recordings directory. */
@@ -335,9 +501,20 @@ final class RecordingService
             if ($cdr === null || (int) ($cdr['customer_id'] ?? 0) <= 0) {
                 continue;
             }
+            if (strtolower(trim((string) ($cdr['recording_status'] ?? ''))) === 'deleted') {
+                continue; // user deleted from Recordings — do not re-sync
+            }
             $cdrId = (int) $cdr['id'];
             if ($this->recordingForCdrExists($cdrId)) {
-                $this->markCdrAvailable($cdrId);
+                $this->attachCdrRow([
+                    'id' => $cdrId,
+                    'uuid' => (string) ($cdr['uuid'] ?? ''),
+                    'external_cdr_key' => (string) ($cdr['external_cdr_key'] ?? ''),
+                    'sip_call_id' => (string) ($cdr['sip_call_id'] ?? ''),
+                    'customer_id' => (int) $cdr['customer_id'],
+                    'reseller_id' => $cdr['reseller_id'] ?? null,
+                    'duration_actual' => (int) ($cdr['duration_actual'] ?? 0),
+                ]);
                 continue;
             }
             try {
@@ -410,9 +587,20 @@ final class RecordingService
             if ($cdr === null || (int) ($cdr['customer_id'] ?? 0) <= 0) {
                 continue;
             }
+            if (strtolower(trim((string) ($cdr['recording_status'] ?? ''))) === 'deleted') {
+                continue;
+            }
             $cdrId = (int) $cdr['id'];
             if ($this->recordingForCdrExists($cdrId)) {
-                $this->markCdrAvailable($cdrId);
+                $this->attachCdrRow([
+                    'id' => $cdrId,
+                    'uuid' => (string) ($cdr['uuid'] ?? ''),
+                    'external_cdr_key' => (string) ($cdr['external_cdr_key'] ?? ''),
+                    'sip_call_id' => (string) ($cdr['sip_call_id'] ?? $callId),
+                    'customer_id' => (int) $cdr['customer_id'],
+                    'reseller_id' => $cdr['reseller_id'] ?? null,
+                    'duration_actual' => (int) ($cdr['duration_actual'] ?? 0),
+                ]);
                 continue;
             }
             $payload = [
@@ -449,6 +637,22 @@ final class RecordingService
     }
 
     /** @return array<string,mixed>|null */
+    private function lookupCdrById(int $cdrId): ?array
+    {
+        if ($cdrId <= 0) {
+            return null;
+        }
+        $st = $this->pdo->prepare(
+            'SELECT id, uuid, external_cdr_key, sip_call_id, customer_id, reseller_id,
+                    duration_actual, recording_status
+             FROM cdrs WHERE id = ? LIMIT 1'
+        );
+        $st->execute([$cdrId]);
+        $row = $st->fetch(PDO::FETCH_ASSOC);
+        return $row ?: null;
+    }
+
+    /** @return array<string,mixed>|null */
     private function lookupCdrForStem(string $stem): ?array
     {
         $stem = trim($stem);
@@ -458,7 +662,8 @@ final class RecordingService
         // uuid.wav
         if (preg_match('/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/', $stem)) {
             $st = $this->pdo->prepare(
-                'SELECT id, uuid, external_cdr_key, sip_call_id, customer_id, reseller_id, duration_actual
+                'SELECT id, uuid, external_cdr_key, sip_call_id, customer_id, reseller_id,
+                        duration_actual, recording_status
                  FROM cdrs WHERE uuid = ? LIMIT 1'
             );
             $st->execute([$stem]);
@@ -479,7 +684,8 @@ final class RecordingService
             return null;
         }
         $st = $this->pdo->prepare(
-            'SELECT id, uuid, external_cdr_key, sip_call_id, customer_id, reseller_id, duration_actual
+            'SELECT id, uuid, external_cdr_key, sip_call_id, customer_id, reseller_id,
+                    duration_actual, recording_status
              FROM cdrs WHERE sip_call_id = ? ORDER BY id DESC LIMIT 1'
         );
         $st->execute([$callId]);
@@ -536,11 +742,16 @@ final class RecordingService
         if ($cdrId <= 0 || $customerId <= 0) {
             return false;
         }
-        $exists = $this->pdo->prepare('SELECT id FROM recordings WHERE cdr_id = ? LIMIT 1');
+        $exists = $this->pdo->prepare('SELECT id, status FROM recordings WHERE cdr_id = ? LIMIT 1');
         $exists->execute([$cdrId]);
-        if ($exists->fetchColumn()) {
-            $this->markCdrAvailable($cdrId);
-            return true;
+        $ex = $exists->fetch(PDO::FETCH_ASSOC);
+        if ($ex) {
+            $recId = (int) ($ex['id'] ?? 0);
+            if (strtolower((string) ($ex['status'] ?? '')) === 'available') {
+                $this->markCdrAvailable($cdrId);
+                return true;
+            }
+            return $recId > 0 && $this->promoteRecordingRow($recId, $row);
         }
 
         $relative = $this->findExistingRelative($row);
@@ -550,6 +761,33 @@ final class RecordingService
         $reseller = isset($row['reseller_id']) && $row['reseller_id'] !== null ? (int) $row['reseller_id'] : null;
         $this->register($customerId, $reseller, $cdrId, $relative, (int) ($row['duration_actual'] ?? 0), $this->retentionDays());
         $this->pdo->prepare("UPDATE cdrs SET recording_status = 'available' WHERE id = ?")->execute([$cdrId]);
+        return true;
+    }
+
+    /** Promote a pending/missing Recordings row when the WAV is on disk. */
+    private function promoteRecordingRow(int $recId, array $row): bool
+    {
+        $relative = $this->findExistingRelative($row);
+        if ($relative === null) {
+            return false;
+        }
+        $abs = $this->resolvePath($relative);
+        if ($abs === null) {
+            return false;
+        }
+        $hash = hash_file('sha256', $abs) ?: null;
+        $size = (int) filesize($abs);
+        $dur = (int) ($row['duration_actual'] ?? 0);
+        $this->pdo->prepare(
+            "UPDATE recordings
+             SET file_path = ?, sha256 = ?, size_bytes = ?, duration_sec = IF(? > 0, ?, duration_sec),
+                 status = 'available'
+             WHERE id = ?"
+        )->execute([$relative, $hash, $size, $dur, $dur, $recId]);
+        $cdrId = (int) ($row['id'] ?? 0);
+        if ($cdrId > 0) {
+            $this->pdo->prepare("UPDATE cdrs SET recording_status = 'available' WHERE id = ?")->execute([$cdrId]);
+        }
         return true;
     }
 
