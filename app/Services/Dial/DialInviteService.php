@@ -27,10 +27,14 @@ final class DialInviteService
     /**
      * @return array{ok:bool,deny:?string,fields:array<string,string>}
      */
-    public function prepare(string $username, string $destination): array
+    public function prepare(string $username, string $destination, ?string $sourceIp = null): array
     {
         $user = preg_replace('/[^A-Za-z0-9_.\-]/', '', $username) ?? '';
         $dst = preg_replace('/\D+/', '', $destination) ?? '';
+        $sourceIp = trim((string) $sourceIp);
+        if ($sourceIp !== '' && !filter_var($sourceIp, FILTER_VALIDATE_IP)) {
+            $sourceIp = '';
+        }
         $fields = [
             'dncid' => '0',
             'cid_mode' => 'passthrough',
@@ -181,10 +185,11 @@ final class DialInviteService
         }
 
         // Low ASR cool-down on single-trunk groups (settings → System Tools → ASR Cool-down).
+        // Also firewall-denies the SIP source IP for the cool-down timer (drops INVITE flood).
         try {
             $sipId = (int) ($acct['id'] ?? 0);
             $cool = new AsrCooldownService($this->pdo);
-            if ($cool->shouldDeny($user, $sipId, $rplan)) {
+            if ($cool->shouldDeny($user, $sipId, $rplan, $sourceIp !== '' ? $sourceIp : null)) {
                 return ['ok' => false, 'deny' => 'asr_cooldown', 'fields' => $fields];
             }
         } catch (\Throwable) {

@@ -23,6 +23,7 @@ use Ownswitch\Services\Settings\SettingsService;
 
 $user = isset($argv[1]) ? (string) $argv[1] : '';
 $dst = isset($argv[2]) ? (string) $argv[2] : '';
+$srcIp = isset($argv[3]) ? (string) $argv[3] : '';
 
 $pdo = App::db();
 $svc = new DialInviteService(
@@ -31,7 +32,7 @@ $svc = new DialInviteService(
     new CallLimitService($pdo),
     new CallerIdPickerService($pdo),
 );
-$res = $svc->prepare($user, $dst);
+$res = $svc->prepare($user, $dst, $srcIp !== '' ? $srcIp : null);
 $f = $res['fields'];
 
 // Semicolon params for OpenSIPS $(var){param.value,key}

@@ -110,7 +110,8 @@ function diald_build_handler(): callable
         if ($cmd === 'INVITE') {
             $user = (string) ($parts[1] ?? '');
             $dst = (string) ($parts[2] ?? '');
-            $res = $state->invite->prepare($user, $dst);
+            $srcIp = (string) ($parts[3] ?? '');
+            $res = $state->invite->prepare($user, $dst, $srcIp !== '' ? $srcIp : null);
             // Stale PDO / negative cache often surfaces as no_customer (mapped to Unrated).
             if (!$res['ok'] && in_array((string) ($res['deny'] ?? ''), ['no_customer', 'no_user'], true)) {
                 $acctKey = 'acct:' . strtolower($user);
@@ -118,7 +119,7 @@ function diald_build_handler(): callable
                 if (!diald_pdo_alive($state->pdo)) {
                     $rebuild();
                 }
-                $res = $state->invite->prepare($user, $dst);
+                $res = $state->invite->prepare($user, $dst, $srcIp !== '' ? $srcIp : null);
             }
             $f = $res['fields'];
             $partsOut = [];

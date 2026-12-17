@@ -178,6 +178,8 @@ final class SystemToolsController extends BaseController
                 'asr_pct' => (int) ($b['asr_pct'] ?? 0),
                 'attempts' => (int) ($b['attempts'] ?? 0),
                 'routing_plan_id' => (int) ($b['routing_plan_id'] ?? 0),
+                'blocked_ip' => $b['blocked_ip'] ?? null,
+                'fw_applied' => !empty($b['fw_applied']),
                 'tripped_at' => $b['tripped_at'] ?? null,
             ];
         }

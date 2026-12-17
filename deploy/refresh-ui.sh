@@ -170,6 +170,22 @@ if [[ -f "$SRC/deploy/templates/firewall/ownswitch-sip-peer-fw.sh" ]]; then
   mkdir -p /var/lib/ownswitch/sip-peer-fw
   chmod 0750 /var/lib/ownswitch/sip-peer-fw 2>/dev/null || true
 fi
+# ASR cool-down temporary SIP IP denies (drop INVITE flood before OpenSIPS)
+if [[ -f "$SRC/deploy/templates/firewall/ownswitch-asr-fw.sh" ]]; then
+  install -m 0755 "$SRC/deploy/templates/firewall/ownswitch-asr-fw.sh" /usr/local/sbin/ownswitch-asr-fw
+  if [[ -f "$SRC/deploy/templates/firewall/ownswitch-asr-fw.sudoers" ]]; then
+    install -m 0440 "$SRC/deploy/templates/firewall/ownswitch-asr-fw.sudoers" /etc/sudoers.d/ownswitch-asr-fw
+    visudo -cf /etc/sudoers.d/ownswitch-asr-fw >/dev/null 2>&1 || true
+  fi
+  mkdir -p /var/lib/ownswitch/asr-fw
+  chmod 0750 /var/lib/ownswitch/asr-fw 2>/dev/null || true
+fi
+cat >/etc/cron.d/ownswitch-asr-cooldown <<'EOF'
+# Expire ASR cool-downs and remove temporary SIP IP firewall denies.
+* * * * * root /usr/bin/php /opt/ownswitch/current/bin/asr-cooldown-expire.php >>/var/log/ownswitch/asr-cooldown.log 2>&1
+EOF
+chmod 0644 /etc/cron.d/ownswitch-asr-cooldown
+
 # Portal “Version → Update now” (helper + sudoers, always refresh)
 if [[ -f "$SRC/deploy/install-update-helper.sh" ]]; then
   bash "$SRC/deploy/install-update-helper.sh" >/dev/null 2>&1 || true

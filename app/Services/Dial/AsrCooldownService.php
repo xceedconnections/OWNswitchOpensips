@@ -4,21 +4,16 @@ declare(strict_types=1);
 
 namespace Ownswitch\Services\Dial;
 
+use Ownswitch\Services\System\AsrCooldownFirewallService;
 use PDO;
 
 /**
  * Per-SIP-user ASR cool-down: when a user hits a single-trunk group with very low ASR,
  * refuse new INVITEs for a while so the box can recover (no ACC flood).
  *
- * Settings (system_settings; dedicated System Tools page — not Settings SCHEMA):
- *   asr_cooldown.enabled           0|1 (default 0)
- *   asr_cooldown.window_min        lookback minutes (default 5)
- *   asr_cooldown.max_asr_pct       cool down when ASR% <= this (default 20)
- *   asr_cooldown.block_min         cool-down length minutes (default 5)
- *   asr_cooldown.single_trunk_only 1 = only when TG has exactly 1 active trunk (default 1)
- *
- * Active blocks are stored in asr_cooldown_blocks (and DialHotCache) so the UI can
- * list every blocked SIP user with remaining time.
+ * On trip, the user's SIP source IP is temporarily DENY'd at the firewall (SIP:5060)
+ * so OpenSIPS/diald stop burning CPU on the INVITE flood. When the timer ends, the IP
+ * is unblocked automatically.
  */
 final class AsrCooldownService
 {
@@ -100,8 +95,9 @@ final class AsrCooldownService
 
     /**
      * True → dial path should DENY asr_cooldown (OpenSIPS rejects without ACC).
+     * Also applies a temporary firewall DENY on the SIP source IP when possible.
      */
-    public function shouldDeny(string $username, int $sipAccountId, int $routingPlanId): bool
+    public function shouldDeny(string $username, int $sipAccountId, int $routingPlanId, ?string $sourceIp = null): bool
     {
         $cfg = $this->cachedConfig();
         if (!$cfg['enabled']) {
@@ -113,6 +109,8 @@ final class AsrCooldownService
         }
 
         if ($this->isBlocked($user)) {
+            // Refresh firewall if IP became known after the first trip.
+            $this->ensureFirewallForActive($user, $sipAccountId, $sourceIp);
             return true;
         }
 
@@ -127,7 +125,6 @@ final class AsrCooldownService
         }
 
         $stats = $this->windowStats($sipAccountId, $cfg['window_min']);
-        // No calls in the window → nothing to measure.
         if ($stats['attempts'] < 1) {
             return false;
         }
@@ -136,7 +133,7 @@ final class AsrCooldownService
             return false;
         }
 
-        $this->trip($user, $cfg['block_min'], $asr, $stats['attempts'], $routingPlanId);
+        $this->trip($user, $sipAccountId, $cfg['block_min'], $asr, $stats['attempts'], $routingPlanId, $sourceIp);
         return true;
     }
 
@@ -145,7 +142,6 @@ final class AsrCooldownService
         return $this->remainingSeconds($username) > 0;
     }
 
-    /** Seconds remaining on cool-down, or 0. */
     public function remainingSeconds(string $username): int
     {
         $user = strtolower(trim($username));
@@ -160,8 +156,53 @@ final class AsrCooldownService
     }
 
     /**
-     * Active cool-downs for the System Tools panel / JSON poll.
+     * Unblock expired cool-downs (firewall + DB). Safe to run every minute.
      *
+     * @return array{expired:int,unblocked_fw:int}
+     */
+    public function expireBlocks(): array
+    {
+        $this->ensureBlocksTable();
+        $now = time();
+        $expired = 0;
+        $unblockedFw = 0;
+        try {
+            $st = $this->pdo->query(
+                'SELECT username, blocked_ip, fw_applied FROM asr_cooldown_blocks
+                 WHERE until_unix <= ' . (int) $now
+            );
+            $rows = $st ? $st->fetchAll(PDO::FETCH_ASSOC) : [];
+            $fw = new AsrCooldownFirewallService();
+            foreach ($rows as $row) {
+                $user = strtolower(trim((string) ($row['username'] ?? '')));
+                if ($user === '') {
+                    continue;
+                }
+                $ip = trim((string) ($row['blocked_ip'] ?? ''));
+                $fwApplied = (int) ($row['fw_applied'] ?? 0) === 1;
+                DialHotCache::forget($this->blockKey($user));
+                if ($fwApplied && $ip !== '' && filter_var($ip, FILTER_VALIDATE_IP)) {
+                    if (!$this->otherActiveShareIp($ip, $user, $now)) {
+                        $res = $fw->unblock($user);
+                        if ($res['ok']) {
+                            $unblockedFw++;
+                        } else {
+                            error_log('[ownswitch] asr fw unblock fail user=' . $user . ' ' . $res['detail']);
+                        }
+                    }
+                } elseif ($fwApplied) {
+                    $fw->unblock($user);
+                }
+                $this->clearBlockRow($user);
+                $expired++;
+            }
+        } catch (\Throwable $e) {
+            error_log('[ownswitch] asr_cooldown expireBlocks: ' . $e->getMessage());
+        }
+        return ['expired' => $expired, 'unblocked_fw' => $unblockedFw];
+    }
+
+    /**
      * @return list<array{
      *   username:string,
      *   remaining_sec:int,
@@ -169,18 +210,20 @@ final class AsrCooldownService
      *   asr_pct:int,
      *   attempts:int,
      *   routing_plan_id:int,
+     *   blocked_ip:?string,
+     *   fw_applied:bool,
      *   tripped_at:?string
      * }>
      */
     public function listActiveBlocks(): array
     {
+        $this->expireBlocks();
         $this->ensureBlocksTable();
         $now = time();
         $out = [];
         try {
-            $this->pdo->exec('DELETE FROM asr_cooldown_blocks WHERE until_unix <= ' . (int) $now);
             $st = $this->pdo->query(
-                'SELECT username, until_unix, asr_pct, attempts, routing_plan_id, tripped_at
+                'SELECT username, until_unix, asr_pct, attempts, routing_plan_id, blocked_ip, fw_applied, tripped_at
                  FROM asr_cooldown_blocks
                  WHERE until_unix > ' . (int) $now . '
                  ORDER BY until_unix ASC, username ASC'
@@ -193,6 +236,7 @@ final class AsrCooldownService
                 }
                 $rem = $until - $now;
                 DialHotCache::set($this->blockKey($user), $until, max(1, $rem));
+                $ip = trim((string) ($row['blocked_ip'] ?? ''));
                 $out[] = [
                     'username' => $user,
                     'remaining_sec' => $rem,
@@ -200,6 +244,8 @@ final class AsrCooldownService
                     'asr_pct' => (int) ($row['asr_pct'] ?? 0),
                     'attempts' => (int) ($row['attempts'] ?? 0),
                     'routing_plan_id' => (int) ($row['routing_plan_id'] ?? 0),
+                    'blocked_ip' => $ip !== '' ? $ip : null,
+                    'fw_applied' => (int) ($row['fw_applied'] ?? 0) === 1,
                     'tripped_at' => isset($row['tripped_at']) ? (string) $row['tripped_at'] : null,
                 ];
             }
@@ -271,20 +317,171 @@ final class AsrCooldownService
         return $n;
     }
 
-    private function trip(string $user, int $blockMin, int $asr, int $attempts, int $rplan): void
-    {
+    private function trip(
+        string $user,
+        int $sipAccountId,
+        int $blockMin,
+        int $asr,
+        int $attempts,
+        int $rplan,
+        ?string $sourceIp
+    ): void {
         $ttl = max(60, $blockMin * 60);
         $until = time() + $ttl;
         DialHotCache::set($this->blockKey($user), $until, $ttl);
-        $this->persistBlock($user, $until, $asr, $attempts, $rplan);
+        $ip = $this->resolveSourceIp($sipAccountId, $sourceIp);
+        $fwOk = false;
+        if ($ip !== null && !$this->isProtectedIp($ip)) {
+            $fw = new AsrCooldownFirewallService();
+            $res = $fw->block($user, $ip);
+            $fwOk = $res['ok'];
+            if (!$fwOk) {
+                error_log('[ownswitch] asr fw block fail user=' . $user . ' ip=' . $ip . ' ' . $res['detail']);
+            }
+        } elseif ($ip === null) {
+            error_log('[ownswitch] ASR cool-down user=' . $user . ' no source IP for firewall block');
+        } else {
+            error_log('[ownswitch] ASR cool-down skip fw protected ip=' . $ip . ' user=' . $user);
+            $ip = null;
+        }
+        $this->persistBlock($user, $until, $asr, $attempts, $rplan, $ip, $fwOk);
         error_log(sprintf(
-            '[ownswitch] ASR cool-down user=%s asr=%d%% attempts=%d rplan=%d block=%ds',
+            '[ownswitch] ASR cool-down user=%s asr=%d%% attempts=%d rplan=%d block=%ds ip=%s fw=%s',
             $user,
             $asr,
             $attempts,
             $rplan,
-            $ttl
+            $ttl,
+            $ip ?? '-',
+            $fwOk ? 'yes' : 'no'
         ));
+    }
+
+    private function ensureFirewallForActive(string $user, int $sipAccountId, ?string $sourceIp): void
+    {
+        $this->ensureBlocksTable();
+        try {
+            $st = $this->pdo->prepare(
+                'SELECT blocked_ip, fw_applied, until_unix FROM asr_cooldown_blocks WHERE username = ? LIMIT 1'
+            );
+            $st->execute([$user]);
+            $row = $st->fetch(PDO::FETCH_ASSOC);
+            if (!$row) {
+                return;
+            }
+            if ((int) ($row['fw_applied'] ?? 0) === 1) {
+                return;
+            }
+            $until = (int) ($row['until_unix'] ?? 0);
+            if ($until <= time()) {
+                return;
+            }
+            $ip = trim((string) ($row['blocked_ip'] ?? ''));
+            if ($ip === '' || !filter_var($ip, FILTER_VALIDATE_IP)) {
+                $resolved = $this->resolveSourceIp($sipAccountId, $sourceIp);
+                $ip = $resolved ?? '';
+            }
+            if ($ip === '' || $this->isProtectedIp($ip)) {
+                return;
+            }
+            $fw = new AsrCooldownFirewallService();
+            $res = $fw->block($user, $ip);
+            if ($res['ok']) {
+                $this->pdo->prepare(
+                    'UPDATE asr_cooldown_blocks SET blocked_ip = ?, fw_applied = 1 WHERE username = ?'
+                )->execute([$ip, $user]);
+            }
+        } catch (\Throwable) {
+            // ignore
+        }
+    }
+
+    private function resolveSourceIp(int $sipAccountId, ?string $hint): ?string
+    {
+        $hint = trim((string) $hint);
+        if ($hint !== '' && filter_var($hint, FILTER_VALIDATE_IP)) {
+            return $hint;
+        }
+        try {
+            $st = $this->pdo->prepare(
+                "SELECT source_ip FROM cdrs
+                 WHERE sip_account_id = ?
+                   AND source_ip IS NOT NULL AND source_ip <> ''
+                   AND setup_at >= (UTC_TIMESTAMP() - INTERVAL 60 MINUTE)
+                 ORDER BY id DESC LIMIT 1"
+            );
+            $st->execute([$sipAccountId]);
+            $ip = trim((string) ($st->fetchColumn() ?: ''));
+            if ($ip !== '' && filter_var($ip, FILTER_VALIDATE_IP)) {
+                return $ip;
+            }
+        } catch (\Throwable) {
+            // ignore
+        }
+        return null;
+    }
+
+    /** Never firewall-block carrier trunks / localhost / this host. */
+    private function isProtectedIp(string $ip): bool
+    {
+        if (!filter_var($ip, FILTER_VALIDATE_IP)) {
+            return true;
+        }
+        if ($ip === '127.0.0.1' || $ip === '::1') {
+            return true;
+        }
+        try {
+            $st = $this->pdo->prepare(
+                "SELECT 1 FROM carrier_trunks
+                 WHERE status = 'active'
+                   AND (
+                     signalling_ip = ? OR host = ? OR ip = ?
+                     OR FIND_IN_SET(?, REPLACE(COALESCE(extra_ips,''), ' ', '')) > 0
+                   )
+                 LIMIT 1"
+            );
+            $st->execute([$ip, $ip, $ip, $ip]);
+            if ($st->fetchColumn()) {
+                return true;
+            }
+        } catch (\Throwable) {
+            // Column names vary — best-effort below.
+            try {
+                $st = $this->pdo->query('SHOW COLUMNS FROM carrier_trunks');
+                $cols = [];
+                while ($r = $st->fetch(PDO::FETCH_ASSOC)) {
+                    $cols[strtolower((string) ($r['Field'] ?? ''))] = true;
+                }
+                foreach (['signalling_ip', 'host', 'ip', 'sip_ip', 'peer_ip'] as $col) {
+                    if (!isset($cols[$col])) {
+                        continue;
+                    }
+                    $q = $this->pdo->prepare("SELECT 1 FROM carrier_trunks WHERE {$col} = ? LIMIT 1");
+                    $q->execute([$ip]);
+                    if ($q->fetchColumn()) {
+                        return true;
+                    }
+                }
+            } catch (\Throwable) {
+                // ignore
+            }
+        }
+        return false;
+    }
+
+    private function otherActiveShareIp(string $ip, string $exceptUser, int $now): bool
+    {
+        try {
+            $st = $this->pdo->prepare(
+                'SELECT 1 FROM asr_cooldown_blocks
+                 WHERE blocked_ip = ? AND username <> ? AND until_unix > ? AND fw_applied = 1
+                 LIMIT 1'
+            );
+            $st->execute([$ip, $exceptUser, $now]);
+            return (bool) $st->fetchColumn();
+        } catch (\Throwable) {
+            return false;
+        }
     }
 
     private function blockUntil(string $user): ?int
@@ -296,8 +493,6 @@ final class AsrCooldownService
                 return $until;
             }
             DialHotCache::forget($this->blockKey($user));
-            $this->clearBlockRow($user);
-            return null;
         }
 
         $this->ensureBlocksTable();
@@ -312,7 +507,7 @@ final class AsrCooldownService
             }
             $until = (int) $until;
             if ($until <= time()) {
-                $this->clearBlockRow($user);
+                $this->expireBlocks();
                 return null;
             }
             DialHotCache::set($this->blockKey($user), $until, max(1, $until - time()));
@@ -322,21 +517,38 @@ final class AsrCooldownService
         }
     }
 
-    private function persistBlock(string $user, int $until, int $asr, int $attempts, int $rplan): void
-    {
+    private function persistBlock(
+        string $user,
+        int $until,
+        int $asr,
+        int $attempts,
+        int $rplan,
+        ?string $ip,
+        bool $fwOk
+    ): void {
         $this->ensureBlocksTable();
         try {
             $this->pdo->prepare(
                 'INSERT INTO asr_cooldown_blocks
-                    (username, until_unix, asr_pct, attempts, routing_plan_id, tripped_at)
-                 VALUES (?,?,?,?,?,UTC_TIMESTAMP())
+                    (username, until_unix, asr_pct, attempts, routing_plan_id, blocked_ip, fw_applied, tripped_at)
+                 VALUES (?,?,?,?,?,?,?,UTC_TIMESTAMP())
                  ON DUPLICATE KEY UPDATE
                     until_unix = VALUES(until_unix),
                     asr_pct = VALUES(asr_pct),
                     attempts = VALUES(attempts),
                     routing_plan_id = VALUES(routing_plan_id),
+                    blocked_ip = VALUES(blocked_ip),
+                    fw_applied = VALUES(fw_applied),
                     tripped_at = VALUES(tripped_at)'
-            )->execute([$user, $until, $asr, $attempts, $rplan]);
+            )->execute([
+                $user,
+                $until,
+                $asr,
+                $attempts,
+                $rplan,
+                $ip,
+                $fwOk ? 1 : 0,
+            ]);
         } catch (\Throwable $e) {
             error_log('[ownswitch] asr_cooldown persistBlock: ' . $e->getMessage());
         }
@@ -364,11 +576,30 @@ final class AsrCooldownService
                     asr_pct SMALLINT UNSIGNED NOT NULL DEFAULT 0,
                     attempts INT UNSIGNED NOT NULL DEFAULT 0,
                     routing_plan_id BIGINT UNSIGNED NOT NULL DEFAULT 0,
+                    blocked_ip VARCHAR(45) NULL,
+                    fw_applied TINYINT UNSIGNED NOT NULL DEFAULT 0,
                     tripped_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
                     PRIMARY KEY (username),
-                    KEY ix_asrcool_until (until_unix)
+                    KEY ix_asrcool_until (until_unix),
+                    KEY ix_asrcool_ip (blocked_ip)
                  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4'
             );
+            // Migrate older installs missing IP columns.
+            try {
+                $cols = [];
+                $st = $this->pdo->query('SHOW COLUMNS FROM asr_cooldown_blocks');
+                while ($r = $st->fetch(PDO::FETCH_ASSOC)) {
+                    $cols[strtolower((string) ($r['Field'] ?? ''))] = true;
+                }
+                if (!isset($cols['blocked_ip'])) {
+                    $this->pdo->exec('ALTER TABLE asr_cooldown_blocks ADD COLUMN blocked_ip VARCHAR(45) NULL AFTER routing_plan_id');
+                }
+                if (!isset($cols['fw_applied'])) {
+                    $this->pdo->exec('ALTER TABLE asr_cooldown_blocks ADD COLUMN fw_applied TINYINT UNSIGNED NOT NULL DEFAULT 0 AFTER blocked_ip');
+                }
+            } catch (\Throwable) {
+                // ignore migrate races
+            }
             self::$schemaReady = true;
         } catch (\Throwable $e) {
             error_log('[ownswitch] asr_cooldown_blocks ensure: ' . $e->getMessage());

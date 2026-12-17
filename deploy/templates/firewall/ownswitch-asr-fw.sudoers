@@ -1,0 +1,2 @@
+# Ownswitch diald/portal may temporarily deny SIP IPs during ASR cool-down.
+ownswitch ALL=(root) NOPASSWD: /usr/local/sbin/ownswitch-asr-fw

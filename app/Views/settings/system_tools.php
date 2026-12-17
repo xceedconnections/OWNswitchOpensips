@@ -739,10 +739,10 @@ sudo bash /opt/ownswitch-src/deploy/install-disk-clean-helper.sh</pre>
     <div class="os-panel p-3 p-md-4">
         <h2 class="h5 mb-1">ASR Cool-down</h2>
         <p class="text-muted small mb-3">
-            Per SIP user: in the lookback window, if that user’s ASR is at or below the max, Ownswitch rejects
-            only that user’s new INVITEs for the cool-down duration (no ACC / no CDR). Other SIP users keep dialing.
-            After the timer ends, that user is accepted again and re-checked.
-            Optional: only when the trunk group has exactly one trunk (no failover).
+            Per SIP user: in the lookback window, if that user’s ASR is at or below the max, Ownswitch cools them down.
+            Their SIP source IP is temporarily DENY’d on the firewall (SIP 5060) so INVITEs never reach OpenSIPS
+            (saves CPU; no ACC / no CDR). When the timer ends, the IP is unblocked automatically and traffic is re-checked.
+            Other SIP users / IPs keep dialing. Optional: only when the trunk group has exactly one trunk (no failover).
         </p>
         <form method="post" action="<?= e(url('/settings/system-tools/asr-cooldown')) ?>" class="row g-3">
             <?= csrf_field() ?>
@@ -803,6 +803,8 @@ sudo bash /opt/ownswitch-src/deploy/install-disk-clean-helper.sh</pre>
                 <thead>
                 <tr>
                     <th>SIP user</th>
+                    <th>Blocked IP</th>
+                    <th>Firewall</th>
                     <th>ASR when tripped</th>
                     <th>Attempts</th>
                     <th>Time left</th>
@@ -811,13 +813,15 @@ sudo bash /opt/ownswitch-src/deploy/install-disk-clean-helper.sh</pre>
                 </thead>
                 <tbody id="asr-blocked-body">
                 <?php if ($asrBlocked === []): ?>
-                    <tr class="asr-empty"><td colspan="5" class="text-muted small">No SIP users are in cool-down right now.</td></tr>
+                    <tr class="asr-empty"><td colspan="7" class="text-muted small">No SIP users are in cool-down right now.</td></tr>
                 <?php else: ?>
                     <?php foreach ($asrBlocked as $b): ?>
                         <?php
                             $u = (string) ($b['username'] ?? '');
                             $rem = (int) ($b['remaining_sec'] ?? 0);
                             $until = (int) ($b['until_unix'] ?? 0);
+                            $bip = (string) ($b['blocked_ip'] ?? '');
+                            $fw = !empty($b['fw_applied']);
                             $untilLocal = '';
                             if ($until > 0) {
                                 $untilLocal = (new DateTimeImmutable('@' . $until))->setTimezone($tzObj)->format('Y-m-d H:i:s T');
@@ -825,6 +829,8 @@ sudo bash /opt/ownswitch-src/deploy/install-disk-clean-helper.sh</pre>
                         ?>
                         <tr data-user="<?= e($u) ?>" data-until="<?= e((string) $until) ?>">
                             <td><code><?= e($u) ?></code></td>
+                            <td><?= $bip !== '' ? '<code>' . e($bip) . '</code>' : '<span class="text-muted">—</span>' ?></td>
+                            <td><?= $fw ? '<span class="badge text-bg-danger">DENY</span>' : '<span class="badge text-bg-secondary">dial-only</span>' ?></td>
                             <td><?= e((string) ((int) ($b['asr_pct'] ?? 0))) ?>%</td>
                             <td><?= e((string) ((int) ($b['attempts'] ?? 0))) ?></td>
                             <td class="asr-remain fw-semibold font-monospace"><?= e(sprintf('%02d:%02d', intdiv($rem, 60), $rem % 60)) ?></td>
@@ -863,7 +869,7 @@ sudo bash /opt/ownswitch-src/deploy/install-disk-clean-helper.sh</pre>
                 if (rem <= 0) tr.remove();
             });
             if (!body.querySelector('tr[data-until]') && !body.querySelector('tr.asr-empty')) {
-                body.innerHTML = '<tr class="asr-empty"><td colspan="5" class="text-muted small">No SIP users are in cool-down right now.</td></tr>';
+                body.innerHTML = '<tr class="asr-empty"><td colspan="7" class="text-muted small">No SIP users are in cool-down right now.</td></tr>';
             }
             var n = body.querySelectorAll('tr[data-until]').length;
             if (countEl) countEl.textContent = n + ' blocked';
@@ -872,7 +878,7 @@ sudo bash /opt/ownswitch-src/deploy/install-disk-clean-helper.sh</pre>
         function render(blocks) {
             blocks = Array.isArray(blocks) ? blocks : [];
             if (blocks.length === 0) {
-                body.innerHTML = '<tr class="asr-empty"><td colspan="5" class="text-muted small">No SIP users are in cool-down right now.</td></tr>';
+                body.innerHTML = '<tr class="asr-empty"><td colspan="7" class="text-muted small">No SIP users are in cool-down right now.</td></tr>';
                 if (countEl) countEl.textContent = '0 blocked';
                 return;
             }
@@ -883,8 +889,12 @@ sudo bash /opt/ownswitch-src/deploy/install-disk-clean-helper.sh</pre>
                 var until = parseInt(b.until_unix || 0, 10) || 0;
                 var rem = Math.max(0, parseInt(b.remaining_sec || 0, 10) || (until - now));
                 var untilLocal = String(b.until_local || '');
+                var ip = String(b.blocked_ip || '');
+                var fw = !!b.fw_applied;
                 html += '<tr data-user="' + user.replace(/"/g, '') + '" data-until="' + until + '">'
                     + '<td><code>' + user.replace(/</g, '&lt;') + '</code></td>'
+                    + '<td>' + (ip ? ('<code>' + ip.replace(/</g, '&lt;') + '</code>') : '<span class="text-muted">—</span>') + '</td>'
+                    + '<td>' + (fw ? '<span class="badge text-bg-danger">DENY</span>' : '<span class="badge text-bg-secondary">dial-only</span>') + '</td>'
                     + '<td>' + (parseInt(b.asr_pct || 0, 10) || 0) + '%</td>'
                     + '<td>' + (parseInt(b.attempts || 0, 10) || 0) + '</td>'
                     + '<td class="asr-remain fw-semibold font-monospace">' + fmtRemain(rem) + '</td>'

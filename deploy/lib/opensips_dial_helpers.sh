@@ -49,7 +49,8 @@ if [[ -z "${OPENSIPS_PREPARE_DIAL_ROUTE:-}" ]]; then
 	route(set_acc_client_ip);
 	$var(prep_out) = NULL;
 	$avp(os_rplan) = 0;
-	if (!exec("@@DIAL_INVITE_EXEC@@ $var(prep_user) $rU", , $var(prep_out))) {
+	# Pass $si so ASR cool-down can firewall-deny the SIP source IP (stops INVITE CPU flood).
+	if (!exec("@@DIAL_INVITE_EXEC@@ $var(prep_user) $rU $si", , $var(prep_out))) {
 		if ($var(prep_out) =~ "account_closed") {
 			# Closed: reject with no ACC / no portal CDR
 			xlog("L_WARN", "Account Closed user=$var(prep_user) out=$var(prep_out)\n");
