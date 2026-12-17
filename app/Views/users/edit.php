@@ -214,8 +214,20 @@ if ($tabQ !== '' && in_array($tabQ, $tabIds, true)) {
                     $suStatus = (string) ($su['status'] ?? '');
                     $mediaLbl = $mediaLabel($su);
                     $editUrl = $sid > 0 ? url('/sip-users/' . $sid . '/edit') : '#';
+                    $asrCool = is_array($su['_asr_cooldown'] ?? null) ? $su['_asr_cooldown'] : null;
+                    $asrRem = $asrCool ? max(0, (int) ($asrCool['remaining_sec'] ?? 0)) : 0;
+                    $asrUntil = $asrCool ? (int) ($asrCool['until_unix'] ?? 0) : 0;
+                    if ($asrRem <= 0 && $asrUntil > time()) {
+                        $asrRem = $asrUntil - time();
+                    }
+                    $asrActive = $asrCool !== null && $asrRem > 0;
+                    $asrTitle = $asrActive
+                        ? ('ASR cool-down active'
+                            . (!empty($asrCool['blocked_ip']) ? ' · IP ' . $asrCool['blocked_ip'] : '')
+                            . ' · INVITEs dropped at firewall until timer ends')
+                        : ('Open SIP ' . ($uname !== '' ? $uname : ''));
                     ?>
-                    <a class="os-cx-entity-chip<?= $suStatus !== 'active' ? ' is-off' : '' ?>" href="<?= e($editUrl) ?>" title="Open SIP <?= e($uname) ?>">
+                    <a class="os-cx-entity-chip<?= $suStatus !== 'active' ? ' is-off' : '' ?><?= $asrActive ? ' is-asr-cool' : '' ?>" href="<?= e($editUrl) ?>" title="<?= e($asrTitle) ?>">
                         <span class="os-cx-entity-chip-name">
                             <span class="os-mono"><?= e($uname !== '' ? $uname : '—') ?></span>
                             <span class="os-cx-entity-chip-mode"><?= e($modeLbl) ?></span>
@@ -234,6 +246,15 @@ if ($tabQ !== '' && in_array($tabQ, $tabIds, true)) {
                             ?>
                             <span class="os-cx-entity-m<?= \Ownswitch\Support\RoundingMethod::normalize($su['rounding_method'] ?? null) === \Ownswitch\Support\RoundingMethod::ROUNDUP ? ' os-cx-entity-m--cap' : ' os-cx-entity-m--off' ?>" title="Sell charge rounding: <?= e($rndFull) ?>"><em>Rnd</em> <?= e($rndLbl) ?></span>
                             <span class="os-cx-entity-m os-cx-entity-m--media" title="Media policy"><?= e($mediaLbl) ?></span>
+                            <?php if ($asrActive): ?>
+                                <span class="os-cx-entity-m os-cx-entity-m--asr" title="<?= e($asrTitle) ?>">
+                                    <em>ASR</em>
+                                    <span class="font-monospace"
+                                          data-os-attn-remain
+                                          data-remain-sec="<?= e((string) $asrRem) ?>"
+                                          data-remain-at="<?= e((string) (int) floor(microtime(true) * 1000)) ?>"><?= e(sprintf('%02d:%02d', intdiv($asrRem, 60), $asrRem % 60)) ?></span>
+                                </span>
+                            <?php endif; ?>
                         </span>
                     </a>
                 <?php endforeach; ?>

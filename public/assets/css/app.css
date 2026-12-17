@@ -3927,6 +3927,10 @@ html[data-theme="dark"] .os-cx-pill--cps {
 .os-cx-entity-chip.is-off {
   opacity: .62;
 }
+.os-cx-entity-chip.is-asr-cool {
+  border-color: rgba(220, 38, 38, .45);
+  box-shadow: 0 0 0 2px rgba(220, 38, 38, .1);
+}
 .os-cx-entity-chip-name {
   display: flex;
   align-items: center;
@@ -3991,6 +3995,12 @@ html[data-theme="dark"] .os-cx-pill--cps {
   background: #ecfeff;
   color: #0f766e;
   border-color: rgba(13, 148, 136, .3);
+  font-weight: 700;
+}
+.os-cx-entity-m--asr {
+  background: #fef2f2;
+  color: #b91c1c;
+  border-color: rgba(220, 38, 38, .35);
   font-weight: 700;
 }
 .os-cx-latest-filters {

@@ -476,7 +476,23 @@ final class SipUserController extends CrudController
     protected function formExtra(Request $r, ?array $existing): array
     {
         if ($existing === null) {
-            return ['peerIpLatency' => [], 'sipLivePollUrl' => null, 'sipLiveId' => null, 'sharedSipIps' => []];
+            return [
+                'peerIpLatency' => [],
+                'sipLivePollUrl' => null,
+                'sipLiveId' => null,
+                'sharedSipIps' => [],
+                'asrCooldownBlock' => null,
+            ];
+        }
+        $asrBlock = null;
+        try {
+            $u = strtolower(trim((string) ($existing['username'] ?? '')));
+            if ($u !== '') {
+                $map = (new \Ownswitch\Services\Dial\AsrCooldownService($this->db()))->activeBlocksByUsername();
+                $asrBlock = $map[$u] ?? null;
+            }
+        } catch (\Throwable) {
+            $asrBlock = null;
         }
         $sharedForForm = [];
         try {
@@ -498,6 +514,7 @@ final class SipUserController extends CrudController
                 'sipLiveId' => null,
                 'sharedSipIps' => $sharedForForm,
                 'listTopPartial' => $sharedForForm !== [] ? 'sip_users/shared_ip_alert' : null,
+                'asrCooldownBlock' => $asrBlock,
             ];
         }
         // Do not OPTIONS-probe during HTML render — that blocked FPM and caused nginx 504s.
@@ -522,6 +539,7 @@ final class SipUserController extends CrudController
             'sipLiveId' => (int) ($existing['id'] ?? 0),
             'sharedSipIps' => $sharedForForm,
             'listTopPartial' => $sharedForForm !== [] ? 'sip_users/shared_ip_alert' : null,
+            'asrCooldownBlock' => $asrBlock,
         ];
     }
 

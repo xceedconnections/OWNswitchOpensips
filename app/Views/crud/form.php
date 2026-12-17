@@ -54,10 +54,33 @@ $sectionIcons = [
 <?php if (!empty($listTopPartial) && preg_match('#^[a-z0-9_/\-]+$#i', (string) $listTopPartial)) {
     require __DIR__ . '/../' . $listTopPartial . '.php';
 } ?>
+<?php
+$asrCooldownBlock = is_array($asrCooldownBlock ?? null) ? $asrCooldownBlock : null;
+$asrFormRem = 0;
+if ($asrCooldownBlock !== null) {
+    $asrFormRem = max(0, (int) ($asrCooldownBlock['remaining_sec'] ?? 0));
+    $asrFormUntil = (int) ($asrCooldownBlock['until_unix'] ?? 0);
+    if ($asrFormRem <= 0 && $asrFormUntil > time()) {
+        $asrFormRem = $asrFormUntil - time();
+    }
+}
+?>
 <div class="os-page-head">
     <div>
         <h1 class="os-page-title"><?= e($title) ?></h1>
         <p class="os-page-sub"><?= e($formSub) ?></p>
+        <?php if ($asrCooldownBlock !== null && $asrFormRem > 0): ?>
+            <div class="mt-2">
+                <span class="badge text-bg-danger"
+                      title="ASR cool-down active<?= !empty($asrCooldownBlock['blocked_ip']) ? ' · IP ' . $asrCooldownBlock['blocked_ip'] : '' ?> · INVITEs dropped at firewall until timer ends">
+                    ASR cool-down
+                    <span class="font-monospace"
+                          data-os-attn-remain
+                          data-remain-sec="<?= e((string) $asrFormRem) ?>"
+                          data-remain-at="<?= e((string) (int) floor(microtime(true) * 1000)) ?>"><?= e(sprintf('%02d:%02d', intdiv($asrFormRem, 60), $asrFormRem % 60)) ?></span>
+                </span>
+            </div>
+        <?php endif; ?>
     </div>
     <div class="d-flex flex-wrap gap-2">
         <?php foreach (($headerLinks ?? []) as $link): ?>
