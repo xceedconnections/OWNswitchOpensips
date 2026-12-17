@@ -8,8 +8,8 @@ declare(strict_types=1);
  *
  *   php bin/dial-sip-profile.php <sip_username>
  *
- * stdout (single line):
- *   dncid=12;cid_mode=passthrough;cid=;media=relay;dtmf=1;allow=1;cidmin=0;cidmax=0;dstfmt=as_is
+ * stdout (single line) — omit empty keys (OpenSIPS {param.value} errors on "cid="):
+ *   dncid=12;cid_mode=passthrough;media=relay;dtmf=1;allow=1;cidmin=0;cidmax=0;dstfmt=as_is
  */
 
 $root = dirname(__DIR__);
@@ -20,7 +20,7 @@ use Ownswitch\Support\DstFormat;
 use Ownswitch\Support\MediaPolicy;
 
 $user = isset($argv[1]) ? preg_replace('/[^A-Za-z0-9_.\-]/', '', (string) $argv[1]) : '';
-$empty = 'dncid=0;cid_mode=passthrough;cid=;media=relay;dtmf=1;allow=1;cidmin=0;cidmax=0;dstfmt=as_is';
+$empty = 'dncid=0;cid_mode=passthrough;media=relay;dtmf=1;allow=1;cidmin=0;cidmax=0;dstfmt=as_is';
 if ($user === '') {
     fwrite(STDOUT, $empty . "\n");
     exit(0);
@@ -43,7 +43,7 @@ try {
 }
 
 if (!is_array($row) || ($row['status'] ?? '') !== 'active') {
-    fwrite(STDOUT, 'dncid=0;cid_mode=passthrough;cid=;media=relay;dtmf=1;allow=0;cidmin=0;cidmax=0;dstfmt=as_is' . "\n");
+    fwrite(STDOUT, 'dncid=0;cid_mode=passthrough;media=relay;dtmf=1;allow=0;cidmin=0;cidmax=0;dstfmt=as_is' . "\n");
     exit(0);
 }
 $allow = 1;
@@ -78,16 +78,18 @@ $cidmax = max(0, (int) ($row['cid_max_len'] ?? 0));
 $dstfmt = DstFormat::wireCode((string) ($row['dst_format'] ?? 'as_is'));
 $cidDigits = preg_replace('/[^0-9+]/', '', $cid) ?? '';
 
-fwrite(STDOUT, sprintf(
-    "dncid=%d;cid_mode=%s;cid=%s;media=%s;dtmf=%d;allow=%d;cidmin=%d;cidmax=%d;dstfmt=%s\n",
-    $dncid,
-    $mode,
-    $cidDigits,
-    $media,
-    $dtmfBit,
-    $allow,
-    $cidmin,
-    $cidmax,
-    $dstfmt
-));
+$parts = [
+    'dncid=' . $dncid,
+    'cid_mode=' . $mode,
+    'media=' . $media,
+    'dtmf=' . $dtmfBit,
+    'allow=' . $allow,
+    'cidmin=' . $cidmin,
+    'cidmax=' . $cidmax,
+    'dstfmt=' . $dstfmt,
+];
+if ($cidDigits !== '') {
+    $parts[] = 'cid=' . $cidDigits;
+}
+fwrite(STDOUT, implode(';', $parts) . "\n");
 exit(0);

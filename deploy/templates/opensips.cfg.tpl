@@ -502,28 +502,25 @@ route[force_dlg_end_bye] {
 # Outbound dialog: downstream BYE = caller/SIP user; upstream BYE = callee/trunk.
 # CANCEL before answer is always treated as user side.
 route[mark_hangup_side] {
-	if ($dlg_val(os_hang) != NULL && $(dlg_val(os_hang){s.len}) > 0) {
-		$acc_extra(hang) = $dlg_val(os_hang);
+	if (!is_method("BYE") && !is_method("CANCEL")) {
 		return;
 	}
-	if (is_method("CANCEL")) {
-		$dlg_val(os_hang) = "user";
-		$acc_extra(hang) = "user";
-		xlog("L_INFO", "hangup side=user reason=CANCEL ci=$ci\n");
+	# No dialog context - skip silently (avoids $dlg_val / $acc_extra ERROR spam).
+	if ($DLG_lifetime == NULL) {
 		return;
 	}
-	if (!is_method("BYE")) {
-		return;
-	}
-	if ($DLG_dir == "downstream") {
-		$dlg_val(os_hang) = "user";
-	} else if ($DLG_dir == "upstream") {
-		$dlg_val(os_hang) = "trunk";
-	} else {
-		$dlg_val(os_hang) = "unknown";
+	if ($dlg_val(os_hang) == NULL || $(dlg_val(os_hang){s.len}) == 0) {
+		if (is_method("CANCEL")) {
+			$dlg_val(os_hang) = "user";
+		} else if ($DLG_dir == "downstream") {
+			$dlg_val(os_hang) = "user";
+		} else if ($DLG_dir == "upstream") {
+			$dlg_val(os_hang) = "trunk";
+		} else {
+			$dlg_val(os_hang) = "unknown";
+		}
 	}
 	$acc_extra(hang) = $dlg_val(os_hang);
-	xlog("L_INFO", "hangup side=$dlg_val(os_hang) dir=$DLG_dir ci=$ci\n");
 }
 
 # Hold BYE toward the carrier so vendor connected time meets MCD + Delayed Bye.
@@ -1306,7 +1303,7 @@ route[capture_codec] {
 	if ($var(c) != NULL && $(var(c){s.len}) > 0 && $(var(c){s.len}) < 40 && $var(c) != "telephone-event") {
 		$dlg_val(os_codec) = $var(c);
 		$acc_extra(codec) = $var(c);
-		xlog("L_NOTICE", "codec=$var(c) rs=$rs ci=$ci\n");
+		xlog("L_DBG", "codec=$var(c) rs=$rs ci=$ci\n");
 	}
 }
 

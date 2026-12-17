@@ -55,12 +55,15 @@ if (!$res['ok']) {
 
 $cid = preg_replace('/[^0-9+]/', '', (string) ($res['trunk_cid'] ?? '')) ?? '';
 $reason = preg_replace('/[^A-Za-z0-9_.\-]/', '_', (string) $res['reason']) ?? 'ok';
-fwrite(STDOUT, sprintf(
-    "reason=%s;has_trunkcap=%d;has_trklim=%d;has_trunkcidg=%d;trunk_cid=%s\n",
-    $reason,
-    (int) $res['has_trunkcap'],
-    (int) $res['has_trklim'],
-    (int) $res['has_trunkcidg'],
-    $cid
-));
+// Omit empty trunk_cid= — OpenSIPS {param.value} logs ERROR on bare "key=".
+$parts = [
+    'reason=' . $reason,
+    'has_trunkcap=' . (int) $res['has_trunkcap'],
+    'has_trklim=' . (int) $res['has_trklim'],
+    'has_trunkcidg=' . (int) $res['has_trunkcidg'],
+];
+if ($cid !== '') {
+    $parts[] = 'trunk_cid=' . $cid;
+}
+fwrite(STDOUT, implode(';', $parts) . "\n");
 exit(0);

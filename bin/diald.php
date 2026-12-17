@@ -191,25 +191,29 @@ function diald_build_handler(): callable
             }
             $cid = preg_replace('/[^0-9+]/', '', (string) ($res['trunk_cid'] ?? '')) ?? '';
             $reason = preg_replace('/[^A-Za-z0-9_.\-]/', '_', (string) $res['reason']) ?? 'ok';
-            return [sprintf(
-                'reason=%s;has_trunkcap=%d;has_trklim=%d;has_trunkcidg=%d;trunk_cid=%s',
-                $reason,
-                (int) $res['has_trunkcap'],
-                (int) $res['has_trklim'],
-                (int) $res['has_trunkcidg'],
-                $cid
-            ), 1];
+            // Never emit empty trunk_cid= — OpenSIPS {param.value} errors and floods logs.
+            $gateParts = [
+                'reason=' . $reason,
+                'has_trunkcap=' . (int) $res['has_trunkcap'],
+                'has_trklim=' . (int) $res['has_trklim'],
+                'has_trunkcidg=' . (int) $res['has_trunkcidg'],
+            ];
+            if ($cid !== '') {
+                $gateParts[] = 'trunk_cid=' . $cid;
+            }
+            return [implode(';', $gateParts), 1];
         }
 
         if ($cmd === 'PROFILE') {
             $user = preg_replace('/[^A-Za-z0-9_.\-]/', '', (string) ($parts[1] ?? '')) ?? '';
-            $empty = 'dncid=0;cid_mode=passthrough;cid=;media=relay;dtmf=1;allow=1;cidmin=0;cidmax=0;dstfmt=as_is';
+            // Omit empty cid= (OpenSIPS param parser treats "cid=" as a hard ERROR).
+            $empty = 'dncid=0;cid_mode=passthrough;media=relay;dtmf=1;allow=1;cidmin=0;cidmax=0;dstfmt=as_is';
             if ($user === '') {
                 return [$empty, 1];
             }
             $cacheKey = 'prof:' . strtolower($user);
             $cached = DialHotCache::get($cacheKey);
-            if (is_string($cached) && $cached !== '') {
+            if (is_string($cached) && $cached !== '' && !str_contains($cached, 'cid=;') && !str_ends_with($cached, 'cid=')) {
                 return [$cached, 1];
             }
             try {
@@ -227,7 +231,7 @@ function diald_build_handler(): callable
                 return [$empty, 1];
             }
             if (!is_array($row) || ($row['status'] ?? '') !== 'active') {
-                $out = 'dncid=0;cid_mode=passthrough;cid=;media=relay;dtmf=1;allow=0;cidmin=0;cidmax=0;dstfmt=as_is';
+                $out = 'dncid=0;cid_mode=passthrough;media=relay;dtmf=1;allow=0;cidmin=0;cidmax=0;dstfmt=as_is';
                 DialHotCache::set($cacheKey, $out, 15);
                 return [$out, 1];
             }
@@ -260,18 +264,20 @@ function diald_build_handler(): callable
             $cidmax = max(0, (int) ($row['cid_max_len'] ?? 0));
             $dstfmt = DstFormat::wireCode((string) ($row['dst_format'] ?? 'as_is'));
             $cidDigits = preg_replace('/[^0-9+]/', '', $cid) ?? '';
-            $out = sprintf(
-                'dncid=%d;cid_mode=%s;cid=%s;media=%s;dtmf=%d;allow=%d;cidmin=%d;cidmax=%d;dstfmt=%s',
-                $dncid,
-                $mode,
-                $cidDigits,
-                $media,
-                $dtmfBit,
-                $allow,
-                $cidmin,
-                $cidmax,
-                $dstfmt
-            );
+            $profParts = [
+                'dncid=' . $dncid,
+                'cid_mode=' . $mode,
+                'media=' . $media,
+                'dtmf=' . $dtmfBit,
+                'allow=' . $allow,
+                'cidmin=' . $cidmin,
+                'cidmax=' . $cidmax,
+                'dstfmt=' . $dstfmt,
+            ];
+            if ($cidDigits !== '') {
+                $profParts[] = 'cid=' . $cidDigits;
+            }
+            $out = implode(';', $profParts);
             DialHotCache::set($cacheKey, $out, 20);
             return [$out, 1];
         }

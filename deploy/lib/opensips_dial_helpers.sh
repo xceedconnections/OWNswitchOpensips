@@ -236,7 +236,8 @@ if [[ -z "${OPENSIPS_PREPARE_DIAL_ROUTE:-}" ]]; then
 	}
 	$dlg_val(os_dial_ready) = "1";
 	$dlg_val(os_sip_lim_done) = "1";
-	xlog("L_NOTICE", "dial-invite OK user=$var(prep_user) dst=$rU pp=$dlg_val(os_pp) tg=$avp(os_rplan) dnc=$dlg_val(has_dnc) cli=$dlg_val(has_cli) cidg=$dlg_val(has_usercidg) cap=$dlg_val(has_usercap) lim=$dlg_val(has_siplim)\n");
+	# Success path: debug only (NOTICE flooded journal on every INVITE).
+	xlog("L_DBG", "dial-invite OK user=$var(prep_user) dst=$rU pp=$dlg_val(os_pp) tg=$avp(os_rplan) dnc=$dlg_val(has_dnc) cli=$dlg_val(has_cli) cidg=$dlg_val(has_usercidg) cap=$dlg_val(has_usercap) lim=$dlg_val(has_siplim)\n");
 }'
     chmod 644 "${_invite_script}" 2>/dev/null || true
     usermod -aG ownswitch opensips 2>/dev/null || true
