@@ -13,10 +13,10 @@ use PDO;
  * refuse new INVITEs for a while so the box can recover (no ACC flood).
  *
  * On trip, every known SIP source IP for that user is temporarily DENY'd at the firewall
- * (SIP:5060) so OpenSIPS/diald stop burning CPU on the INVITE flood. When the timer ends
- * (or an admin unblocks), the IPs are lifted and a fresh observation window starts — ASR
- * is not re-checked until window_min minutes of post-unblock dialing have elapsed, so
- * pre-block CDRs cannot immediately re-trip.
+ * (SIP:5060) so OpenSIPS/diald stop burning CPU on the INVITE flood. When the feature is
+ * first enabled, after a cool-down ends, or an admin unblocks, a fresh observation window
+ * starts — ASR is not evaluated until window_min minutes have elapsed, and only CDRs after
+ * that start count, so older low-ASR history cannot trip immediately.
  */
 final class AsrCooldownService
 {
@@ -25,6 +25,8 @@ final class AsrCooldownService
     public const SETTING_MAX_ASR = 'asr_cooldown.max_asr_pct';
     public const SETTING_BLOCK = 'asr_cooldown.block_min';
     public const SETTING_SINGLE = 'asr_cooldown.single_trunk_only';
+    /** Unix time when the feature was last turned on (fresh lookback before any trip). */
+    public const SETTING_OBSERVE_SINCE = 'asr_cooldown.observe_since';
 
     public const DEFAULTS = [
         self::SETTING_ENABLED => '0',
@@ -75,9 +77,15 @@ final class AsrCooldownService
         $this->rawSet(self::SETTING_BLOCK, (string) $block, $userId);
         $this->rawSet(self::SETTING_SINGLE, $single, $userId);
         DialHotCache::forget('asrcool:cfg');
-        // Turning the feature off must lift every temporary SIP IP deny immediately.
+        // Turning ON: start a fresh lookback — do not trip on pre-enable CDRs.
+        if (!$wasEnabled && $enabled === '1') {
+            $this->clearAllBlocks();
+            $this->markFeatureObserveStart($userId);
+        }
+        // Turning OFF: lift every temporary SIP IP deny immediately.
         if ($wasEnabled && $enabled === '0') {
             $this->clearAllBlocks();
+            $this->clearFeatureObserve($userId);
         }
     }
 
@@ -218,16 +226,19 @@ final class AsrCooldownService
             return true;
         }
 
-        // After unblock/expire: wait a full lookback window before evaluating ASR again.
-        // CDRs from before the unblock must not re-trip immediately.
-        $resetAt = $this->observeResetUnix($user);
+        // After enable / unblock / expire: wait a full lookback window, then score only
+        // CDRs from after that start (pre-enable / pre-unblock history must not trip).
+        $userReset = $this->observeResetUnix($user);
+        $featReset = $this->featureObserveResetUnix();
+        $resetAt = max($userReset, $featReset);
         if ($resetAt > 0) {
             $observeUntil = $resetAt + max(1, $cfg['window_min']) * 60;
             if (time() < $observeUntil) {
                 return false;
             }
-            // Observation window completed — drop marker; stats below ignore pre-reset CDRs.
-            $this->clearObserve($user);
+            if ($userReset > 0 && time() >= ($userReset + max(1, $cfg['window_min']) * 60)) {
+                $this->clearObserve($user);
+            }
         }
 
         if ($cfg['single_trunk_only']) {
@@ -708,6 +719,34 @@ final class AsrCooldownService
         } catch (\Throwable $e) {
             error_log('[ownswitch] asr_cooldown markObserveStart: ' . $e->getMessage());
         }
+    }
+
+    /** Global observation start when the feature is turned on. */
+    private function markFeatureObserveStart(?int $userId): void
+    {
+        $now = time();
+        $this->rawSet(self::SETTING_OBSERVE_SINCE, (string) $now, $userId);
+        DialHotCache::forget('asrcool:feat_obs');
+        DialHotCache::set('asrcool:feat_obs', $now, 7200);
+        DialHotCache::forget('asrcool:cfg');
+    }
+
+    private function clearFeatureObserve(?int $userId): void
+    {
+        $this->rawSet(self::SETTING_OBSERVE_SINCE, '0', $userId);
+        DialHotCache::forget('asrcool:feat_obs');
+        DialHotCache::forget('asrcool:cfg');
+    }
+
+    private function featureObserveResetUnix(): int
+    {
+        $cached = DialHotCache::get('asrcool:feat_obs');
+        if (is_numeric($cached)) {
+            return max(0, (int) $cached);
+        }
+        $v = max(0, (int) ($this->rawGet(self::SETTING_OBSERVE_SINCE) ?? 0));
+        DialHotCache::set('asrcool:feat_obs', $v, 30);
+        return $v;
     }
 
     private function observeResetUnix(string $user): int

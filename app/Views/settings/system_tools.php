@@ -740,11 +740,11 @@ sudo bash /opt/ownswitch-src/deploy/install-disk-clean-helper.sh</pre>
     <div class="os-panel p-3 p-md-4">
         <h2 class="h5 mb-1">ASR Cool-down</h2>
         <p class="text-muted small mb-3">
-            Per SIP user: in the lookback window, if that user’s ASR is at or below the max, Ownswitch cools them down.
-            All known SIP source IPs for that user are temporarily DENY’d on the firewall (SIP 5060) so INVITEs never reach OpenSIPS
-            (saves CPU; no ACC / no CDR). When the timer ends (or you Unblock), the IPs are lifted and Ownswitch waits a full
-            lookback window of fresh dialing before calculating ASR again — so old CDRs cannot re-block immediately.
-            Other SIP users keep dialing. Optional: only when the trunk group has exactly one trunk (no failover).
+            Per SIP user: after you turn this on (and again after each unblock), Ownswitch waits a full lookback window of
+            fresh dialing, then calculates that user’s ASR from CDRs in that window only. If ASR is at or below the max,
+            all known SIP source IPs for that user are DENY’d on the firewall (SIP 5060) so INVITEs never reach OpenSIPS
+            (saves CPU; no ACC / no CDR). Pre-enable / pre-unblock CDRs cannot trip a block. Other SIP users keep dialing.
+            Optional: only when the trunk group has exactly one trunk (no failover).
         </p>
         <form method="post" action="<?= e(url('/settings/system-tools/asr-cooldown')) ?>" class="row g-3">
             <?= csrf_field() ?>
