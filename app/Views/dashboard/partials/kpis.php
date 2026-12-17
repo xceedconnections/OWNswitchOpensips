@@ -68,7 +68,19 @@ if ($routeAttempts === 0) {
                         Attention <span data-os-attn-pos><?= e((string) ($i + 1)) ?></span> / <span data-os-attn-total><?= e((string) count($attention)) ?></span>
                     </div>
                     <div class="os-attention-slide-title"><?= e((string) ($item['title'] ?? '')) ?></div>
-                    <div class="os-attention-slide-body"><?= e((string) ($item['body'] ?? '')) ?></div>
+                    <div class="os-attention-slide-body">
+                        <?= e((string) ($item['body'] ?? '')) ?>
+                        <?php if (($item['kind'] ?? '') === 'asr_cooldown_block' && isset($item['remaining_sec'])):
+                            $attnRem = max(0, (int) $item['remaining_sec']);
+                            ?>
+                            <div class="mt-2 fw-semibold font-monospace">
+                                Time left:
+                                <span data-os-attn-remain
+                                      data-remain-sec="<?= e((string) $attnRem) ?>"
+                                      data-remain-at="<?= e((string) (int) floor(microtime(true) * 1000)) ?>"><?= e(sprintf('%02d:%02d', intdiv($attnRem, 60), $attnRem % 60)) ?></span>
+                            </div>
+                        <?php endif; ?>
+                    </div>
                     <?php if (!empty($item['href'])): ?>
                         <a class="btn btn-sm btn-outline-danger mt-2" href="<?= e(url((string) $item['href'])) ?>">Open</a>
                     <?php endif; ?>

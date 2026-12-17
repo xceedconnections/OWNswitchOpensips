@@ -599,6 +599,7 @@ sudo bash /opt/ownswitch-src/deploy/install-disk-clean-helper.sh</pre>
     $query = is_array($firewall['query'] ?? null) ? $firewall['query'] : ['tab' => 'firewall'];
     $result = is_array($firewall['result'] ?? null) ? $firewall['result'] : ['total' => 0, 'page' => 1, 'pages' => 1, 'perPage' => 10];
     $allowList = is_array($firewall['allowList'] ?? null) ? $firewall['allowList'] : [];
+    $asrCooldownBlocks = is_array($firewall['asrCooldownBlocks'] ?? null) ? $firewall['asrCooldownBlocks'] : [];
     $embedded = true;
     $firewallBase = '/settings/system-tools?tab=firewall';
     include __DIR__ . '/firewall.php';
@@ -827,7 +828,9 @@ sudo bash /opt/ownswitch-src/deploy/install-disk-clean-helper.sh</pre>
                                 $untilLocal = (new DateTimeImmutable('@' . $until))->setTimezone($tzObj)->format('Y-m-d H:i:s T');
                             }
                         ?>
-                        <tr data-user="<?= e($u) ?>" data-until="<?= e((string) $until) ?>">
+                        <tr data-user="<?= e($u) ?>" data-until="<?= e((string) $until) ?>"
+                            data-remain-sec="<?= e((string) $rem) ?>"
+                            data-remain-at="<?= e((string) (int) floor(microtime(true) * 1000)) ?>">
                             <td><code><?= e($u) ?></code></td>
                             <td><?= $bip !== '' ? '<code>' . e($bip) . '</code>' : '<span class="text-muted">—</span>' ?></td>
                             <td><?= $fw ? '<span class="badge text-bg-danger">DENY</span>' : '<span class="badge text-bg-secondary">dial-only</span>' ?></td>
@@ -859,19 +862,20 @@ sudo bash /opt/ownswitch-src/deploy/install-disk-clean-helper.sh</pre>
         }
 
         function tickLocal() {
-            var now = Math.floor(Date.now() / 1000);
-            var rows = body.querySelectorAll('tr[data-until]');
+            var now = Date.now();
+            var rows = body.querySelectorAll('tr[data-remain-sec]');
             rows.forEach(function (tr) {
-                var until = parseInt(tr.getAttribute('data-until') || '0', 10) || 0;
-                var rem = Math.max(0, until - now);
+                var base = parseInt(tr.getAttribute('data-remain-sec') || '0', 10) || 0;
+                var at = parseInt(tr.getAttribute('data-remain-at') || String(now), 10) || now;
+                var rem = Math.max(0, base - Math.floor((now - at) / 1000));
                 var cell = tr.querySelector('.asr-remain');
                 if (cell) cell.textContent = fmtRemain(rem);
                 if (rem <= 0) tr.remove();
             });
-            if (!body.querySelector('tr[data-until]') && !body.querySelector('tr.asr-empty')) {
+            if (!body.querySelector('tr[data-remain-sec]') && !body.querySelector('tr.asr-empty')) {
                 body.innerHTML = '<tr class="asr-empty"><td colspan="7" class="text-muted small">No SIP users are in cool-down right now.</td></tr>';
             }
-            var n = body.querySelectorAll('tr[data-until]').length;
+            var n = body.querySelectorAll('tr[data-remain-sec]').length;
             if (countEl) countEl.textContent = n + ' blocked';
         }
 
@@ -883,15 +887,16 @@ sudo bash /opt/ownswitch-src/deploy/install-disk-clean-helper.sh</pre>
                 return;
             }
             var html = '';
-            var now = Math.floor(Date.now() / 1000);
+            var stamp = Date.now();
             blocks.forEach(function (b) {
                 var user = String(b.username || '');
                 var until = parseInt(b.until_unix || 0, 10) || 0;
-                var rem = Math.max(0, parseInt(b.remaining_sec || 0, 10) || (until - now));
+                var rem = Math.max(0, parseInt(b.remaining_sec || 0, 10) || 0);
                 var untilLocal = String(b.until_local || '');
                 var ip = String(b.blocked_ip || '');
                 var fw = !!b.fw_applied;
-                html += '<tr data-user="' + user.replace(/"/g, '') + '" data-until="' + until + '">'
+                html += '<tr data-user="' + user.replace(/"/g, '') + '" data-until="' + until + '"'
+                    + ' data-remain-sec="' + rem + '" data-remain-at="' + stamp + '">'
                     + '<td><code>' + user.replace(/</g, '&lt;') + '</code></td>'
                     + '<td>' + (ip ? ('<code>' + ip.replace(/</g, '&lt;') + '</code>') : '<span class="text-muted">—</span>') + '</td>'
                     + '<td>' + (fw ? '<span class="badge text-bg-danger">DENY</span>' : '<span class="badge text-bg-secondary">dial-only</span>') + '</td>'

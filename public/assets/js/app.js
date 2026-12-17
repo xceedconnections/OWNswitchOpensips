@@ -942,6 +942,20 @@
         var writeSnooze = function (map) {
             try { window.localStorage.setItem(storeKey, JSON.stringify(map)); } catch (e) { /* ignore */ }
         };
+        // Live countdowns on ASR cool-down attention cards (server remaining_sec, not wall clock).
+        if (!window.__osAttnRemainTick) {
+            window.__osAttnRemainTick = setInterval(function () {
+                var now = Date.now();
+                Array.prototype.forEach.call(document.querySelectorAll('[data-os-attn-remain]'), function (el) {
+                    var base = parseInt(el.getAttribute('data-remain-sec') || '0', 10) || 0;
+                    var at = parseInt(el.getAttribute('data-remain-at') || String(now), 10) || now;
+                    var rem = Math.max(0, base - Math.floor((now - at) / 1000));
+                    var m = Math.floor(rem / 60);
+                    var s = rem % 60;
+                    el.textContent = (m < 10 ? '0' : '') + m + ':' + (s < 10 ? '0' : '') + s;
+                });
+            }, 1000);
+        }
         Array.prototype.forEach.call(root.querySelectorAll('[data-os-attention-slider]'), function (slider) {
             if (slider.getAttribute('data-os-attn-ready') === '1') { return; }
             var snoozeMs = parseInt(slider.getAttribute('data-os-attn-snooze-ms') || '900000', 10);

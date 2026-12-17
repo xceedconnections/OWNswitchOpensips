@@ -262,6 +262,22 @@ final class CustomerController extends CrudController
             unset($su);
         }
 
+        // ASR cool-down pills (active firewall / dial blocks for these SIP users).
+        try {
+            $asrMap = (new \Ownswitch\Services\Dial\AsrCooldownService($pdo))->activeBlocksByUsername();
+            foreach ($sipUsers as &$su) {
+                $u = strtolower(trim((string) ($su['username'] ?? '')));
+                $su['_asr_cooldown'] = ($u !== '' && isset($asrMap[$u])) ? $asrMap[$u] : null;
+            }
+            unset($su);
+        } catch (\Throwable $e) {
+            error_log('[ownswitch] user asr cooldown pills: ' . $e->getMessage());
+            foreach ($sipUsers as &$su) {
+                $su['_asr_cooldown'] = null;
+            }
+            unset($su);
+        }
+
         $capSummary = $this->userSipCapSummary($sipUsers);
         $ppSummary = $this->userPlanPrefixSummary($pdo, $cid, (int) ($existing['rate_plan_id'] ?? 0));
 

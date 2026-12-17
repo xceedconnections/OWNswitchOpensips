@@ -60,6 +60,7 @@ final class AsrCooldownService
      */
     public function saveConfig(array $posted, ?int $userId): void
     {
+        $wasEnabled = $this->config()['enabled'];
         $enabled = !empty($posted['enabled']) ? '1' : '0';
         $window = max(1, min(60, (int) ($posted['window_min'] ?? 5)));
         $maxAsr = max(0, min(100, (int) ($posted['max_asr_pct'] ?? 20)));
@@ -71,6 +72,63 @@ final class AsrCooldownService
         $this->rawSet(self::SETTING_BLOCK, (string) $block, $userId);
         $this->rawSet(self::SETTING_SINGLE, $single, $userId);
         DialHotCache::forget('asrcool:cfg');
+        // Turning the feature off must lift every temporary SIP IP deny immediately.
+        if ($wasEnabled && $enabled === '0') {
+            $this->clearAllBlocks();
+        }
+    }
+
+    /**
+     * Clear every active cool-down and remove firewall DENYs.
+     *
+     * @return array{cleared:int,unblocked_fw:int}
+     */
+    public function clearAllBlocks(): array
+    {
+        $this->ensureBlocksTable();
+        $cleared = 0;
+        $unblockedFw = 0;
+        $fw = new AsrCooldownFirewallService();
+        try {
+            $st = $this->pdo->query(
+                'SELECT username, blocked_ip, fw_applied FROM asr_cooldown_blocks'
+            );
+            $rows = $st ? $st->fetchAll(PDO::FETCH_ASSOC) : [];
+            foreach ($rows as $row) {
+                $user = strtolower(trim((string) ($row['username'] ?? '')));
+                if ($user === '') {
+                    continue;
+                }
+                DialHotCache::forget($this->blockKey($user));
+                if ((int) ($row['fw_applied'] ?? 0) === 1) {
+                    $res = $fw->unblock($user);
+                    if ($res['ok']) {
+                        $unblockedFw++;
+                    }
+                }
+                $this->clearBlockRow($user);
+                $cleared++;
+            }
+        } catch (\Throwable $e) {
+            error_log('[ownswitch] asr_cooldown clearAllBlocks: ' . $e->getMessage());
+        }
+        return ['cleared' => $cleared, 'unblocked_fw' => $unblockedFw];
+    }
+
+    /**
+     * @return array<string,array{username:string,remaining_sec:int,until_unix:int,asr_pct:int,attempts:int,blocked_ip:?string,fw_applied:bool}>
+     */
+    public function activeBlocksByUsername(): array
+    {
+        $map = [];
+        foreach ($this->listActiveBlocks() as $b) {
+            $u = strtolower((string) ($b['username'] ?? ''));
+            if ($u === '') {
+                continue;
+            }
+            $map[$u] = $b;
+        }
+        return $map;
     }
 
     private function rawGet(string $key): ?string

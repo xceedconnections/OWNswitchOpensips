@@ -18,6 +18,11 @@ final class AttentionAlertService
             'help' => 'User has ≥5 attempts in the last hour with answer rate under 30%.',
             'default' => true,
         ],
+        'asr_cooldown_block' => [
+            'label' => 'ASR Cool-down firewall block',
+            'help' => 'A SIP user’s source IP is temporarily DENY’d because ASR cool-down tripped (low ASR). Shows username, IP, and time left until auto-unblock.',
+            'default' => true,
+        ],
         'user_low_acd' => [
             'label' => 'Low ACD for User',
             'help' => 'User has ≥5 answered calls in the last hour with average call duration under 10 seconds.',

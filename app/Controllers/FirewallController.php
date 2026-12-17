@@ -73,6 +73,13 @@ final class FirewallController extends BaseController
             $query['q'] = $q;
         }
 
+        $asrBlocks = [];
+        try {
+            $asrBlocks = (new \Ownswitch\Services\Dial\AsrCooldownService($this->db()))->listActiveBlocks();
+        } catch (\Throwable) {
+            $asrBlocks = [];
+        }
+
         return [
             'title' => 'System Tools',
             'status' => $status,
@@ -81,6 +88,7 @@ final class FirewallController extends BaseController
             'q' => $q,
             'query' => $query,
             'allowList' => $svc->allowList(),
+            'asrCooldownBlocks' => $asrBlocks,
             'result' => [
                 'rows' => $slice,
                 'total' => $total,

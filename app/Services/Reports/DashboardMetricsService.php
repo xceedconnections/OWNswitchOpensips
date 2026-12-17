@@ -158,6 +158,30 @@ final class DashboardMetricsService
                     ];
                 }
             }
+            if ($flags->isEnabled('asr_cooldown_block')) {
+                foreach ($this->asrCooldownBlocks($scope) as $row) {
+                    $blockMin = max(1, (int) ($row['block_min'] ?? 5));
+                    $ip = (string) ($row['blocked_ip'] ?? '');
+                    $items[] = [
+                        'kind' => 'asr_cooldown_block',
+                        'level' => 'critical',
+                        'title' => 'ASR Cool-down: SIP ' . $row['username'],
+                        'body' => 'Low ASR (' . $row['asr_pct'] . '% · ' . $row['attempts']
+                            . ' attempts) — SIP user ' . $row['username'] . ' IP '
+                            . ($ip !== '' ? $ip : 'unknown')
+                            . ' is firewall-DENY’d for ' . $blockMin
+                            . ' min (cool-down setting). IP unblocks automatically when the timer ends.',
+                        'href' => '/settings/system-tools?tab=asr-cooldown',
+                        'entity_id' => $row['username'],
+                        'entity_label' => $row['username'],
+                        'remaining_sec' => $row['remaining_sec'],
+                        'until_unix' => $row['until_unix'],
+                        'blocked_ip' => $ip,
+                        'asr_pct' => $row['asr_pct'],
+                        'block_min' => $blockMin,
+                    ];
+                }
+            }
             if ($flags->isEnabled('user_low_acd')) {
                 foreach ($this->lowAcdUsers($scope) as $row) {
                     $items[] = [
@@ -298,6 +322,58 @@ final class DashboardMetricsService
             error_log('[ownswitch] dashboard attention: ' . $e->getMessage());
         }
         return array_slice($items, 0, 16);
+    }
+
+    /**
+     * Active ASR cool-down firewall blocks (per SIP user).
+     *
+     * @return list<array{username:string,remaining_sec:int,until_unix:int,asr_pct:int,attempts:int,blocked_ip:?string,block_min:int}>
+     */
+    private function asrCooldownBlocks(TenantScope $scope): array
+    {
+        try {
+            $cool = new \Ownswitch\Services\Dial\AsrCooldownService($this->pdo);
+            $cfg = $cool->config();
+            if (empty($cfg['enabled'])) {
+                return [];
+            }
+            $blockMin = (int) ($cfg['block_min'] ?? 5);
+            $blocks = $cool->listActiveBlocks();
+            if ($blocks === []) {
+                return [];
+            }
+            if (!$scope->isGlobal()) {
+                [$sql, $params] = $scope->where('owned', 's');
+                $st = $this->pdo->prepare(
+                    "SELECT LOWER(username) AS u FROM sip_accounts s WHERE {$sql}"
+                );
+                $st->execute($params);
+                $allowed = [];
+                while ($u = $st->fetchColumn()) {
+                    $allowed[strtolower((string) $u)] = true;
+                }
+                $blocks = array_values(array_filter(
+                    $blocks,
+                    static fn (array $b): bool => isset($allowed[strtolower((string) ($b['username'] ?? ''))])
+                ));
+            }
+            $out = [];
+            foreach ($blocks as $b) {
+                $out[] = [
+                    'username' => (string) ($b['username'] ?? ''),
+                    'remaining_sec' => (int) ($b['remaining_sec'] ?? 0),
+                    'until_unix' => (int) ($b['until_unix'] ?? 0),
+                    'asr_pct' => (int) ($b['asr_pct'] ?? 0),
+                    'attempts' => (int) ($b['attempts'] ?? 0),
+                    'blocked_ip' => $b['blocked_ip'] ?? null,
+                    'block_min' => $blockMin,
+                ];
+            }
+            return $out;
+        } catch (\Throwable $e) {
+            error_log('[ownswitch] asrCooldownBlocks attention: ' . $e->getMessage());
+            return [];
+        }
     }
 
     /**

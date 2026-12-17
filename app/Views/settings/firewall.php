@@ -1,12 +1,14 @@
 <?php
 /** @var array $status @var bool $available @var string $helperPath @var string $q @var array $result @var array $query */
 /** @var list<string> $allowList @var bool $embedded @var string $firewallBase */
+/** @var list<array<string,mixed>> $asrCooldownBlocks */
 $s = $status ?? [];
 $available = !empty($available);
 $q = (string) ($q ?? '');
 $result = $result ?? ['total' => 0, 'page' => 1, 'pages' => 1, 'perPage' => 10];
 $query = $query ?? [];
 $allowList = is_array($allowList ?? null) ? $allowList : [];
+$asrCooldownBlocks = is_array($asrCooldownBlocks ?? null) ? $asrCooldownBlocks : [];
 $embedded = !empty($embedded);
 $firewallBase = (string) ($firewallBase ?? url('/settings/system-tools?tab=firewall'));
 $jails = $s['jails'] ?? [];
@@ -98,6 +100,68 @@ $listUrl = url('/settings/system-tools' . $refreshQs);
                 </form>
             </div>
         <?php endforeach; ?>
+
+        <div class="os-panel p-3 mb-3" id="asr-fw-blocks-panel">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                <div>
+                    <h2 class="h6 mb-0">ASR Cool-down blocked IPs</h2>
+                    <p class="small text-muted mb-0">Temporary SIP:5060 DROP while low-ASR cool-down is active. Auto-unblocks when the timer ends.</p>
+                </div>
+                <a class="btn btn-outline-secondary btn-sm" href="<?= e(url('/settings/system-tools?tab=asr-cooldown')) ?>">ASR settings</a>
+            </div>
+            <?php if ($asrCooldownBlocks === []): ?>
+                <div class="small text-muted">No ASR cool-down IP blocks right now.</div>
+            <?php else: ?>
+                <div class="table-responsive">
+                    <table class="table table-sm align-middle mb-0">
+                        <thead>
+                        <tr>
+                            <th>SIP user</th>
+                            <th>IP</th>
+                            <th>Firewall</th>
+                            <th>Time left</th>
+                        </tr>
+                        </thead>
+                        <tbody id="asr-fw-blocks-body">
+                        <?php foreach ($asrCooldownBlocks as $b):
+                            $rem = (int) ($b['remaining_sec'] ?? 0);
+                            $until = (int) ($b['until_unix'] ?? 0);
+                            $ip = (string) ($b['blocked_ip'] ?? '');
+                            ?>
+                            <tr data-until="<?= e((string) $until) ?>" data-remain-sec="<?= e((string) $rem) ?>" data-remain-at="<?= e((string) (int) floor(microtime(true) * 1000)) ?>">
+                                <td><code><?= e((string) ($b['username'] ?? '')) ?></code></td>
+                                <td><?= $ip !== '' ? '<code>' . e($ip) . '</code>' : '—' ?></td>
+                                <td><?= !empty($b['fw_applied']) ? '<span class="badge text-bg-danger">DENY</span>' : '<span class="badge text-bg-secondary">pending</span>' ?></td>
+                                <td class="asr-fw-remain fw-semibold font-monospace"><?= e(sprintf('%02d:%02d', intdiv($rem, 60), $rem % 60)) ?></td>
+                            </tr>
+                        <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                </div>
+                <script>
+                (function () {
+                    var body = document.getElementById('asr-fw-blocks-body');
+                    if (!body) return;
+                    function fmt(sec) {
+                        sec = Math.max(0, sec | 0);
+                        var m = Math.floor(sec / 60), s = sec % 60;
+                        return (m < 10 ? '0' : '') + m + ':' + (s < 10 ? '0' : '') + s;
+                    }
+                    setInterval(function () {
+                        var now = Date.now();
+                        body.querySelectorAll('tr[data-remain-sec]').forEach(function (tr) {
+                            var base = parseInt(tr.getAttribute('data-remain-sec') || '0', 10) || 0;
+                            var at = parseInt(tr.getAttribute('data-remain-at') || String(now), 10) || now;
+                            var rem = Math.max(0, base - Math.floor((now - at) / 1000));
+                            var cell = tr.querySelector('.asr-fw-remain');
+                            if (cell) cell.textContent = fmt(rem);
+                            if (rem <= 0) tr.remove();
+                        });
+                    }, 1000);
+                })();
+                </script>
+            <?php endif; ?>
+        </div>
 
         <div class="os-panel p-3 mb-3">
             <h2 class="h6 mb-1">Permanent allow IPs</h2>

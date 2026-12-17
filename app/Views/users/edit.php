@@ -457,9 +457,23 @@ if ($tabQ !== '' && in_array($tabQ, $tabIds, true)) {
                                         $ccLbl = $fmtLimit((int) ($su['_live_cc'] ?? 0), (int) ($su['max_channels'] ?? 0), !empty($su['_unlimited_cc']));
                                         $cpsLbl = $fmtLimit((int) ($su['_live_cps'] ?? 0), (int) ($su['max_cps'] ?? 0), !empty($su['_unlimited_cps']));
                                         $mediaLbl = $mediaLabel($su);
+                                        $asrCool = is_array($su['_asr_cooldown'] ?? null) ? $su['_asr_cooldown'] : null;
+                                        $asrRem = $asrCool ? (int) ($asrCool['remaining_sec'] ?? 0) : 0;
                                         ?>
                                         <tr data-os-sip-live-row data-id="<?= e((string) $sid) ?>">
-                                            <td><a class="os-mono" href="<?= e($editUrl) ?>"><?= e((string) ($su['username'] ?? '')) ?></a></td>
+                                            <td>
+                                                <a class="os-mono" href="<?= e($editUrl) ?>"><?= e((string) ($su['username'] ?? '')) ?></a>
+                                                <?php if ($asrCool): ?>
+                                                    <span class="badge text-bg-danger ms-1"
+                                                          title="ASR cool-down active<?= !empty($asrCool['blocked_ip']) ? ' · IP ' . $asrCool['blocked_ip'] : '' ?> · INVITEs dropped at firewall until timer ends">
+                                                        ASR cool-down
+                                                        <span class="font-monospace"
+                                                              data-os-attn-remain
+                                                              data-remain-sec="<?= e((string) $asrRem) ?>"
+                                                              data-remain-at="<?= e((string) (int) floor(microtime(true) * 1000)) ?>"><?= e(sprintf('%02d:%02d', intdiv($asrRem, 60), $asrRem % 60)) ?></span>
+                                                    </span>
+                                                <?php endif; ?>
+                                            </td>
                                             <td class="os-mono small"><?= e($hostDisp) ?></td>
                                             <td><?= e((string) ($su['sip_port'] ?? '')) ?></td>
                                             <td class="os-num os-mono os-cx-limit" title="Concurrent live / max"><?= e($ccLbl) ?></td>
@@ -501,9 +515,23 @@ if ($tabQ !== '' && in_array($tabQ, $tabIds, true)) {
                                         $ccLbl = $fmtLimit((int) ($su['_live_cc'] ?? 0), (int) ($su['max_channels'] ?? 0), !empty($su['_unlimited_cc']));
                                         $cpsLbl = $fmtLimit((int) ($su['_live_cps'] ?? 0), (int) ($su['max_cps'] ?? 0), !empty($su['_unlimited_cps']));
                                         $mediaLbl = $mediaLabel($su);
+                                        $asrCool = is_array($su['_asr_cooldown'] ?? null) ? $su['_asr_cooldown'] : null;
+                                        $asrRem = $asrCool ? (int) ($asrCool['remaining_sec'] ?? 0) : 0;
                                         ?>
                                         <tr data-os-sip-live-row data-id="<?= e((string) $sid) ?>">
-                                            <td><a class="os-mono" href="<?= e($editUrl) ?>"><?= e((string) ($su['username'] ?? '')) ?></a></td>
+                                            <td>
+                                                <a class="os-mono" href="<?= e($editUrl) ?>"><?= e((string) ($su['username'] ?? '')) ?></a>
+                                                <?php if ($asrCool): ?>
+                                                    <span class="badge text-bg-danger ms-1"
+                                                          title="ASR cool-down active<?= !empty($asrCool['blocked_ip']) ? ' · IP ' . $asrCool['blocked_ip'] : '' ?> · INVITEs dropped at firewall until timer ends">
+                                                        ASR cool-down
+                                                        <span class="font-monospace"
+                                                              data-os-attn-remain
+                                                              data-remain-sec="<?= e((string) $asrRem) ?>"
+                                                              data-remain-at="<?= e((string) (int) floor(microtime(true) * 1000)) ?>"><?= e(sprintf('%02d:%02d', intdiv($asrRem, 60), $asrRem % 60)) ?></span>
+                                                    </span>
+                                                <?php endif; ?>
+                                            </td>
                                             <td class="os-num os-mono os-cx-limit" title="Concurrent live / max"><?= e($ccLbl) ?></td>
                                             <td class="os-num os-mono os-cx-limit" title="CPS live / max"><?= e($cpsLbl) ?></td>
                                             <td><?= $capCell($su) ?></td>
