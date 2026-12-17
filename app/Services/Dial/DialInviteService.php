@@ -89,6 +89,13 @@ final class DialInviteService
             return ['ok' => false, 'deny' => 'no_customer', 'fields' => $fields];
         }
 
+        $sipId = (int) ($acct['id'] ?? 0);
+        $srcIp = $sourceIp !== '' ? $sourceIp : null;
+        // Already in ASR cool-down → firewall + 503 (no ACC), even if wallet is empty.
+        if ($this->asrCooldownDeny($user, $sipId, (int) ($acct['routing_plan_id'] ?? 0), $srcIp)) {
+            return ['ok' => false, 'deny' => 'asr_cooldown', 'fields' => $fields];
+        }
+
         // Live prepaid/postpaid wallet check (do not trust stale subscriber.allow_calls).
         // Short-TTL hot cache keeps dialer CPS from hitting balances on every INVITE.
         $billingMode = strtolower(trim((string) ($acct['billing_mode'] ?? 'prepaid')));
@@ -118,6 +125,20 @@ final class DialInviteService
             // Still has funds above 0 but not above the reserve floor → R-R (not N-B).
             $reserveOn = bccomp($reserveBalance !== '' ? $reserveBalance : '0', '0', 6) > 0;
             $deny = ($reserveOn && bccomp($rawAvail, '0', 6) > 0) ? 'reserve_restricted' : 'no_balance';
+            // Empty / reserve-restricted dialers still hit ASR cool-down: failed N-B CDRs
+            // drive ASR down, then firewall-block the SIP source IP per settings.
+            $rplan = (int) ($acct['routing_plan_id'] ?? 0);
+            try {
+                $rate = $this->rates->customer($customerId, $dst);
+                if ($rate !== null && !empty($rate['routing_plan_id'])) {
+                    $rplan = (int) $rate['routing_plan_id'];
+                }
+            } catch (\Throwable) {
+                // keep SIP-user TG fallback
+            }
+            if ($this->asrCooldownDeny($user, $sipId, $rplan, $srcIp)) {
+                return ['ok' => false, 'deny' => 'asr_cooldown', 'fields' => $fields];
+            }
             return ['ok' => false, 'deny' => $deny, 'fields' => $fields];
         }
 
@@ -186,17 +207,24 @@ final class DialInviteService
 
         // Low ASR cool-down on single-trunk groups (settings → System Tools → ASR Cool-down).
         // Also firewall-denies the SIP source IP for the cool-down timer (drops INVITE flood).
-        try {
-            $sipId = (int) ($acct['id'] ?? 0);
-            $cool = new AsrCooldownService($this->pdo);
-            if ($cool->shouldDeny($user, $sipId, $rplan, $sourceIp !== '' ? $sourceIp : null)) {
-                return ['ok' => false, 'deny' => 'asr_cooldown', 'fields' => $fields];
-            }
-        } catch (\Throwable) {
-            // never block dial path on cool-down errors
+        if ($this->asrCooldownDeny($user, $sipId, $rplan, $srcIp)) {
+            return ['ok' => false, 'deny' => 'asr_cooldown', 'fields' => $fields];
         }
 
         return ['ok' => true, 'deny' => null, 'fields' => $fields];
+    }
+
+    /**
+     * Evaluate ASR cool-down (may trip + apply iptables DENY). Never throws into dial path.
+     */
+    private function asrCooldownDeny(string $user, int $sipId, int $rplan, ?string $sourceIp): bool
+    {
+        try {
+            $cool = new AsrCooldownService($this->pdo);
+            return $cool->shouldDeny($user, $sipId, $rplan, $sourceIp);
+        } catch (\Throwable) {
+            return false;
+        }
     }
 
     /** @return array<string,mixed>|null */
