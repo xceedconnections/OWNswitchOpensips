@@ -103,8 +103,12 @@ $listUrl = url('/settings/system-tools' . $refreshQs);
 
         <?php $asrUnblockUrl = (string) ($asrUnblockUrl ?? url('/settings/system-tools/asr-cooldown/unblock')); ?>
         <div class="os-panel p-3 mb-3" id="asr-fw-blocks-panel"
+             data-os-asr-panel
              data-unblock-url="<?= e($asrUnblockUrl) ?>"
-             data-blocks-url="<?= e(url('/settings/system-tools/asr-cooldown/blocks')) ?>">
+             data-blocks-url="<?= e(url('/settings/system-tools/asr-cooldown/blocks')) ?>"
+             data-return-tab="firewall"
+             data-remain-class="asr-fw-remain"
+             data-empty-cols="5">
             <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
                 <div>
                     <h2 class="h6 mb-0">ASR Cool-down blocked IPs</h2>
@@ -112,173 +116,39 @@ $listUrl = url('/settings/system-tools' . $refreshQs);
                 </div>
                 <a class="btn btn-outline-secondary btn-sm" href="<?= e(url('/settings/system-tools?tab=asr-cooldown')) ?>">ASR settings</a>
             </div>
-            <?php if ($asrCooldownBlocks === []): ?>
-                <div class="small text-muted" id="asr-fw-empty">No ASR cool-down IP blocks right now.</div>
-                <div class="table-responsive d-none" id="asr-fw-table-wrap">
-                    <table class="table table-sm align-middle mb-0">
-                        <thead>
-                        <tr>
-                            <th>SIP user</th>
-                            <th>IP</th>
-                            <th>Firewall</th>
-                            <th>Time left</th>
-                            <th></th>
+            <div class="small text-muted<?= $asrCooldownBlocks === [] ? '' : ' d-none' ?>" data-os-asr-empty>No ASR cool-down IP blocks right now.</div>
+            <div class="table-responsive<?= $asrCooldownBlocks === [] ? ' d-none' : '' ?>" data-os-asr-wrap>
+                <table class="table table-sm align-middle mb-0">
+                    <thead>
+                    <tr>
+                        <th>SIP user</th>
+                        <th>IP</th>
+                        <th>Firewall</th>
+                        <th>Time left</th>
+                        <th></th>
+                    </tr>
+                    </thead>
+                    <tbody data-os-asr-body>
+                    <?php foreach ($asrCooldownBlocks as $b):
+                        $rem = (int) ($b['remaining_sec'] ?? 0);
+                        $until = (int) ($b['until_unix'] ?? 0);
+                        $ip = (string) ($b['blocked_ip'] ?? '');
+                        $user = (string) ($b['username'] ?? '');
+                        ?>
+                        <tr data-user="<?= e($user) ?>" data-until="<?= e((string) $until) ?>" data-remain-sec="<?= e((string) $rem) ?>">
+                            <td><code><?= e($user) ?></code></td>
+                            <td><?= $ip !== '' ? '<code>' . e($ip) . '</code>' : '—' ?></td>
+                            <td><?= !empty($b['fw_applied']) ? '<span class="badge text-bg-danger">DENY</span>' : '<span class="badge text-bg-secondary">pending</span>' ?></td>
+                            <td class="asr-fw-remain fw-semibold font-monospace" data-os-asr-remain><?= e(sprintf('%02d:%02d', intdiv($rem, 60), $rem % 60)) ?></td>
+                            <td class="text-end">
+                                <button type="button" class="btn btn-outline-danger btn-sm py-0 px-2" data-asr-unblock="<?= e($user) ?>">Unblock</button>
+                            </td>
                         </tr>
-                        </thead>
-                        <tbody id="asr-fw-blocks-body"></tbody>
-                    </table>
-                </div>
-            <?php else: ?>
-                <div class="small text-muted d-none" id="asr-fw-empty">No ASR cool-down IP blocks right now.</div>
-                <div class="table-responsive" id="asr-fw-table-wrap">
-                    <table class="table table-sm align-middle mb-0">
-                        <thead>
-                        <tr>
-                            <th>SIP user</th>
-                            <th>IP</th>
-                            <th>Firewall</th>
-                            <th>Time left</th>
-                            <th></th>
-                        </tr>
-                        </thead>
-                        <tbody id="asr-fw-blocks-body">
-                        <?php foreach ($asrCooldownBlocks as $b):
-                            $rem = (int) ($b['remaining_sec'] ?? 0);
-                            $until = (int) ($b['until_unix'] ?? 0);
-                            $ip = (string) ($b['blocked_ip'] ?? '');
-                            $user = (string) ($b['username'] ?? '');
-                            ?>
-                            <tr data-user="<?= e($user) ?>" data-until="<?= e((string) $until) ?>" data-remain-sec="<?= e((string) $rem) ?>" data-remain-at="0">
-                                <td><code><?= e($user) ?></code></td>
-                                <td><?= $ip !== '' ? '<code>' . e($ip) . '</code>' : '—' ?></td>
-                                <td><?= !empty($b['fw_applied']) ? '<span class="badge text-bg-danger">DENY</span>' : '<span class="badge text-bg-secondary">pending</span>' ?></td>
-                                <td class="asr-fw-remain fw-semibold font-monospace"><?= e(sprintf('%02d:%02d', intdiv($rem, 60), $rem % 60)) ?></td>
-                                <td class="text-end">
-                                    <button type="button" class="btn btn-outline-danger btn-sm py-0 px-2" data-asr-unblock="<?= e($user) ?>">Unblock</button>
-                                </td>
-                            </tr>
-                        <?php endforeach; ?>
-                        </tbody>
-                    </table>
-                </div>
-            <?php endif; ?>
-            <input type="hidden" id="asr-fw-unblock-csrf" value="<?= e(csrf_token()) ?>">
-            <script>
-            (function () {
-                var panel = document.getElementById('asr-fw-blocks-panel');
-                if (!panel) return;
-                var body = document.getElementById('asr-fw-blocks-body');
-                var emptyEl = document.getElementById('asr-fw-empty');
-                var wrap = document.getElementById('asr-fw-table-wrap');
-                var unblockUrl = panel.getAttribute('data-unblock-url') || '';
-                var blocksUrl = panel.getAttribute('data-blocks-url') || '';
-                var csrfEl = document.getElementById('asr-fw-unblock-csrf');
-                if (!body) return;
-                var skewMs = 0;
-                function fmt(sec) {
-                    sec = Math.max(0, sec | 0);
-                    var m = Math.floor(sec / 60), s = sec % 60;
-                    return (m < 10 ? '0' : '') + m + ':' + (s < 10 ? '0' : '') + s;
-                }
-                function esc(s) {
-                    return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
-                }
-                function remFor(tr) {
-                    var until = parseInt(tr.getAttribute('data-until') || '0', 10) || 0;
-                    if (until > 0) {
-                        return Math.max(0, until - Math.floor((Date.now() - skewMs) / 1000));
-                    }
-                    var base = parseInt(tr.getAttribute('data-remain-sec') || '0', 10) || 0;
-                    var at = parseInt(tr.getAttribute('data-remain-at') || '0', 10) || 0;
-                    if (!at) { at = Date.now(); tr.setAttribute('data-remain-at', String(at)); }
-                    return Math.max(0, base - Math.floor((Date.now() - at) / 1000));
-                }
-                function syncEmpty() {
-                    var n = body.querySelectorAll('tr[data-remain-sec]').length;
-                    if (wrap) wrap.classList.toggle('d-none', n === 0);
-                    if (emptyEl) emptyEl.classList.toggle('d-none', n > 0);
-                }
-                function tick() {
-                    body.querySelectorAll('tr[data-remain-sec]').forEach(function (tr) {
-                        if (!parseInt(tr.getAttribute('data-remain-at') || '0', 10)) {
-                            tr.setAttribute('data-remain-at', String(Date.now()));
-                        }
-                        var rem = remFor(tr);
-                        var cell = tr.querySelector('.asr-fw-remain');
-                        if (cell) cell.textContent = fmt(rem);
-                        if (rem <= 0) tr.remove();
-                    });
-                    syncEmpty();
-                }
-                function render(blocks) {
-                    blocks = Array.isArray(blocks) ? blocks : [];
-                    var stamp = Date.now();
-                    var html = '';
-                    blocks.forEach(function (b) {
-                        var user = String(b.username || '');
-                        var until = parseInt(b.until_unix || 0, 10) || 0;
-                        var rem = until > 0
-                            ? Math.max(0, until - Math.floor((stamp - skewMs) / 1000))
-                            : Math.max(0, parseInt(b.remaining_sec || 0, 10) || 0);
-                        var ip = String(b.blocked_ip || '');
-                        var fw = !!b.fw_applied;
-                        html += '<tr data-user="' + esc(user).replace(/"/g, '') + '" data-until="' + until + '" data-remain-sec="' + rem + '" data-remain-at="' + stamp + '">'
-                            + '<td><code>' + esc(user) + '</code></td>'
-                            + '<td>' + (ip ? ('<code>' + esc(ip) + '</code>') : '—') + '</td>'
-                            + '<td>' + (fw ? '<span class="badge text-bg-danger">DENY</span>' : '<span class="badge text-bg-secondary">pending</span>') + '</td>'
-                            + '<td class="asr-fw-remain fw-semibold font-monospace">' + fmt(rem) + '</td>'
-                            + '<td class="text-end"><button type="button" class="btn btn-outline-danger btn-sm py-0 px-2" data-asr-unblock="' + esc(user).replace(/"/g, '') + '">Unblock</button></td>'
-                            + '</tr>';
-                    });
-                    body.innerHTML = html;
-                    syncEmpty();
-                }
-                function refresh() {
-                    if (!blocksUrl) return;
-                    fetch(blocksUrl, { credentials: 'same-origin', headers: { 'Accept': 'application/json' } })
-                        .then(function (r) { return r.ok ? r.json() : null; })
-                        .then(function (data) {
-                            if (!data || !data.ok) return;
-                            if (data.server_unix) skewMs = Date.now() - (parseInt(data.server_unix, 10) * 1000);
-                            render(data.blocks || []);
-                        })
-                        .catch(function () {});
-                }
-                body.addEventListener('click', function (ev) {
-                    var btn = ev.target && ev.target.closest ? ev.target.closest('[data-asr-unblock]') : null;
-                    if (!btn || !unblockUrl) return;
-                    var user = btn.getAttribute('data-asr-unblock') || '';
-                    if (!user) return;
-                    if (!window.confirm('Unblock ' + user + ' now? Cool-down and firewall DENY will be cleared.')) return;
-                    btn.disabled = true; btn.textContent = '…';
-                    var fd = new FormData();
-                    fd.append('username', user);
-                    fd.append('ajax', '1');
-                    fd.append('return_tab', 'firewall');
-                    if (csrfEl && csrfEl.value) fd.append('_csrf', csrfEl.value);
-                    fetch(unblockUrl, { method: 'POST', credentials: 'same-origin', headers: { 'Accept': 'application/json' }, body: fd })
-                        .then(function (r) { return r.json().catch(function () { return null; }); })
-                        .then(function (data) {
-                            if (!data || !data.ok) {
-                                btn.disabled = false; btn.textContent = 'Unblock';
-                                window.alert('Unblock failed' + (data && data.error ? (': ' + data.error) : ''));
-                                return;
-                            }
-                            var row = body.querySelector('tr[data-user="' + user.replace(/"/g, '') + '"]');
-                            if (row) row.remove();
-                            tick();
-                            refresh();
-                        })
-                        .catch(function () {
-                            btn.disabled = false; btn.textContent = 'Unblock';
-                            window.alert('Unblock failed');
-                        });
-                });
-                tick();
-                setInterval(tick, 1000);
-                setInterval(refresh, 8000);
-            })();
-            </script>
+                    <?php endforeach; ?>
+                    </tbody>
+                </table>
+            </div>
+            <input type="hidden" data-os-asr-csrf value="<?= e(csrf_token()) ?>">
         </div>
 
         <div class="os-panel p-3 mb-3">

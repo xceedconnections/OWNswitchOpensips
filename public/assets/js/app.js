@@ -2712,4 +2712,182 @@
         pollCc();
         setInterval(pollCc, 5000);
     })();
+
+    /* ASR cool-down blocked list: 1s countdown + Unblock (CSP blocks page inline scripts). */
+    (function () {
+        function fmtRemain(sec) {
+            sec = Math.max(0, sec | 0);
+            var m = Math.floor(sec / 60);
+            var s = sec % 60;
+            return (m < 10 ? '0' : '') + m + ':' + (s < 10 ? '0' : '') + s;
+        }
+        function esc(s) {
+            return String(s || '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/"/g, '&quot;');
+        }
+        function ensureEndsAt(tr) {
+            if (tr.getAttribute('data-ends-at')) { return; }
+            var rem = parseInt(tr.getAttribute('data-remain-sec') || '0', 10) || 0;
+            tr.setAttribute('data-ends-at', String(Date.now() + Math.max(0, rem) * 1000));
+        }
+        function remFor(tr) {
+            ensureEndsAt(tr);
+            var ends = parseInt(tr.getAttribute('data-ends-at') || '0', 10) || 0;
+            return Math.max(0, Math.ceil((ends - Date.now()) / 1000));
+        }
+        function bindPanel(panel) {
+            if (!panel || panel.getAttribute('data-os-asr-ready') === '1') { return; }
+            panel.setAttribute('data-os-asr-ready', '1');
+            var body = panel.querySelector('[data-os-asr-body]') || panel.querySelector('tbody');
+            var countEl = panel.querySelector('[data-os-asr-count]');
+            var emptyEl = panel.querySelector('[data-os-asr-empty]');
+            var wrapEl = panel.querySelector('[data-os-asr-wrap]');
+            var csrfEl = panel.querySelector('[data-os-asr-csrf]');
+            var url = panel.getAttribute('data-blocks-url') || '';
+            var unblockUrl = panel.getAttribute('data-unblock-url') || '';
+            var returnTab = panel.getAttribute('data-return-tab') || 'asr-cooldown';
+            var remainClass = panel.getAttribute('data-remain-class') || 'asr-remain';
+            var colSpan = parseInt(panel.getAttribute('data-empty-cols') || '8', 10) || 8;
+            if (!body) { return; }
+
+            function syncEmpty() {
+                var n = body.querySelectorAll('tr[data-remain-sec]').length;
+                if (countEl) { countEl.textContent = n + ' blocked'; }
+                if (wrapEl) { wrapEl.classList.toggle('d-none', n === 0); }
+                if (emptyEl) { emptyEl.classList.toggle('d-none', n > 0); }
+                if (n === 0 && !body.querySelector('tr.asr-empty') && !emptyEl) {
+                    body.innerHTML = '<tr class="asr-empty"><td colspan="' + colSpan + '" class="text-muted small">No SIP users are in cool-down right now.</td></tr>';
+                }
+            }
+            function tick() {
+                body.querySelectorAll('tr[data-remain-sec]').forEach(function (tr) {
+                    var rem = remFor(tr);
+                    var cell = tr.querySelector('.' + remainClass) || tr.querySelector('[data-os-asr-remain]');
+                    if (cell) { cell.textContent = fmtRemain(rem); }
+                    if (rem <= 0) { tr.remove(); }
+                });
+                syncEmpty();
+            }
+            function rowHtml(b, stamp) {
+                var user = String(b.username || '');
+                var rem = Math.max(0, parseInt(b.remaining_sec || 0, 10) || 0);
+                var until = parseInt(b.until_unix || 0, 10) || 0;
+                var untilLocal = String(b.until_local || '');
+                var ip = String(b.blocked_ip || '');
+                var fw = !!b.fw_applied;
+                var ends = stamp + rem * 1000;
+                var fwHtml = fw
+                    ? '<span class="badge text-bg-danger">DENY</span>'
+                    : '<span class="badge text-bg-secondary">' + (returnTab === 'firewall' ? 'pending' : 'dial-only') + '</span>';
+                if (returnTab === 'firewall') {
+                    return '<tr data-user="' + esc(user).replace(/"/g, '') + '" data-until="' + until + '"'
+                        + ' data-remain-sec="' + rem + '" data-ends-at="' + ends + '">'
+                        + '<td><code>' + esc(user) + '</code></td>'
+                        + '<td>' + (ip ? ('<code>' + esc(ip) + '</code>') : '—') + '</td>'
+                        + '<td>' + fwHtml + '</td>'
+                        + '<td class="' + remainClass + ' fw-semibold font-monospace" data-os-asr-remain>' + fmtRemain(rem) + '</td>'
+                        + '<td class="text-end"><button type="button" class="btn btn-outline-danger btn-sm py-0 px-2" data-asr-unblock="' + esc(user).replace(/"/g, '') + '">Unblock</button></td>'
+                        + '</tr>';
+                }
+                return '<tr data-user="' + esc(user).replace(/"/g, '') + '" data-until="' + until + '"'
+                    + ' data-remain-sec="' + rem + '" data-ends-at="' + ends + '">'
+                    + '<td><code>' + esc(user) + '</code></td>'
+                    + '<td>' + (ip ? ('<code>' + esc(ip) + '</code>') : '<span class="text-muted">—</span>') + '</td>'
+                    + '<td>' + fwHtml + '</td>'
+                    + '<td>' + (parseInt(b.asr_pct || 0, 10) || 0) + '%</td>'
+                    + '<td>' + (parseInt(b.attempts || 0, 10) || 0) + '</td>'
+                    + '<td class="' + remainClass + ' fw-semibold font-monospace" data-os-asr-remain>' + fmtRemain(rem) + '</td>'
+                    + '<td class="asr-until small text-muted">' + esc(untilLocal) + '</td>'
+                    + '<td class="text-end"><button type="button" class="btn btn-outline-danger btn-sm py-0 px-2" data-asr-unblock="' + esc(user).replace(/"/g, '') + '">Unblock</button></td>'
+                    + '</tr>';
+            }
+            function render(blocks) {
+                blocks = Array.isArray(blocks) ? blocks : [];
+                var stamp = Date.now();
+                if (blocks.length === 0) {
+                    body.innerHTML = emptyEl ? '' : ('<tr class="asr-empty"><td colspan="' + colSpan + '" class="text-muted small">No SIP users are in cool-down right now.</td></tr>');
+                    syncEmpty();
+                    return;
+                }
+                var html = '';
+                blocks.forEach(function (b) { html += rowHtml(b, stamp); });
+                body.innerHTML = html;
+                syncEmpty();
+            }
+            function refresh() {
+                if (!url) { return; }
+                fetch(url, { credentials: 'same-origin', headers: { 'Accept': 'application/json' } })
+                    .then(function (r) { return r.ok ? r.json() : null; })
+                    .then(function (data) {
+                        if (!data || !data.ok) { return; }
+                        // Preserve smooth local countdown for rows whose until_unix is unchanged.
+                        var prevEnds = {};
+                        var prevUntil = {};
+                        body.querySelectorAll('tr[data-user]').forEach(function (tr) {
+                            var u = tr.getAttribute('data-user') || '';
+                            prevEnds[u] = tr.getAttribute('data-ends-at') || '';
+                            prevUntil[u] = tr.getAttribute('data-until') || '';
+                        });
+                        render(data.blocks || []);
+                        body.querySelectorAll('tr[data-user]').forEach(function (tr) {
+                            var u = tr.getAttribute('data-user') || '';
+                            if (prevEnds[u] && prevUntil[u] && prevUntil[u] === (tr.getAttribute('data-until') || '')) {
+                                tr.setAttribute('data-ends-at', prevEnds[u]);
+                                var cell = tr.querySelector('[data-os-asr-remain]') || tr.querySelector('.' + remainClass);
+                                if (cell) { cell.textContent = fmtRemain(remFor(tr)); }
+                            }
+                        });
+                    })
+                    .catch(function () { /* ignore */ });
+            }
+            function doUnblock(user, btn) {
+                if (!unblockUrl || !user) { return; }
+                if (btn) { btn.disabled = true; btn.textContent = '…'; }
+                var fd = new FormData();
+                fd.append('username', user);
+                fd.append('ajax', '1');
+                fd.append('return_tab', returnTab);
+                if (csrfEl && csrfEl.value) { fd.append('_csrf', csrfEl.value); }
+                fetch(unblockUrl, {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: { 'Accept': 'application/json' },
+                    body: fd
+                })
+                    .then(function (r) { return r.json().catch(function () { return null; }); })
+                    .then(function (data) {
+                        if (!data || !data.ok) {
+                            if (btn) { btn.disabled = false; btn.textContent = 'Unblock'; }
+                            window.alert('Unblock failed' + (data && data.error ? (': ' + data.error) : ''));
+                            return;
+                        }
+                        var row = body.querySelector('tr[data-user="' + user.replace(/"/g, '') + '"]');
+                        if (row) { row.remove(); }
+                        tick();
+                        refresh();
+                    })
+                    .catch(function () {
+                        if (btn) { btn.disabled = false; btn.textContent = 'Unblock'; }
+                        window.alert('Unblock failed');
+                    });
+            }
+            body.addEventListener('click', function (ev) {
+                var btn = ev.target && ev.target.closest ? ev.target.closest('[data-asr-unblock]') : null;
+                if (!btn) { return; }
+                var user = btn.getAttribute('data-asr-unblock') || '';
+                if (!user) { return; }
+                if (!window.confirm('Unblock ' + user + ' now? Cool-down and firewall DENY will be cleared.')) { return; }
+                doUnblock(user, btn);
+            });
+            // Stamp ends-at for server-rendered rows using client clock.
+            body.querySelectorAll('tr[data-remain-sec]').forEach(ensureEndsAt);
+            tick();
+            window.setInterval(tick, 1000);
+            window.setInterval(refresh, 8000);
+            refresh();
+        }
+        document.querySelectorAll('[data-os-asr-panel]').forEach(bindPanel);
+    })();
 })();

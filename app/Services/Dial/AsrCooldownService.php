@@ -343,6 +343,21 @@ final class AsrCooldownService
                 $rem = $until - $now;
                 DialHotCache::set($this->blockKey($user), $until, max(1, $rem));
                 $ip = trim((string) ($row['blocked_ip'] ?? ''));
+                $fwOk = (int) ($row['fw_applied'] ?? 0) === 1;
+                // Heal dial-only rows: if we know the IP, apply iptables DENY now.
+                if (!$fwOk && $ip !== '' && filter_var($ip, FILTER_VALIDATE_IP) && !$this->isProtectedIp($ip)) {
+                    try {
+                        $res = (new AsrCooldownFirewallService())->block($user, $ip);
+                        if (!empty($res['ok'])) {
+                            $fwOk = true;
+                            $this->pdo->prepare(
+                                'UPDATE asr_cooldown_blocks SET fw_applied = 1, blocked_ip = ? WHERE username = ?'
+                            )->execute([$ip, $user]);
+                        }
+                    } catch (\Throwable) {
+                        // keep dial-only
+                    }
+                }
                 $out[] = [
                     'username' => $user,
                     'remaining_sec' => $rem,
@@ -351,7 +366,7 @@ final class AsrCooldownService
                     'attempts' => (int) ($row['attempts'] ?? 0),
                     'routing_plan_id' => (int) ($row['routing_plan_id'] ?? 0),
                     'blocked_ip' => $ip !== '' ? $ip : null,
-                    'fw_applied' => (int) ($row['fw_applied'] ?? 0) === 1,
+                    'fw_applied' => $fwOk,
                     'tripped_at' => isset($row['tripped_at']) ? (string) $row['tripped_at'] : null,
                 ];
             }

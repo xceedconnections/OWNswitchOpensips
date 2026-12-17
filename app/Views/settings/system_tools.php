@@ -791,17 +791,21 @@ sudo bash /opt/ownswitch-src/deploy/install-disk-clean-helper.sh</pre>
 
     <?php $asrUnblockUrl = (string) ($asrUnblockUrl ?? url('/settings/system-tools/asr-cooldown/unblock')); ?>
     <div class="os-panel p-3 p-md-4 mt-3" id="asr-blocked-panel"
+         data-os-asr-panel
          data-blocks-url="<?= e($asrBlocksUrl) ?>"
          data-unblock-url="<?= e($asrUnblockUrl) ?>"
+         data-return-tab="asr-cooldown"
+         data-remain-class="asr-remain"
+         data-empty-cols="8"
          data-tz="<?= e($viewerTz) ?>">
         <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
             <div>
                 <h2 class="h5 mb-0">Blocked SIP users</h2>
                 <p class="text-muted small mb-0">Live 1-second timers. Use Unblock to clear cool-down + firewall DENY immediately.</p>
             </div>
-            <span class="badge text-bg-secondary" id="asr-blocked-count"><?= count($asrBlocked) ?> blocked</span>
+            <span class="badge text-bg-secondary" data-os-asr-count><?= count($asrBlocked) ?> blocked</span>
         </div>
-        <div class="table-responsive">
+        <div class="table-responsive" data-os-asr-wrap>
             <table class="table table-sm align-middle mb-0" id="asr-blocked-table">
                 <thead>
                 <tr>
@@ -815,7 +819,7 @@ sudo bash /opt/ownswitch-src/deploy/install-disk-clean-helper.sh</pre>
                     <th></th>
                 </tr>
                 </thead>
-                <tbody id="asr-blocked-body">
+                <tbody data-os-asr-body id="asr-blocked-body">
                 <?php if ($asrBlocked === []): ?>
                     <tr class="asr-empty"><td colspan="8" class="text-muted small">No SIP users are in cool-down right now.</td></tr>
                 <?php else: ?>
@@ -832,13 +836,13 @@ sudo bash /opt/ownswitch-src/deploy/install-disk-clean-helper.sh</pre>
                             }
                         ?>
                         <tr data-user="<?= e($u) ?>" data-until="<?= e((string) $until) ?>"
-                            data-remain-sec="<?= e((string) $rem) ?>" data-remain-at="0">
+                            data-remain-sec="<?= e((string) $rem) ?>">
                             <td><code><?= e($u) ?></code></td>
                             <td><?= $bip !== '' ? '<code>' . e($bip) . '</code>' : '<span class="text-muted">—</span>' ?></td>
                             <td><?= $fw ? '<span class="badge text-bg-danger">DENY</span>' : '<span class="badge text-bg-secondary">dial-only</span>' ?></td>
                             <td><?= e((string) ((int) ($b['asr_pct'] ?? 0))) ?>%</td>
                             <td><?= e((string) ((int) ($b['attempts'] ?? 0))) ?></td>
-                            <td class="asr-remain fw-semibold font-monospace"><?= e(sprintf('%02d:%02d', intdiv($rem, 60), $rem % 60)) ?></td>
+                            <td class="asr-remain fw-semibold font-monospace" data-os-asr-remain><?= e(sprintf('%02d:%02d', intdiv($rem, 60), $rem % 60)) ?></td>
                             <td class="asr-until small text-muted"><?= e($untilLocal) ?></td>
                             <td class="text-end">
                                 <button type="button" class="btn btn-outline-danger btn-sm py-0 px-2" data-asr-unblock="<?= e($u) ?>">Unblock</button>
@@ -849,153 +853,6 @@ sudo bash /opt/ownswitch-src/deploy/install-disk-clean-helper.sh</pre>
                 </tbody>
             </table>
         </div>
-        <input type="hidden" id="asr-unblock-csrf" value="<?= e(csrf_token()) ?>">
+        <input type="hidden" data-os-asr-csrf value="<?= e(csrf_token()) ?>">
     </div>
-    <script>
-    (function () {
-        var panel = document.getElementById('asr-blocked-panel');
-        if (!panel) return;
-        var url = panel.getAttribute('data-blocks-url') || '';
-        var unblockUrl = panel.getAttribute('data-unblock-url') || '';
-        var body = document.getElementById('asr-blocked-body');
-        var countEl = document.getElementById('asr-blocked-count');
-        var csrfEl = document.getElementById('asr-unblock-csrf');
-        if (!body) return;
-        var skewMs = 0;
-
-        function fmtRemain(sec) {
-            sec = Math.max(0, sec | 0);
-            var m = Math.floor(sec / 60);
-            var s = sec % 60;
-            return (m < 10 ? '0' : '') + m + ':' + (s < 10 ? '0' : '') + s;
-        }
-        function esc(s) {
-            return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
-        }
-        function remFor(tr) {
-            var until = parseInt(tr.getAttribute('data-until') || '0', 10) || 0;
-            if (until > 0) {
-                return Math.max(0, until - Math.floor((Date.now() - skewMs) / 1000));
-            }
-            var base = parseInt(tr.getAttribute('data-remain-sec') || '0', 10) || 0;
-            var at = parseInt(tr.getAttribute('data-remain-at') || '0', 10) || 0;
-            if (!at) {
-                at = Date.now();
-                tr.setAttribute('data-remain-at', String(at));
-            }
-            return Math.max(0, base - Math.floor((Date.now() - at) / 1000));
-        }
-        function stampRows() {
-            var now = Date.now();
-            body.querySelectorAll('tr[data-remain-sec]').forEach(function (tr) {
-                if (!parseInt(tr.getAttribute('data-remain-at') || '0', 10)) {
-                    tr.setAttribute('data-remain-at', String(now));
-                }
-            });
-        }
-        function tickLocal() {
-            stampRows();
-            body.querySelectorAll('tr[data-remain-sec]').forEach(function (tr) {
-                var rem = remFor(tr);
-                var cell = tr.querySelector('.asr-remain');
-                if (cell) cell.textContent = fmtRemain(rem);
-                if (rem <= 0) tr.remove();
-            });
-            if (!body.querySelector('tr[data-remain-sec]') && !body.querySelector('tr.asr-empty')) {
-                body.innerHTML = '<tr class="asr-empty"><td colspan="8" class="text-muted small">No SIP users are in cool-down right now.</td></tr>';
-            }
-            if (countEl) countEl.textContent = body.querySelectorAll('tr[data-remain-sec]').length + ' blocked';
-        }
-        function render(blocks) {
-            blocks = Array.isArray(blocks) ? blocks : [];
-            if (blocks.length === 0) {
-                body.innerHTML = '<tr class="asr-empty"><td colspan="8" class="text-muted small">No SIP users are in cool-down right now.</td></tr>';
-                if (countEl) countEl.textContent = '0 blocked';
-                return;
-            }
-            var stamp = Date.now();
-            var html = '';
-            blocks.forEach(function (b) {
-                var user = String(b.username || '');
-                var until = parseInt(b.until_unix || 0, 10) || 0;
-                var rem = until > 0
-                    ? Math.max(0, until - Math.floor((stamp - skewMs) / 1000))
-                    : Math.max(0, parseInt(b.remaining_sec || 0, 10) || 0);
-                var untilLocal = String(b.until_local || '');
-                var ip = String(b.blocked_ip || '');
-                var fw = !!b.fw_applied;
-                html += '<tr data-user="' + esc(user).replace(/"/g, '') + '" data-until="' + until + '"'
-                    + ' data-remain-sec="' + rem + '" data-remain-at="' + stamp + '">'
-                    + '<td><code>' + esc(user) + '</code></td>'
-                    + '<td>' + (ip ? ('<code>' + esc(ip) + '</code>') : '<span class="text-muted">—</span>') + '</td>'
-                    + '<td>' + (fw ? '<span class="badge text-bg-danger">DENY</span>' : '<span class="badge text-bg-secondary">dial-only</span>') + '</td>'
-                    + '<td>' + (parseInt(b.asr_pct || 0, 10) || 0) + '%</td>'
-                    + '<td>' + (parseInt(b.attempts || 0, 10) || 0) + '</td>'
-                    + '<td class="asr-remain fw-semibold font-monospace">' + fmtRemain(rem) + '</td>'
-                    + '<td class="asr-until small text-muted">' + esc(untilLocal) + '</td>'
-                    + '<td class="text-end"><button type="button" class="btn btn-outline-danger btn-sm py-0 px-2" data-asr-unblock="' + esc(user).replace(/"/g, '') + '">Unblock</button></td>'
-                    + '</tr>';
-            });
-            body.innerHTML = html;
-            if (countEl) countEl.textContent = blocks.length + ' blocked';
-        }
-        function refresh() {
-            if (!url) return;
-            fetch(url, { credentials: 'same-origin', headers: { 'Accept': 'application/json' } })
-                .then(function (r) { return r.ok ? r.json() : null; })
-                .then(function (data) {
-                    if (!data || !data.ok) return;
-                    if (data.server_unix) {
-                        skewMs = Date.now() - (parseInt(data.server_unix, 10) * 1000);
-                    }
-                    render(data.blocks || []);
-                })
-                .catch(function () {});
-        }
-        function doUnblock(user, btn) {
-            if (!unblockUrl || !user) return;
-            if (btn) { btn.disabled = true; btn.textContent = '…'; }
-            var fd = new FormData();
-            fd.append('username', user);
-            fd.append('ajax', '1');
-            fd.append('return_tab', 'asr-cooldown');
-            if (csrfEl && csrfEl.value) fd.append('_csrf', csrfEl.value);
-            fetch(unblockUrl, {
-                method: 'POST',
-                credentials: 'same-origin',
-                headers: { 'Accept': 'application/json' },
-                body: fd
-            })
-                .then(function (r) { return r.json().catch(function () { return null; }); })
-                .then(function (data) {
-                    if (!data || !data.ok) {
-                        if (btn) { btn.disabled = false; btn.textContent = 'Unblock'; }
-                        window.alert('Unblock failed' + (data && data.error ? (': ' + data.error) : ''));
-                        return;
-                    }
-                    var row = body.querySelector('tr[data-user="' + user.replace(/"/g, '') + '"]');
-                    if (row) row.remove();
-                    tickLocal();
-                    refresh();
-                })
-                .catch(function () {
-                    if (btn) { btn.disabled = false; btn.textContent = 'Unblock'; }
-                    window.alert('Unblock failed');
-                });
-        }
-        body.addEventListener('click', function (ev) {
-            var btn = ev.target && ev.target.closest ? ev.target.closest('[data-asr-unblock]') : null;
-            if (!btn) return;
-            var user = btn.getAttribute('data-asr-unblock') || '';
-            if (!user) return;
-            if (!window.confirm('Unblock ' + user + ' now? Cool-down and firewall DENY will be cleared.')) return;
-            doUnblock(user, btn);
-        });
-        stampRows();
-        tickLocal();
-        setInterval(tickLocal, 1000);
-        setInterval(refresh, 8000);
-        refresh();
-    })();
-    </script>
 <?php endif; ?>
