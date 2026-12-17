@@ -6,12 +6,40 @@ $listBase = is_string($listBase ?? null) && $listBase !== '' ? (string) $listBas
 $staff = !empty($showCost);
 $sort = is_string($query['sort'] ?? null) ? (string) $query['sort'] : 'setup_at';
 $dir = strtolower((string) ($query['dir'] ?? 'desc')) === 'asc' ? 'asc' : 'desc';
-$exportBase = array_filter($f, static fn ($v) => is_string($v) || is_int($v));
+$selectedDispositions = [];
+if (!empty($f['dispositions']) && is_array($f['dispositions'])) {
+    foreach ($f['dispositions'] as $d) {
+        if (is_string($d) || is_int($d)) {
+            $selectedDispositions[] = (string) $d;
+        }
+    }
+} elseif (!empty($f['disposition']) && is_string($f['disposition'])) {
+    foreach (preg_split('/\s*,\s*/', (string) $f['disposition']) ?: [] as $part) {
+        $part = trim((string) $part);
+        if ($part !== '') {
+            $selectedDispositions[] = $part;
+        }
+    }
+}
+$exportBase = [];
+foreach ($f as $ek => $ev) {
+    if ($ek === 'dispositions' && is_array($ev)) {
+        $exportBase['disposition'] = $ev;
+        continue;
+    }
+    if ($ek === 'disposition' && is_string($ev) && str_contains($ev, ',')) {
+        $exportBase['disposition'] = array_values(array_filter(array_map('trim', explode(',', $ev))));
+        continue;
+    }
+    if (is_string($ev) || is_int($ev)) {
+        $exportBase[$ek] = $ev;
+    }
+}
 $exportBase['sort'] = $sort;
 $exportBase['dir'] = $dir;
 $csvQs = http_build_query($exportBase);
 $xlsQs = http_build_query($exportBase + ['format' => 'excel']);
-$sortQuery = $f + ['sort' => $sort, 'dir' => $dir];
+$sortQuery = $exportBase + ['sort' => $sort, 'dir' => $dir];
 $pageNum = max(1, (int) ($query['page'] ?? $result['page'] ?? 1));
 $listReturnParams = array_filter($sortQuery + ['page' => $pageNum > 1 ? (string) $pageNum : null], static fn ($v) => $v !== null && $v !== '');
 $listReturn = $listBase . ($listReturnParams !== [] ? '?' . http_build_query($listReturnParams) : '');
@@ -87,15 +115,18 @@ if ($laterCdr && $periodLabel === '') {
                     <?php foreach ($carriers as $id => $n): ?><option value="<?= e($id) ?>"<?= (string) ($f['carrier_id'] ?? '') === (string) $id ? ' selected' : '' ?>><?= e($n) ?></option><?php endforeach; ?>
                 </select></div>
         <?php endif; ?>
-        <div class="col-6 col-md-2"><label class="form-label small mb-0" for="disposition">Disposition</label>
-            <select class="form-select form-select-sm" id="disposition" name="disposition"><option value="">All</option>
+        <div class="col-6 col-md-3"><label class="form-label small mb-0" for="disposition">Disposition</label>
+            <select class="form-select form-select-sm" id="disposition" name="disposition[]" multiple size="6"
+                    title="Ctrl/Cmd+click or Shift+click to select multiple">
                 <?php foreach ($dispositions as $dVal => $dLabel):
                     $optVal = is_int($dVal) ? (string) $dLabel : (string) $dVal;
                     $optLabel = is_int($dVal) ? (string) $dLabel : (string) $dLabel;
                     ?>
-                    <option value="<?= e($optVal) ?>"<?= ($f['disposition'] ?? '') === $optVal ? ' selected' : '' ?>><?= e($optLabel) ?></option>
+                    <option value="<?= e($optVal) ?>"<?= in_array($optVal, $selectedDispositions, true) ? ' selected' : '' ?>><?= e($optLabel) ?></option>
                 <?php endforeach; ?>
-            </select></div>
+            </select>
+            <div class="form-text small">Ctrl/Cmd or Shift to multi-select · empty = All</div>
+        </div>
         <div class="col-6 col-md-2"><label class="form-label small mb-0" for="min_duration">Min duration (s)</label><input class="form-control form-control-sm" id="min_duration" name="min_duration" value="<?= e($f['min_duration'] ?? '') ?>" inputmode="numeric" maxlength="7"></div>
     </div>
     <div class="row g-3 mt-1">
@@ -127,7 +158,7 @@ if ($laterCdr && $periodLabel === '') {
     // Snapshot of filters that produced this result set (for Delete filtered).
     // Avoid stuffing multiline src/dst into HTML attributes — use JSON data attr.
     $deleteFilterSnapshot = [];
-    foreach (['from', 'to', 'tz', 'customer_id', 'carrier_id', 'src', 'dst', 'disposition', 'min_duration'] as $fk) {
+    foreach (['from', 'to', 'tz', 'customer_id', 'carrier_id', 'src', 'dst', 'min_duration'] as $fk) {
         if (!array_key_exists($fk, $f)) {
             continue;
         }
@@ -136,25 +167,35 @@ if ($laterCdr && $periodLabel === '') {
             $deleteFilterSnapshot[$fk] = (string) $fv;
         }
     }
+    if ($selectedDispositions !== []) {
+        $deleteFilterSnapshot['disposition'] = $selectedDispositions;
+    }
     ?>
     <form method="post" action="<?= e(url('/cdrs/delete')) ?>" id="cdr-bulk-form"
           data-cdr-delete-progress
           data-progress-url="<?= e(url('/cdrs/delete-progress')) ?>"
           data-cdr-filters="<?= e(json_encode($deleteFilterSnapshot, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?: '{}') ?>"
-          data-confirm-selected="Delete the selected CDRs? This cannot be undone."
-          data-confirm-filtered="Delete ALL CDRs matching the current filters (same date/CallerID/destination as this search)? Progress will show until 100%."
-          data-confirm-all="Delete ALL CDRs in the system? This cannot be undone. Progress will show until 100%.">
+          data-confirm-selected="Delete the selected CDRs? Click again to confirm."
+          data-confirm-filtered="This will delete all filtered results. Click again to confirm."
+          data-confirm-all="This will delete ALL CDR records. Click again to confirm."
+          data-confirm-all-2="Final confirm: permanently delete ALL CDR records now?">
         <?= csrf_field() ?>
         <?php foreach ($deleteFilterSnapshot as $fk => $fv): ?>
-            <input type="hidden" name="<?= e((string) $fk) ?>" value="<?= e((string) $fv) ?>">
+            <?php if (is_array($fv)): ?>
+                <?php foreach ($fv as $item): ?>
+                    <input type="hidden" name="<?= e((string) $fk) ?>[]" value="<?= e((string) $item) ?>">
+                <?php endforeach; ?>
+            <?php else: ?>
+                <input type="hidden" name="<?= e((string) $fk) ?>" value="<?= e((string) $fv) ?>">
+            <?php endif; ?>
         <?php endforeach; ?>
         <input type="hidden" name="sort" value="<?= e($sort) ?>">
         <input type="hidden" name="dir" value="<?= e($dir) ?>">
         <?php if ($canDelete): ?>
         <div class="d-flex flex-wrap gap-2 align-items-center px-3 py-2 border-bottom os-cdr-toolbar">
-            <button type="submit" name="mode" value="selected" class="btn btn-outline-danger btn-sm">Delete selected</button>
-            <button type="submit" name="mode" value="filtered" class="btn btn-outline-danger btn-sm">Delete filtered</button>
-            <button type="submit" name="mode" value="all" class="btn btn-danger btn-sm">Delete all</button>
+            <button type="submit" name="mode" value="selected" class="btn btn-outline-danger btn-sm" data-cdr-del-btn>Delete selected</button>
+            <button type="submit" name="mode" value="filtered" class="btn btn-outline-danger btn-sm" data-cdr-del-btn>Delete filtered</button>
+            <button type="submit" name="mode" value="all" class="btn btn-danger btn-sm" data-cdr-del-btn>Delete all</button>
             <span class="small text-muted ms-auto">Delete does not change reports · wipe reports separately</span>
         </div>
         <?php endif; ?>

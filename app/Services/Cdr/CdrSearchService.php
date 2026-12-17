@@ -103,20 +103,43 @@ final class CdrSearchService
                 array_push($params, ...$dstParams);
             }
         }
-        if (!empty($f['disposition']) && is_string($f['disposition'])) {
-            $disp = (string) $f['disposition'];
-            if (isset(self::DISPOSITION_FILTERS[$disp])) {
+        $dispList = [];
+        if (!empty($f['dispositions']) && is_array($f['dispositions'])) {
+            foreach ($f['dispositions'] as $d) {
+                if (is_string($d) || is_int($d)) {
+                    $dv = trim((string) $d);
+                    if ($dv !== '' && isset(self::DISPOSITION_FILTERS[$dv])) {
+                        $dispList[$dv] = $dv;
+                    }
+                }
+            }
+        } elseif (!empty($f['disposition']) && is_string($f['disposition'])) {
+            foreach (preg_split('/\s*,\s*/', (string) $f['disposition']) ?: [] as $part) {
+                $dv = trim((string) $part);
+                if ($dv !== '' && isset(self::DISPOSITION_FILTERS[$dv])) {
+                    $dispList[$dv] = $dv;
+                }
+            }
+        }
+        if ($dispList !== []) {
+            $or = [];
+            $orParams = [];
+            foreach (array_values($dispList) as $disp) {
                 if (in_array($disp, self::DISPOSITIONS, true)) {
-                    $w[] = 'c.disposition = ?';
-                    $params[] = $disp;
+                    $or[] = 'c.disposition = ?';
+                    $orParams[] = $disp;
                 } else {
                     // Wallet / CAP / CLI blocks are stored as FAILED + failure_reason text.
                     [$reasonSql, $reasonParams] = $this->dispositionReasonClause($disp);
                     if ($reasonSql !== null) {
-                        $w[] = $reasonSql;
-                        array_push($params, ...$reasonParams);
+                        $or[] = '(' . $reasonSql . ')';
+                        array_push($orParams, ...$reasonParams);
                     }
                 }
+            }
+            if ($or !== []) {
+                $w[] = '(' . implode(' OR ', $or) . ')';
+                array_push($params, ...$orParams);
             }
         }
         if (isset($f['min_duration']) && ctype_digit((string) $f['min_duration']) && $f['min_duration'] !== '') {
@@ -337,9 +360,13 @@ final class CdrSearchService
         // After each chunk, drop legs whose parent CDR is already gone.
         $this->deleteDanglingAttemptLegs($batch);
         if ($shortBatch) {
-            // Final pass: wipe attempt legs in the same date window (orphans / unlinked)
-            // so filtered deletes do not leave cdr_attempt_legs behind. Summaries stay.
-            $this->deleteAttemptLegsForDateFilters($filters, $batch);
+            // Final pass: wipe attempt legs left behind for this delete.
+            // Report summaries (cdr_summary_day*) are never modified.
+            if ($mode === 'all') {
+                $this->deleteOrphanAttemptLegs($batch);
+            } else {
+                $this->deleteAttemptLegsForDateFilters($filters, $batch);
+            }
             $this->deleteDanglingAttemptLegs($batch);
         }
         return [
@@ -614,6 +641,16 @@ final class CdrSearchService
         } catch (\Throwable) {
         }
 
+        // Recording queue rows for these CDRs (WAV files stay on disk until Recordings purge).
+        try {
+            $this->pdo->prepare("DELETE FROM recording_link_queue WHERE cdr_id IN ({$ph})")->execute($ids);
+        } catch (\Throwable) {
+        }
+        try {
+            $this->pdo->prepare("DELETE FROM recordings WHERE cdr_id IN ({$ph})")->execute($ids);
+        } catch (\Throwable) {
+        }
+
         // Portal SIP Trace text lives on cdrs.sip_trace (removed with the CDR row).
         // Also drop OpenSIPS ACC / missed_calls rows for these Call-IDs so signalling
         // for deleted numbers cannot linger or re-import into a new CDR.
@@ -621,6 +658,37 @@ final class CdrSearchService
 
         // Pending ingest queue payloads for these Call-IDs (if any) should not revive the CDR.
         $this->deleteIngestQueueByCallIds($callIds);
+        $this->deleteIngestQueueByCdrIds($ids, $ph);
+    }
+
+    /**
+     * Remove attempt legs with no surviving parent CDR (cdr_id NULL or missing).
+     * Does not touch report summary tables.
+     */
+    private function deleteOrphanAttemptLegs(int $batch = 5000): void
+    {
+        $batch = max(500, min(10000, $batch));
+        try {
+            for ($i = 0; $i < 100; $i++) {
+                $st = $this->pdo->query(
+                    "SELECT l.id FROM cdr_attempt_legs l
+                     LEFT JOIN cdrs c ON c.id = l.cdr_id
+                     WHERE c.id IS NULL
+                     LIMIT " . (int) $batch
+                );
+                $ids = array_map('intval', $st ? ($st->fetchAll(PDO::FETCH_COLUMN) ?: []) : []);
+                if ($ids === []) {
+                    return;
+                }
+                $ph = implode(',', array_fill(0, count($ids), '?'));
+                $this->pdo->prepare("DELETE FROM cdr_attempt_legs WHERE id IN ({$ph})")->execute($ids);
+                if (count($ids) < $batch) {
+                    return;
+                }
+            }
+        } catch (\Throwable $e) {
+            error_log('[ownswitch] CDR orphan leg cleanup: ' . $e->getMessage());
+        }
     }
 
     /**
@@ -755,6 +823,10 @@ final class CdrSearchService
         try {
             $os = \Ownswitch\Integrations\OpenSIPS\OpensipsProvisioner::fromConfig()->pdo();
             if ($os === null) {
+                $os = $this->opensipsPdoFallback();
+            }
+            if ($os === null) {
+                error_log('[ownswitch] CDR delete OpenSIPS ACC cleanup: no OpenSIPS DB connection');
                 return;
             }
             foreach (array_chunk($callIds, 200) as $chunk) {
@@ -770,6 +842,28 @@ final class CdrSearchService
             }
         } catch (\Throwable $e) {
             error_log('[ownswitch] CDR delete OpenSIPS ACC cleanup: ' . $e->getMessage());
+        }
+    }
+
+    private function opensipsPdoFallback(): ?PDO
+    {
+        try {
+            $cfg = \Ownswitch\App::config('app.integrations.opensips') ?: [];
+            $host = (string) ($cfg['db_host'] ?? getenv('OPENSIPS_DB_HOST') ?: '127.0.0.1');
+            $name = (string) ($cfg['db_name'] ?? getenv('OPENSIPS_DB_DATABASE') ?: getenv('OPENSIPS_DB_NAME') ?: 'opensips');
+            $user = (string) ($cfg['db_user'] ?? getenv('OPENSIPS_DB_USER') ?: 'opensips');
+            $pass = (string) ($cfg['db_pass'] ?? $cfg['db_password'] ?? getenv('OPENSIPS_DB_PASSWORD') ?: '');
+            if ($user === '' || $name === '') {
+                return null;
+            }
+            return new PDO(
+                "mysql:host={$host};dbname={$name};charset=utf8mb4",
+                $user,
+                $pass,
+                [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]
+            );
+        } catch (\Throwable) {
+            return null;
         }
     }
 
@@ -789,6 +883,18 @@ final class CdrSearchService
             }
         } catch (\Throwable) {
             // Older MySQL / non-JSON payload — skip; queue is already purged on success path.
+        }
+    }
+
+    /** @param list<int> $ids */
+    private function deleteIngestQueueByCdrIds(array $ids, string $ph): void
+    {
+        if ($ids === []) {
+            return;
+        }
+        try {
+            $this->pdo->prepare("DELETE FROM cdr_ingest_queue WHERE cdr_id IN ({$ph})")->execute($ids);
+        } catch (\Throwable) {
         }
     }
 

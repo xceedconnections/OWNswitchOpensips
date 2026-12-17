@@ -2055,6 +2055,31 @@
             csrfVal = csrfInput.value;
         }
 
+        // Two-click confirm (no window.confirm — browsers that block dialogs break delete).
+        // Delete all requires a second arm (double confirmation).
+        var cdrArm = { mode: '', step: 0, timer: null, btn: null, orig: '' };
+        var disarmCdr = function () {
+            if (cdrArm.timer) { window.clearTimeout(cdrArm.timer); cdrArm.timer = null; }
+            if (cdrArm.btn && cdrArm.orig) {
+                cdrArm.btn.textContent = cdrArm.orig;
+                cdrArm.btn.classList.remove('btn-warning');
+                cdrArm.btn.removeAttribute('title');
+            }
+            cdrArm = { mode: '', step: 0, timer: null, btn: null, orig: '' };
+        };
+        var armCdr = function (btn, mode, step, msg) {
+            if (cdrArm.btn && cdrArm.btn !== btn) { disarmCdr(); }
+            cdrArm.mode = mode;
+            cdrArm.step = step;
+            cdrArm.btn = btn;
+            if (!cdrArm.orig) { cdrArm.orig = (btn.textContent || '').trim(); }
+            btn.textContent = step >= 2 ? 'Click again — final confirm' : 'Click again to confirm';
+            btn.classList.add('btn-warning');
+            btn.title = msg || '';
+            if (cdrArm.timer) { window.clearTimeout(cdrArm.timer); }
+            cdrArm.timer = window.setTimeout(disarmCdr, 10000);
+        };
+
         form.addEventListener('submit', function (ev) {
             var btn = ev.submitter;
             if (!btn || !btn.name || btn.name !== 'mode') { return; }
@@ -2062,10 +2087,24 @@
             var confirmKey = mode === 'all' ? 'data-confirm-all'
                 : (mode === 'filtered' ? 'data-confirm-filtered' : 'data-confirm-selected');
             var msg = form.getAttribute(confirmKey) || 'Delete CDRs?';
-            if (!window.confirm(msg)) {
+            var msg2 = form.getAttribute('data-confirm-all-2') || 'Final confirm: delete ALL CDR records?';
+
+            // Arm / double-arm before running delete.
+            if (!(cdrArm.mode === mode && cdrArm.btn === btn && cdrArm.step >= (mode === 'all' ? 2 : 1))) {
                 ev.preventDefault();
+                ev.stopPropagation();
+                if (mode === 'all') {
+                    if (cdrArm.mode === mode && cdrArm.btn === btn && cdrArm.step === 1) {
+                        armCdr(btn, mode, 2, msg2);
+                    } else {
+                        armCdr(btn, mode, 1, msg);
+                    }
+                } else {
+                    armCdr(btn, mode, 1, msg);
+                }
                 return;
             }
+            disarmCdr();
             ev.preventDefault();
             ev.stopPropagation();
 
@@ -2073,8 +2112,9 @@
             bodyBase.set('mode', mode);
 
             // Applied search filters: prefer server snapshot, then URL, then visible filter form.
-            var filterKeys = ['from', 'to', 'tz', 'customer_id', 'carrier_id', 'src', 'dst', 'disposition', 'min_duration'];
+            var filterKeys = ['from', 'to', 'tz', 'customer_id', 'carrier_id', 'src', 'dst', 'min_duration'];
             var appliedFilters = {};
+            var appliedDispositions = [];
             try {
                 var rawSnap = form.getAttribute('data-cdr-filters') || '{}';
                 var snap = JSON.parse(rawSnap);
@@ -2084,6 +2124,11 @@
                             appliedFilters[k] = String(snap[k]);
                         }
                     });
+                    if (Array.isArray(snap.disposition)) {
+                        appliedDispositions = snap.disposition.map(String).filter(Boolean);
+                    } else if (snap.disposition != null && String(snap.disposition) !== '') {
+                        appliedDispositions = String(snap.disposition).split(',').map(function (s) { return s.trim(); }).filter(Boolean);
+                    }
                 }
             } catch (e) { /* ignore bad snapshot */ }
             try {
@@ -2095,6 +2140,11 @@
                         appliedFilters[k] = String(uv);
                     }
                 });
+                if (appliedDispositions.length === 0) {
+                    var ud = urlParams.getAll('disposition[]');
+                    if (!ud.length) { ud = urlParams.getAll('disposition'); }
+                    appliedDispositions = ud.map(String).filter(Boolean);
+                }
             } catch (e2) { /* ignore */ }
             var filterForm = document.querySelector('form.os-report-filters');
             if (filterForm) {
@@ -2105,11 +2155,24 @@
                         appliedFilters[k] = String(el.value);
                     }
                 });
+                if (appliedDispositions.length === 0) {
+                    var dispEl = filterForm.querySelector('select[name="disposition[]"], select[name="disposition"]');
+                    if (dispEl && dispEl.selectedOptions) {
+                        Array.prototype.forEach.call(dispEl.selectedOptions, function (opt) {
+                            if (opt.value) { appliedDispositions.push(String(opt.value)); }
+                        });
+                    }
+                }
             }
             filterKeys.forEach(function (k) {
                 if (appliedFilters[k] != null) {
                     bodyBase.set(k, appliedFilters[k]);
                 }
+            });
+            bodyBase.delete('disposition');
+            bodyBase.delete('disposition[]');
+            appliedDispositions.forEach(function (d) {
+                bodyBase.append('disposition[]', d);
             });
 
             var ids = [];
@@ -2149,6 +2212,11 @@
                         if (appliedFilters[k] != null) {
                             fd.set(k, appliedFilters[k]);
                         }
+                    });
+                    fd.delete('disposition');
+                    fd.delete('disposition[]');
+                    appliedDispositions.forEach(function (d) {
+                        fd.append('disposition[]', d);
                     });
                 }
                 fd.set(csrfName, csrfVal);

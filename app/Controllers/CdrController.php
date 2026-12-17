@@ -26,7 +26,7 @@ final class CdrController extends BaseController
             $f['from'] = $from;
             $f['to'] = $to;
         }
-        foreach (['customer_id', 'carrier_id', 'src', 'dst', 'disposition', 'min_duration', 'from', 'to'] as $k) {
+        foreach (['customer_id', 'carrier_id', 'src', 'dst', 'min_duration', 'from', 'to'] as $k) {
             $v = $postFirst ? $r->input($k, null) : $r->query($k);
             if (!is_string($v) || $v === '') {
                 $v = $postFirst ? $r->query($k) : $r->input($k, null);
@@ -38,6 +38,12 @@ final class CdrController extends BaseController
                 $f[$k] = $v;
             }
         }
+        $dispositions = $this->parseDispositions($r, $postFirst);
+        if ($dispositions !== []) {
+            $f['dispositions'] = $dispositions;
+            // Keep legacy single key for older export/UI links (comma-joined).
+            $f['disposition'] = implode(',', $dispositions);
+        }
         if ($requireDates && empty($f['from'])) {
             [$from, $to] = $this->dateRange($r, 1);
             $f['from'] = $from;
@@ -45,6 +51,39 @@ final class CdrController extends BaseController
         }
         $f['tz'] = $this->userTimezone($r);
         return $f;
+    }
+
+    /**
+     * Multi-select disposition from disposition[] / disposition (comma list).
+     *
+     * @return list<string>
+     */
+    private function parseDispositions(Request $r, bool $postFirst): array
+    {
+        $raw = $postFirst ? $r->input('disposition', null) : $r->query('disposition', null);
+        if ($raw === null || $raw === '') {
+            $raw = $postFirst ? $r->query('disposition', null) : $r->input('disposition', null);
+        }
+        $out = [];
+        $add = static function (string $v) use (&$out): void {
+            $v = trim($v);
+            if ($v === '' || !isset(CdrSearchService::DISPOSITION_FILTERS[$v])) {
+                return;
+            }
+            $out[$v] = $v;
+        };
+        if (is_array($raw)) {
+            foreach ($raw as $item) {
+                if (is_string($item) || is_int($item)) {
+                    $add((string) $item);
+                }
+            }
+        } elseif (is_string($raw) && $raw !== '') {
+            foreach (preg_split('/\s*,\s*/', $raw) ?: [] as $part) {
+                $add((string) $part);
+            }
+        }
+        return array_values($out);
     }
 
     /**
