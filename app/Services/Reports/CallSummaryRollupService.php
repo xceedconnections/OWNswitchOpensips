@@ -26,7 +26,7 @@ final class CallSummaryRollupService
      * in report summaries. Avoids full-table pending scans / day rebuilds so a 5‑min
      * schedule stays cheap on CPU.
      *
-     * @return array{days:list<string>,wrote:int,skipped_frozen:int,tz:string,applied:int,pending_left:int,window_min:int}
+     * @return array{days:list<string>,wrote:int,skipped_frozen:int,tz:string,applied:int,already:int,cdrs_in_window:int,pending_left:int,window_min:int}
      */
     public function rollupRecent(int $windowMinutes = 10, int $limit = 5000): array
     {
@@ -36,6 +36,25 @@ final class CallSummaryRollupService
         $windowMinutes = max(2, min(120, $windowMinutes));
         // Cap per tick: interval is usually 5 min; a small batch is enough for catch-up.
         $limit = max(100, min(20000, $limit));
+        $since = gmdate('Y-m-d H:i:s', time() - ($windowMinutes * 60));
+        $inWindow = 0;
+        $already = 0;
+        try {
+            $st = $this->pdo->prepare(
+                'SELECT COUNT(*) FROM cdrs WHERE setup_at >= ?'
+            );
+            $st->execute([$since]);
+            $inWindow = (int) $st->fetchColumn();
+            $st = $this->pdo->prepare(
+                "SELECT COUNT(*) FROM cdrs c
+                 INNER JOIN cdr_summary_applied a ON a.cdr_id = c.id
+                 WHERE c.setup_at >= ?"
+            );
+            $st->execute([$since]);
+            $already = (int) $st->fetchColumn();
+        } catch (\Throwable) {
+        }
+
         $applied = $this->applyPendingSince($windowMinutes, $limit);
 
         // Lock yesterday so a later force-rebuild / empty CDR set cannot erase frozen totals.
@@ -50,13 +69,17 @@ final class CallSummaryRollupService
         $this->setMeta('last_rollup_at', gmdate('Y-m-d H:i:s'));
         $this->setMeta('rollup_tz', $tzName);
 
+        $pendingLeft = max(0, $inWindow - $already - $applied);
+
         return [
             'days' => [],
             'wrote' => 0,
             'skipped_frozen' => 0,
             'tz' => $tzName,
             'applied' => $applied,
-            'pending_left' => 0,
+            'already' => $already,
+            'cdrs_in_window' => $inWindow,
+            'pending_left' => $pendingLeft,
             'window_min' => $windowMinutes,
         ];
     }

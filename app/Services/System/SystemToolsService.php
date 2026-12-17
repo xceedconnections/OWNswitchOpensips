@@ -278,13 +278,32 @@ final class SystemToolsService
             $pdo = App::db();
             // Same light path as cron: last ~10 min only (no full CDR scan / legacy stats).
             $r = (new CallSummaryRollupService($pdo))->rollupRecent(10, 5000);
-            return [
-                'ok' => true,
-                'detail' => sprintf(
-                    'Report rollup finished (applied %d recent CDR(s) into summaries).',
-                    (int) ($r['applied'] ?? 0)
-                ),
-            ];
+            $applied = (int) ($r['applied'] ?? 0);
+            $already = (int) ($r['already'] ?? 0);
+            $inWin = (int) ($r['cdrs_in_window'] ?? 0);
+            $win = (int) ($r['window_min'] ?? 10);
+            if ($applied === 0 && $inWin > 0) {
+                $detail = sprintf(
+                    'Reports already up to date. Last %dm: %d/%d CDR(s) already in summaries (0 newly applied — ingest syncs each call).',
+                    $win,
+                    $already,
+                    $inWin
+                );
+            } elseif ($applied === 0) {
+                $detail = sprintf(
+                    'Report rollup finished. No CDRs in the last %dm window.',
+                    $win
+                );
+            } else {
+                $detail = sprintf(
+                    'Report rollup finished: newly applied %d CDR(s); %d/%d already in summaries (last %dm).',
+                    $applied,
+                    $already,
+                    $inWin,
+                    $win
+                );
+            }
+            return ['ok' => true, 'detail' => $detail];
         } catch (\Throwable $e) {
             return ['ok' => false, 'detail' => 'Report rollup failed: ' . mb_substr($e->getMessage(), 0, 300)];
         }

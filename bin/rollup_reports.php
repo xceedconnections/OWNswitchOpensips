@@ -76,12 +76,28 @@ try {
         // Overlap the cron interval so a slightly late tick still catches missed rows.
         $window = max((int) $o['recent'], 10);
         $r = $svc->rollupRecent($window, 5000);
-        echo sprintf(
-            "CDR report summaries: applied=%d wrote=0 skipped_frozen=0 tz=%s days=0 window=%dm\n",
-            (int) ($r['applied'] ?? 0),
-            $r['tz'],
-            (int) ($r['window_min'] ?? $window)
-        );
+        $applied = (int) ($r['applied'] ?? 0);
+        $already = (int) ($r['already'] ?? 0);
+        $inWin = (int) ($r['cdrs_in_window'] ?? 0);
+        // applied=0 is normal: CDRs are applied at ingest, so cron often has nothing pending.
+        if ($applied === 0 && $inWin > 0) {
+            echo sprintf(
+                "CDR report summaries: up_to_date already=%d/%d newly_applied=0 tz=%s window=%dm (ingest already synced reports)\n",
+                $already,
+                $inWin,
+                $r['tz'],
+                (int) ($r['window_min'] ?? $window)
+            );
+        } else {
+            echo sprintf(
+                "CDR report summaries: newly_applied=%d already=%d/%d tz=%s window=%dm\n",
+                $applied,
+                $already,
+                $inWin,
+                $r['tz'],
+                (int) ($r['window_min'] ?? $window)
+            );
+        }
     } else {
         $r = $svc->rollup($from, $to, (bool) $o['force']);
         echo sprintf(
