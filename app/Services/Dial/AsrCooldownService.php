@@ -237,19 +237,21 @@ final class AsrCooldownService
                     continue;
                 }
                 $ip = trim((string) ($row['blocked_ip'] ?? ''));
-                $fwApplied = (int) ($row['fw_applied'] ?? 0) === 1;
                 DialHotCache::forget($this->blockKey($user));
-                if ($fwApplied && $ip !== '' && filter_var($ip, FILTER_VALIDATE_IP)) {
-                    if (!$this->otherActiveShareIp($ip, $user, $now)) {
-                        $res = $fw->unblock($user);
-                        if ($res['ok']) {
-                            $unblockedFw++;
-                        } else {
-                            error_log('[ownswitch] asr fw unblock fail user=' . $user . ' ' . $res['detail']);
-                        }
+                // Always lift firewall DENY / state file when the timer ends (even if fw_applied was 0).
+                $share = ($ip !== '' && filter_var($ip, FILTER_VALIDATE_IP))
+                    ? $this->otherActiveShareIp($ip, $user, $now)
+                    : false;
+                if (!$share) {
+                    $res = $fw->unblock($user);
+                    if ($res['ok']) {
+                        $unblockedFw++;
+                    } else {
+                        error_log('[ownswitch] asr fw unblock fail user=' . $user . ' ' . $res['detail']);
                     }
-                } elseif ($fwApplied) {
-                    $fw->unblock($user);
+                    if ($ip !== '' && filter_var($ip, FILTER_VALIDATE_IP)) {
+                        $fw->unblockIp($ip);
+                    }
                 }
                 $this->clearBlockRow($user);
                 $expired++;
