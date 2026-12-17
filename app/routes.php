@@ -444,6 +444,7 @@ $router->group('', ['auth', 'tenant', 'features', 'csrf'], function (Router $r) 
     $r->post('/settings/system-tools/admin-sip/reset', [$sysTools, 'adminSipReset'], [$STAFF]);
     $r->post('/settings/system-tools/admin-sip/delete', [$sysTools, 'adminSipDelete'], [$STAFF]);
     $r->post('/settings/system-tools/attention', [$sysTools, 'saveAttention'], [$STAFF]);
+    $r->get('/settings/system-tools/asr-cooldown', [$sysTools, 'asrCooldownRedirect'], [$STAFF]);
     $r->post('/settings/system-tools/asr-cooldown', [$sysTools, 'saveAsrCooldown'], [$STAFF]);
 
     $diskClean = new DiskCleanController();

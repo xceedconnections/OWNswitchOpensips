@@ -4,14 +4,13 @@ declare(strict_types=1);
 
 namespace Ownswitch\Services\Dial;
 
-use Ownswitch\Services\Settings\SettingsService;
 use PDO;
 
 /**
  * Per-SIP-user ASR cool-down: when a user hits a single-trunk group with very low ASR,
  * refuse new INVITEs for a while so the box can recover (no ACC flood).
  *
- * Settings (system_settings):
+ * Settings (system_settings; dedicated System Tools page — not Settings SCHEMA):
  *   asr_cooldown.enabled           0|1 (default 0)
  *   asr_cooldown.window_min        lookback minutes (default 5)
  *   asr_cooldown.max_asr_pct       cool down when ASR% <= this (default 20)
@@ -41,12 +40,11 @@ final class AsrCooldownService
     /** @return array{enabled:bool,window_min:int,max_asr_pct:int,block_min:int,single_trunk_only:bool} */
     public function config(): array
     {
-        $s = new SettingsService($this->pdo);
-        $en = trim((string) ($s->get(self::SETTING_ENABLED, self::DEFAULTS[self::SETTING_ENABLED]) ?? '0'));
-        $window = max(1, min(60, (int) ($s->get(self::SETTING_WINDOW, self::DEFAULTS[self::SETTING_WINDOW]) ?? 5)));
-        $maxAsr = max(0, min(100, (int) ($s->get(self::SETTING_MAX_ASR, self::DEFAULTS[self::SETTING_MAX_ASR]) ?? 20)));
-        $block = max(1, min(120, (int) ($s->get(self::SETTING_BLOCK, self::DEFAULTS[self::SETTING_BLOCK]) ?? 5)));
-        $single = trim((string) ($s->get(self::SETTING_SINGLE, self::DEFAULTS[self::SETTING_SINGLE]) ?? '1'));
+        $en = trim((string) ($this->rawGet(self::SETTING_ENABLED) ?? self::DEFAULTS[self::SETTING_ENABLED]));
+        $window = max(1, min(60, (int) ($this->rawGet(self::SETTING_WINDOW) ?? self::DEFAULTS[self::SETTING_WINDOW])));
+        $maxAsr = max(0, min(100, (int) ($this->rawGet(self::SETTING_MAX_ASR) ?? self::DEFAULTS[self::SETTING_MAX_ASR])));
+        $block = max(1, min(120, (int) ($this->rawGet(self::SETTING_BLOCK) ?? self::DEFAULTS[self::SETTING_BLOCK])));
+        $single = trim((string) ($this->rawGet(self::SETTING_SINGLE) ?? self::DEFAULTS[self::SETTING_SINGLE]));
 
         return [
             'enabled' => $en === '1' || strtolower($en) === 'true' || $en === 'yes',
@@ -62,18 +60,37 @@ final class AsrCooldownService
      */
     public function saveConfig(array $posted, ?int $userId): void
     {
-        $s = new SettingsService($this->pdo);
         $enabled = !empty($posted['enabled']) ? '1' : '0';
         $window = max(1, min(60, (int) ($posted['window_min'] ?? 5)));
         $maxAsr = max(0, min(100, (int) ($posted['max_asr_pct'] ?? 20)));
         $block = max(1, min(120, (int) ($posted['block_min'] ?? 5)));
         $single = !empty($posted['single_trunk_only']) ? '1' : '0';
-        $s->set(self::SETTING_ENABLED, $enabled, $userId);
-        $s->set(self::SETTING_WINDOW, (string) $window, $userId);
-        $s->set(self::SETTING_MAX_ASR, (string) $maxAsr, $userId);
-        $s->set(self::SETTING_BLOCK, (string) $block, $userId);
-        $s->set(self::SETTING_SINGLE, $single, $userId);
+        $this->rawSet(self::SETTING_ENABLED, $enabled, $userId);
+        $this->rawSet(self::SETTING_WINDOW, (string) $window, $userId);
+        $this->rawSet(self::SETTING_MAX_ASR, (string) $maxAsr, $userId);
+        $this->rawSet(self::SETTING_BLOCK, (string) $block, $userId);
+        $this->rawSet(self::SETTING_SINGLE, $single, $userId);
         DialHotCache::forget('asrcool:cfg');
+    }
+
+    private function rawGet(string $key): ?string
+    {
+        try {
+            $st = $this->pdo->prepare('SELECT setting_value FROM system_settings WHERE setting_key = ? LIMIT 1');
+            $st->execute([$key]);
+            $v = $st->fetchColumn();
+            return $v === false ? null : (string) $v;
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    private function rawSet(string $key, string $value, ?int $userId): void
+    {
+        $this->pdo->prepare(
+            'INSERT INTO system_settings (setting_key, setting_value, updated_by) VALUES (?,?,?)
+             ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_by = VALUES(updated_by)'
+        )->execute([$key, $value, $userId]);
     }
 
     /**

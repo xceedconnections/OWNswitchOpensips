@@ -135,6 +135,12 @@ final class SystemToolsController extends BaseController
         return $this->redirect($r, '/settings/system-tools?tab=attention&attention=1', 'Attention alerts saved.');
     }
 
+    /** GET /settings/system-tools/asr-cooldown → tab view (POST path is save only). */
+    public function asrCooldownRedirect(Request $r, array $p = []): Response
+    {
+        return $this->redirect($r, '/settings/system-tools?tab=asr-cooldown');
+    }
+
     public function saveAsrCooldown(Request $r, array $p = []): Response
     {
         $features = new FeatureVisibilityService($this->db());
