@@ -741,9 +741,10 @@ sudo bash /opt/ownswitch-src/deploy/install-disk-clean-helper.sh</pre>
         <h2 class="h5 mb-1">ASR Cool-down</h2>
         <p class="text-muted small mb-3">
             Per SIP user: in the lookback window, if that user’s ASR is at or below the max, Ownswitch cools them down.
-            Their SIP source IP is temporarily DENY’d on the firewall (SIP 5060) so INVITEs never reach OpenSIPS
-            (saves CPU; no ACC / no CDR). When the timer ends, the IP is unblocked automatically and traffic is re-checked.
-            Other SIP users / IPs keep dialing. Optional: only when the trunk group has exactly one trunk (no failover).
+            All known SIP source IPs for that user are temporarily DENY’d on the firewall (SIP 5060) so INVITEs never reach OpenSIPS
+            (saves CPU; no ACC / no CDR). When the timer ends (or you Unblock), the IPs are lifted and Ownswitch waits a full
+            lookback window of fresh dialing before calculating ASR again — so old CDRs cannot re-block immediately.
+            Other SIP users keep dialing. Optional: only when the trunk group has exactly one trunk (no failover).
         </p>
         <form method="post" action="<?= e(url('/settings/system-tools/asr-cooldown')) ?>" class="row g-3">
             <?= csrf_field() ?>
@@ -770,7 +771,7 @@ sudo bash /opt/ownswitch-src/deploy/install-disk-clean-helper.sh</pre>
                 <label class="form-label" for="asr_block">Cool-down duration (minutes)</label>
                 <input type="number" min="1" max="120" class="form-control form-control-sm" id="asr_block"
                        name="asr_cooldown[block_min]" value="<?= e((string) $acBlock) ?>">
-                <div class="form-text">How long to refuse INVITEs, then re-check.</div>
+                <div class="form-text">How long to refuse INVITEs; after unblock, wait another lookback window before re-checking ASR.</div>
             </div>
             <div class="col-md-8 d-flex align-items-end">
                 <div class="form-check form-switch mb-2">

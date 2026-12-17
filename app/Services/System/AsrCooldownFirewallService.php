@@ -21,10 +21,22 @@ final class AsrCooldownFirewallService
     {
         $username = trim($username);
         $ip = trim($ip);
-        if ($username === '' || !filter_var($ip, FILTER_VALIDATE_IP)) {
+        if ($username === '') {
             return ['ok' => false, 'detail' => 'Invalid username or IP'];
         }
-        return $this->run(['block', $username, $ip]);
+        // Accept one IP or comma-separated list (multi-IP SIP peers).
+        $parts = preg_split('/[\s,;|]+/', $ip) ?: [];
+        $valid = [];
+        foreach ($parts as $p) {
+            $p = trim((string) $p);
+            if ($p !== '' && filter_var($p, FILTER_VALIDATE_IP)) {
+                $valid[$p] = true;
+            }
+        }
+        if ($valid === []) {
+            return ['ok' => false, 'detail' => 'Invalid username or IP'];
+        }
+        return $this->run(['block', $username, implode(',', array_keys($valid))]);
     }
 
     /** @return array{ok:bool,detail:string} */
