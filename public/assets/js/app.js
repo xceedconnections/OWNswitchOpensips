@@ -2842,25 +2842,64 @@
                     })
                     .catch(function () { /* ignore */ });
             }
+            function resetUnblockBtn(btn) {
+                if (!btn) { return; }
+                btn.disabled = false;
+                btn.removeAttribute('data-asr-armed');
+                btn.classList.remove('btn-warning');
+                btn.textContent = btn.getAttribute('data-asr-orig') || 'Unblock';
+            }
+            function showUnblockError(btn, msg) {
+                resetUnblockBtn(btn);
+                if (!btn) { return; }
+                var prev = btn.getAttribute('data-asr-orig') || 'Unblock';
+                btn.classList.add('btn-warning');
+                btn.textContent = msg || 'Failed — retry';
+                window.setTimeout(function () {
+                    if (btn.textContent.indexOf('Failed') === 0 || btn.textContent.indexOf('retry') >= 0) {
+                        btn.classList.remove('btn-warning');
+                        btn.textContent = prev;
+                    }
+                }, 4000);
+            }
             function doUnblock(user, btn) {
                 if (!unblockUrl || !user) { return; }
-                if (btn) { btn.disabled = true; btn.textContent = '…'; }
+                if (btn) {
+                    if (!btn.getAttribute('data-asr-orig')) {
+                        btn.setAttribute('data-asr-orig', (btn.textContent || 'Unblock').trim());
+                    }
+                    btn.disabled = true;
+                    btn.textContent = 'Unblocking…';
+                }
                 var fd = new FormData();
                 fd.append('username', user);
                 fd.append('ajax', '1');
                 fd.append('return_tab', returnTab);
-                if (csrfEl && csrfEl.value) { fd.append('_csrf', csrfEl.value); }
+                var csrf = (csrfEl && csrfEl.value) ? csrfEl.value : '';
+                if (!csrf) {
+                    var anyCsrf = document.querySelector('input[name="_csrf"]');
+                    if (anyCsrf && anyCsrf.value) { csrf = anyCsrf.value; }
+                }
+                if (csrf) { fd.append('_csrf', csrf); }
                 fetch(unblockUrl, {
                     method: 'POST',
                     credentials: 'same-origin',
-                    headers: { 'Accept': 'application/json' },
+                    headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
                     body: fd
                 })
-                    .then(function (r) { return r.json().catch(function () { return null; }); })
-                    .then(function (data) {
+                    .then(function (r) {
+                        return r.json().then(function (data) {
+                            return { status: r.status, data: data };
+                        }).catch(function () {
+                            return { status: r.status, data: null };
+                        });
+                    })
+                    .then(function (res) {
+                        var data = res.data;
                         if (!data || !data.ok) {
-                            if (btn) { btn.disabled = false; btn.textContent = 'Unblock'; }
-                            window.alert('Unblock failed' + (data && data.error ? (': ' + data.error) : ''));
+                            var err = (data && data.error) ? String(data.error) : ('HTTP ' + res.status);
+                            if (res.status === 419) { err = 'CSRF expired — reload page'; }
+                            showUnblockError(btn, err.length > 28 ? 'Failed — retry' : err);
                             return;
                         }
                         var row = body.querySelector('tr[data-user="' + user.replace(/"/g, '') + '"]');
@@ -2869,17 +2908,33 @@
                         refresh();
                     })
                     .catch(function () {
-                        if (btn) { btn.disabled = false; btn.textContent = 'Unblock'; }
-                        window.alert('Unblock failed');
+                        showUnblockError(btn, 'Network error');
                     });
             }
+            // Two-click confirm — never window.confirm (browsers that block dialogs make it always false).
             body.addEventListener('click', function (ev) {
                 var btn = ev.target && ev.target.closest ? ev.target.closest('[data-asr-unblock]') : null;
-                if (!btn) { return; }
+                if (!btn || btn.disabled) { return; }
                 var user = btn.getAttribute('data-asr-unblock') || '';
                 if (!user) { return; }
-                if (!window.confirm('Unblock ' + user + ' now? Cool-down and firewall DENY will be cleared.')) { return; }
-                doUnblock(user, btn);
+                if (btn.getAttribute('data-asr-armed') === '1') {
+                    btn.removeAttribute('data-asr-armed');
+                    doUnblock(user, btn);
+                    return;
+                }
+                if (!btn.getAttribute('data-asr-orig')) {
+                    btn.setAttribute('data-asr-orig', (btn.textContent || 'Unblock').trim());
+                }
+                btn.setAttribute('data-asr-armed', '1');
+                btn.classList.add('btn-warning');
+                btn.textContent = 'Click again to unblock';
+                btn.title = 'Click again to clear cool-down + firewall DENY for ' + user;
+                window.setTimeout(function () {
+                    if (btn.getAttribute('data-asr-armed') === '1') {
+                        resetUnblockBtn(btn);
+                        btn.removeAttribute('title');
+                    }
+                }, 8000);
             });
             // Stamp ends-at for server-rendered rows using client clock.
             body.querySelectorAll('tr[data-remain-sec]').forEach(ensureEndsAt);
