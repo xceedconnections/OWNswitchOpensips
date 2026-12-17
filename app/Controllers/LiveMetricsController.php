@@ -108,6 +108,35 @@ final class LiveMetricsController extends BaseController
         $st->execute($params);
         $rows = $st->fetchAll(\PDO::FETCH_ASSOC) ?: [];
         $items = (new SipPresenceService())->forAccounts($rows);
+        // ASR cool-down firewall DENY → do not show stale/failing latency (OPTIONS can't reach).
+        try {
+            $asrMap = (new \Ownswitch\Services\Dial\AsrCooldownService($this->db()))->activeBlocksByUsername();
+            foreach ($items as &$it) {
+                $u = strtolower(trim((string) ($it['username'] ?? '')));
+                $block = ($u !== '' && isset($asrMap[$u])) ? $asrMap[$u] : null;
+                if ($block === null || empty($block['fw_applied'])) {
+                    continue;
+                }
+                $bip = trim((string) ($block['blocked_ip'] ?? ''));
+                $it['ms'] = null;
+                $it['asr_fw_blocked'] = true;
+                $it['state'] = 'ASR blocked';
+                $peers = is_array($it['peers'] ?? null) ? $it['peers'] : [];
+                foreach ($peers as &$peer) {
+                    $pip = trim((string) ($peer['ip'] ?? ''));
+                    if ($bip === '' || $pip === $bip) {
+                        $peer['ms'] = null;
+                        $peer['asr_fw_blocked'] = true;
+                        $peer['state'] = 'ASR blocked';
+                    }
+                }
+                unset($peer);
+                $it['peers'] = $peers;
+            }
+            unset($it);
+        } catch (\Throwable) {
+            // presence still returns
+        }
         return Response::json([
             'ts' => time(),
             'items' => $items,

@@ -447,6 +447,7 @@ $router->group('', ['auth', 'tenant', 'features', 'csrf'], function (Router $r) 
     $r->get('/settings/system-tools/asr-cooldown', [$sysTools, 'asrCooldownRedirect'], [$STAFF]);
     $r->get('/settings/system-tools/asr-cooldown/blocks', [$sysTools, 'asrCooldownBlocks'], [$STAFF]);
     $r->post('/settings/system-tools/asr-cooldown', [$sysTools, 'saveAsrCooldown'], [$STAFF]);
+    $r->post('/settings/system-tools/asr-cooldown/unblock', [$sysTools, 'asrCooldownUnblock'], [$STAFF]);
 
     $diskClean = new DiskCleanController();
     $r->get('/settings/disk-clean', [$diskClean, 'index'], [$STAFF]);

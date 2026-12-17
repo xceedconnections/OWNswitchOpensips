@@ -144,20 +144,24 @@ $cell = static function (array $f, mixed $v): string {
         $ms = null;
         $state = '';
         $peers = [];
+        $fwBlocked = false;
         if (is_array($v)) {
             $online = !empty($v['online']);
             $ms = isset($v['ms']) && is_numeric($v['ms']) ? (int) $v['ms'] : null;
             $state = trim((string) ($v['state'] ?? ''));
             $peers = is_array($v['peers'] ?? null) ? $v['peers'] : [];
+            $fwBlocked = !empty($v['asr_fw_blocked']) || strcasecmp($state, 'ASR blocked') === 0;
         } elseif (is_string($v)) {
             $online = in_array($v, ['registered', 'online', 'Active', 'reachable', 'REGED'], true);
             $state = $online ? 'REGED' : '';
         }
-        $dot = $online
-            ? '<span class="os-presence-dot os-presence-dot--on" data-os-sip-live-dot title="' . e($state !== '' ? $state : 'Online') . '" aria-label="Online"></span>'
-            : '<span class="os-presence-dot os-presence-dot--off" data-os-sip-live-dot title="' . e($state !== '' ? $state : 'Offline') . '" aria-label="Offline"></span>';
+        $dot = $fwBlocked
+            ? '<span class="os-presence-dot os-presence-dot--off" data-os-sip-live-dot title="ASR cool-down firewall DENY" aria-label="Blocked"></span>'
+            : ($online
+                ? '<span class="os-presence-dot os-presence-dot--on" data-os-sip-live-dot title="' . e($state !== '' ? $state : 'Online') . '" aria-label="Online"></span>'
+                : '<span class="os-presence-dot os-presence-dot--off" data-os-sip-live-dot title="' . e($state !== '' ? $state : 'Offline') . '" aria-label="Offline"></span>');
         $hint = '';
-        if (count($peers) > 1) {
+        if (!$fwBlocked && count($peers) > 1) {
             $lines = [];
             foreach ($peers as $p) {
                 if (!is_array($p)) {
@@ -178,6 +182,9 @@ $cell = static function (array $f, mixed $v): string {
                 $hint = '<span class="os-live-hint" data-os-sip-live-hint tabindex="0" title="All peer IPs"><span class="os-live-hint-badge">+' . e((string) count($lines)) . '</span><span class="os-live-hint-box" data-os-sip-live-hint-box>' . implode('', $lines) . '</span></span>';
             }
         }
+        if ($fwBlocked) {
+            return '<span class="os-presence" data-os-sip-live-cell>' . $dot . ' <span class="small text-danger" data-os-sip-live-ms title="SIP IP blocked by ASR cool-down">blocked</span></span>';
+        }
         if ($online && $ms !== null && $ms > 0) {
             $cls = $ms < 80 ? 'success' : ($ms < 200 ? 'warning' : 'danger');
             return '<span class="os-presence" data-os-sip-live-cell>' . $dot . ' <span class="os-mono text-' . $cls . '" data-os-sip-live-ms>' . e((string) $ms) . ' ms</span>' . $hint . '</span>';
@@ -193,6 +200,10 @@ $cell = static function (array $f, mixed $v): string {
             $online = !empty($v['online']);
             $ms = isset($v['ms']) && is_numeric($v['ms']) ? (int) $v['ms'] : null;
             $state = trim((string) ($v['state'] ?? ''));
+            $fwBlocked = !empty($v['asr_fw_blocked']) || strcasecmp($state, 'ASR blocked') === 0;
+            if ($fwBlocked) {
+                return '<span class="os-presence"><span class="os-presence-dot os-presence-dot--off" title="ASR cool-down firewall DENY"></span> <span class="small text-danger">blocked</span></span>';
+            }
             $dot = $online
                 ? '<span class="os-presence-dot os-presence-dot--on" title="' . e($state !== '' ? $state : 'Online') . '"></span>'
                 : '<span class="os-presence-dot os-presence-dot--off" title="' . e($state !== '' ? $state : 'Offline') . '"></span>';

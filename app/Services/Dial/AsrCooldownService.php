@@ -79,6 +79,44 @@ final class AsrCooldownService
     }
 
     /**
+     * Instantly clear one cool-down (DB + firewall DENY). Admin unblock.
+     *
+     * @return array{ok:bool,unblocked_fw:bool,detail:string}
+     */
+    public function clearBlock(string $username): array
+    {
+        $user = strtolower(trim($username));
+        if ($user === '' || !preg_match('/^[a-z0-9_.\-]+$/', $user)) {
+            return ['ok' => false, 'unblocked_fw' => false, 'detail' => 'invalid username'];
+        }
+        $this->ensureBlocksTable();
+        $ip = '';
+        try {
+            $st = $this->pdo->prepare(
+                'SELECT blocked_ip FROM asr_cooldown_blocks WHERE username = ? LIMIT 1'
+            );
+            $st->execute([$user]);
+            $ip = trim((string) ($st->fetchColumn() ?: ''));
+        } catch (\Throwable) {
+            // continue — still try firewall + cache clear
+        }
+        DialHotCache::forget($this->blockKey($user));
+        $fw = new AsrCooldownFirewallService();
+        $res = $fw->unblock($user);
+        if ($ip !== '' && filter_var($ip, FILTER_VALIDATE_IP)) {
+            if (!$this->otherActiveShareIp($ip, $user, time())) {
+                $fw->unblockIp($ip);
+            }
+        }
+        $this->clearBlockRow($user);
+        return [
+            'ok' => true,
+            'unblocked_fw' => !empty($res['ok']),
+            'detail' => (string) ($res['detail'] ?? ''),
+        ];
+    }
+
+    /**
      * Clear every active cool-down and remove firewall DENYs.
      *
      * @return array{cleared:int,unblocked_fw:int}
@@ -100,11 +138,13 @@ final class AsrCooldownService
                     continue;
                 }
                 DialHotCache::forget($this->blockKey($user));
-                if ((int) ($row['fw_applied'] ?? 0) === 1) {
-                    $res = $fw->unblock($user);
-                    if ($res['ok']) {
-                        $unblockedFw++;
-                    }
+                $ip = trim((string) ($row['blocked_ip'] ?? ''));
+                $res = $fw->unblock($user);
+                if ($res['ok']) {
+                    $unblockedFw++;
+                }
+                if ($ip !== '' && filter_var($ip, FILTER_VALIDATE_IP)) {
+                    $fw->unblockIp($ip);
                 }
                 $this->clearBlockRow($user);
                 $cleared++;

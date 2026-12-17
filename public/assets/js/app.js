@@ -942,11 +942,21 @@
         var writeSnooze = function (map) {
             try { window.localStorage.setItem(storeKey, JSON.stringify(map)); } catch (e) { /* ignore */ }
         };
-        // Live countdowns on ASR cool-down attention cards (server remaining_sec, not wall clock).
+        // Live countdowns on ASR cool-down attention cards (client stamp; avoids server/browser clock skew).
         if (!window.__osAttnRemainTick) {
+            Array.prototype.forEach.call(document.querySelectorAll('[data-os-attn-remain]'), function (el) {
+                if (!el.getAttribute('data-remain-at-client')) {
+                    el.setAttribute('data-remain-at', String(Date.now()));
+                    el.setAttribute('data-remain-at-client', '1');
+                }
+            });
             window.__osAttnRemainTick = setInterval(function () {
                 var now = Date.now();
                 Array.prototype.forEach.call(document.querySelectorAll('[data-os-attn-remain]'), function (el) {
+                    if (!el.getAttribute('data-remain-at-client')) {
+                        el.setAttribute('data-remain-at', String(now));
+                        el.setAttribute('data-remain-at-client', '1');
+                    }
                     var base = parseInt(el.getAttribute('data-remain-sec') || '0', 10) || 0;
                     var at = parseInt(el.getAttribute('data-remain-at') || String(now), 10) || now;
                     var rem = Math.max(0, base - Math.floor((now - at) / 1000));
@@ -1183,26 +1193,35 @@
             var online = !!item.online;
             var ms = (item.ms != null && Number(item.ms) > 0) ? Number(item.ms) : null;
             var state = String(item.state || (online ? 'IP AUTH' : 'offline'));
+            var fwBlocked = !!item.asr_fw_blocked || String(state).toLowerCase() === 'asr blocked';
             var peers = Array.isArray(item.peers) ? item.peers : [];
             var dot = cell.querySelector('[data-os-sip-live-dot]');
             var label = cell.querySelector('[data-os-sip-live-ms]') || cell;
             if (dot) {
-                dot.classList.toggle('os-presence-dot--on', online);
-                dot.classList.toggle('os-presence-dot--off', !online);
-                dot.setAttribute('title', state);
-                dot.setAttribute('aria-label', online ? 'Online' : 'Offline');
+                dot.classList.toggle('os-presence-dot--on', online && !fwBlocked);
+                dot.classList.toggle('os-presence-dot--off', !online || fwBlocked);
+                dot.setAttribute('title', fwBlocked ? 'ASR cool-down firewall DENY' : state);
+                dot.setAttribute('aria-label', fwBlocked ? 'Blocked' : (online ? 'Online' : 'Offline'));
             }
-            if (online && ms != null) {
+            if (fwBlocked) {
+                label.className = 'small text-danger';
+                label.setAttribute('data-os-sip-live-ms', '');
+                label.setAttribute('title', 'SIP IP blocked by ASR cool-down');
+                label.textContent = 'blocked';
+            } else if (online && ms != null) {
                 label.className = 'os-mono ' + msClass(ms);
                 label.setAttribute('data-os-sip-live-ms', '');
+                label.removeAttribute('title');
                 label.textContent = ms + ' ms';
             } else if (online) {
                 label.className = 'small text-muted';
                 label.setAttribute('data-os-sip-live-ms', '');
+                label.removeAttribute('title');
                 label.textContent = state || 'IP AUTH';
             } else {
                 label.className = 'small text-muted';
                 label.setAttribute('data-os-sip-live-ms', '');
+                label.removeAttribute('title');
                 label.textContent = 'offline';
             }
             var hint = cell.querySelector('[data-os-sip-live-hint]');
@@ -1241,17 +1260,20 @@
             var online = !!peer.online;
             var ms = (peer.ms != null && Number(peer.ms) > 0) ? Number(peer.ms) : null;
             var state = String(peer.state || (online ? 'IP AUTH' : 'offline'));
+            var fwBlocked = !!peer.asr_fw_blocked || String(state).toLowerCase() === 'asr blocked';
             card.classList.remove('os-ip-latency-card--ok', 'os-ip-latency-card--warn', 'os-ip-latency-card--bad', 'os-ip-latency-card--off');
-            card.classList.add(peerCardClass(online, ms));
+            card.classList.add(fwBlocked ? 'os-ip-latency-card--off' : peerCardClass(online, ms));
             var dot = card.querySelector('[data-os-sip-live-dot]');
             var label = card.querySelector('[data-os-sip-live-ms]');
             if (dot) {
-                dot.classList.toggle('os-presence-dot--on', online);
-                dot.classList.toggle('os-presence-dot--off', !online);
-                dot.setAttribute('title', state);
+                dot.classList.toggle('os-presence-dot--on', online && !fwBlocked);
+                dot.classList.toggle('os-presence-dot--off', !online || fwBlocked);
+                dot.setAttribute('title', fwBlocked ? 'ASR cool-down firewall DENY' : state);
             }
             if (!label) { return; }
-            if (online && ms != null) {
+            if (fwBlocked) {
+                label.innerHTML = '<span class="text-danger">blocked</span>';
+            } else if (online && ms != null) {
                 label.innerHTML = '<span class="os-mono">' + ms + ' ms</span>';
             } else if (online) {
                 label.innerHTML = '<span class="text-muted">' + (state || 'IP AUTH') + '</span>';

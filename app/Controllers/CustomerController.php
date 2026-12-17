@@ -267,7 +267,14 @@ final class CustomerController extends CrudController
             $asrMap = (new \Ownswitch\Services\Dial\AsrCooldownService($pdo))->activeBlocksByUsername();
             foreach ($sipUsers as &$su) {
                 $u = strtolower(trim((string) ($su['username'] ?? '')));
-                $su['_asr_cooldown'] = ($u !== '' && isset($asrMap[$u])) ? $asrMap[$u] : null;
+                $block = ($u !== '' && isset($asrMap[$u])) ? $asrMap[$u] : null;
+                $su['_asr_cooldown'] = $block;
+                // Firewall DENY → hide latency (probes cannot reach the blocked IP path).
+                if ($block !== null && !empty($block['fw_applied']) && is_array($su['_presence'] ?? null)) {
+                    $su['_presence']['ms'] = null;
+                    $su['_presence']['state'] = 'ASR blocked';
+                    $su['_presence']['asr_fw_blocked'] = true;
+                }
             }
             unset($su);
         } catch (\Throwable $e) {

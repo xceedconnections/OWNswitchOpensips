@@ -89,6 +89,7 @@ final class FirewallController extends BaseController
             'query' => $query,
             'allowList' => $svc->allowList(),
             'asrCooldownBlocks' => $asrBlocks,
+            'asrUnblockUrl' => url('/settings/system-tools/asr-cooldown/unblock'),
             'result' => [
                 'rows' => $slice,
                 'total' => $total,

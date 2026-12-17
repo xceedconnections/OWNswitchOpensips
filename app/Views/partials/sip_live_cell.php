@@ -8,12 +8,15 @@ $presence = is_array($presence ?? null) ? $presence : [];
 $online = !empty($presence['online']);
 $ms = isset($presence['ms']) && is_numeric($presence['ms']) ? (int) $presence['ms'] : null;
 $state = trim((string) ($presence['state'] ?? ''));
+$fwBlocked = !empty($presence['asr_fw_blocked']) || strcasecmp($state, 'ASR blocked') === 0;
 $peers = is_array($presence['peers'] ?? null) ? $presence['peers'] : [];
-$dot = $online
-    ? '<span class="os-presence-dot os-presence-dot--on" data-os-sip-live-dot title="' . e($state !== '' ? $state : 'Online') . '" aria-label="Online"></span>'
-    : '<span class="os-presence-dot os-presence-dot--off" data-os-sip-live-dot title="' . e($state !== '' ? $state : 'Offline') . '" aria-label="Offline"></span>';
+$dot = $fwBlocked
+    ? '<span class="os-presence-dot os-presence-dot--off" data-os-sip-live-dot title="ASR cool-down firewall DENY" aria-label="Blocked"></span>'
+    : ($online
+        ? '<span class="os-presence-dot os-presence-dot--on" data-os-sip-live-dot title="' . e($state !== '' ? $state : 'Online') . '" aria-label="Online"></span>'
+        : '<span class="os-presence-dot os-presence-dot--off" data-os-sip-live-dot title="' . e($state !== '' ? $state : 'Offline') . '" aria-label="Offline"></span>');
 $hint = '';
-if (count($peers) > 1) {
+if (!$fwBlocked && count($peers) > 1) {
     $lines = [];
     foreach ($peers as $p) {
         if (!is_array($p)) {
@@ -34,7 +37,9 @@ if (count($peers) > 1) {
         $hint = '<span class="os-live-hint" data-os-sip-live-hint tabindex="0" title="All peer IPs"><span class="os-live-hint-badge">+' . e((string) count($lines)) . '</span><span class="os-live-hint-box" data-os-sip-live-hint-box>' . implode('', $lines) . '</span></span>';
     }
 }
-if ($online && $ms !== null && $ms > 0) {
+if ($fwBlocked) {
+    echo '<span class="os-presence" data-os-sip-live-cell>' . $dot . ' <span class="small text-danger" data-os-sip-live-ms title="SIP IP blocked by ASR cool-down">blocked</span></span>';
+} elseif ($online && $ms !== null && $ms > 0) {
     $cls = $ms < 80 ? 'success' : ($ms < 200 ? 'warning' : 'danger');
     echo '<span class="os-presence" data-os-sip-live-cell>' . $dot . ' <span class="os-mono text-' . $cls . '" data-os-sip-live-ms>' . e((string) $ms) . ' ms</span>' . $hint . '</span>';
 } elseif ($online) {

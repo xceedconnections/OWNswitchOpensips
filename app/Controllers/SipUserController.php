@@ -580,6 +580,30 @@ final class SipUserController extends CrudController
             ];
         }
         unset($row);
+        // Hide latency while ASR cool-down firewall DENY is active for that SIP user.
+        try {
+            $asrMap = (new \Ownswitch\Services\Dial\AsrCooldownService($this->db()))->activeBlocksByUsername();
+            foreach ($rows as &$row) {
+                $u = strtolower(trim((string) ($row['username'] ?? '')));
+                $block = ($u !== '' && isset($asrMap[$u])) ? $asrMap[$u] : null;
+                if ($block === null || empty($block['fw_applied'])) {
+                    continue;
+                }
+                if (is_array($row['presence'] ?? null)) {
+                    $row['presence']['ms'] = null;
+                    $row['presence']['state'] = 'ASR blocked';
+                    $row['presence']['asr_fw_blocked'] = true;
+                }
+                if (is_array($row['latency_ms'] ?? null)) {
+                    $row['latency_ms']['ms'] = null;
+                    $row['latency_ms']['state'] = 'ASR blocked';
+                    $row['latency_ms']['asr_fw_blocked'] = true;
+                }
+            }
+            unset($row);
+        } catch (\Throwable) {
+            // ignore
+        }
         return $rows;
     }
 

@@ -121,6 +121,7 @@ final class SystemToolsController extends BaseController
             'asrBlocked' => $asrBlocked,
             'asrCooldownSaved' => (string) $r->query('asr', '') === '1',
             'asrBlocksUrl' => url('/settings/system-tools/asr-cooldown/blocks'),
+            'asrUnblockUrl' => url('/settings/system-tools/asr-cooldown/unblock'),
         ]);
     }
 
@@ -151,7 +152,8 @@ final class SystemToolsController extends BaseController
     {
         $features = new FeatureVisibilityService($this->db());
         $user = $this->user($r);
-        if (!in_array('asr-cooldown', $features->allowedSystemToolsTabs($user), true)) {
+        $tabs = $features->allowedSystemToolsTabs($user);
+        if (!in_array('asr-cooldown', $tabs, true) && !in_array('firewall', $tabs, true)) {
             return Response::json(['ok' => false, 'error' => 'forbidden'], 403);
         }
         $svc = new \Ownswitch\Services\Dial\AsrCooldownService($this->db());
@@ -204,6 +206,53 @@ final class SystemToolsController extends BaseController
         $svc->saveConfig($posted, isset($user['id']) ? (int) $user['id'] : null);
         $this->audit($r, 'asr_cooldown_settings_update', 'system_settings', 0, null, $svc->config());
         return $this->redirect($r, '/settings/system-tools?tab=asr-cooldown&asr=1', 'ASR Cool-down settings saved.');
+    }
+
+    /** POST /settings/system-tools/asr-cooldown/unblock — instant admin unblock (JSON or redirect). */
+    public function asrCooldownUnblock(Request $r, array $p = []): Response
+    {
+        $features = new FeatureVisibilityService($this->db());
+        $user = $this->user($r);
+        $wantJson = str_contains(strtolower((string) ($r->header('Accept') ?? '')), 'application/json')
+            || strtolower((string) $r->input('ajax', '')) === '1';
+        if (!in_array('asr-cooldown', $features->allowedSystemToolsTabs($user), true)
+            && !in_array('firewall', $features->allowedSystemToolsTabs($user), true)) {
+            if ($wantJson) {
+                return Response::json(['ok' => false, 'error' => 'forbidden'], 403);
+            }
+            return $this->forbidden('403 Forbidden — ASR Cool-down / Firewall are disabled for your account.');
+        }
+        $sipUser = strtolower(trim((string) $r->input('username', '')));
+        if ($sipUser === '') {
+            if ($wantJson) {
+                return Response::json(['ok' => false, 'error' => 'username required'], 422);
+            }
+            return $this->redirect($r, '/settings/system-tools?tab=asr-cooldown', 'SIP username required.');
+        }
+        $svc = new \Ownswitch\Services\Dial\AsrCooldownService($this->db());
+        $res = $svc->clearBlock($sipUser);
+        $this->audit($r, 'asr_cooldown_unblock', 'sip_account', 0, null, [
+            'username' => $sipUser,
+            'unblocked_fw' => !empty($res['unblocked_fw']),
+            'detail' => (string) ($res['detail'] ?? ''),
+        ]);
+        if ($wantJson) {
+            return Response::json([
+                'ok' => !empty($res['ok']),
+                'username' => $sipUser,
+                'unblocked_fw' => !empty($res['unblocked_fw']),
+                'detail' => (string) ($res['detail'] ?? ''),
+            ]);
+        }
+        $tab = strtolower(trim((string) $r->input('return_tab', 'asr-cooldown')));
+        if (!in_array($tab, ['asr-cooldown', 'firewall'], true)) {
+            $tab = 'asr-cooldown';
+        }
+        return $this->redirect(
+            $r,
+            '/settings/system-tools?tab=' . $tab . '&unblocked=1',
+            'Unblocked ' . $sipUser . ' (cool-down + firewall).'
+        );
     }
 
     public function adminSipCreate(Request $r, array $p = []): Response
