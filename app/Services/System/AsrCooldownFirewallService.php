@@ -47,6 +47,12 @@ final class AsrCooldownFirewallService
         return $this->run(['unblock-ip', $ip]);
     }
 
+    /** Re-insert DROP rules from helper state (e.g. after ufw reload). */
+    public function reapply(): array
+    {
+        return $this->run(['reapply']);
+    }
+
     /**
      * @param list<string> $args
      * @return array{ok:bool,detail:string}

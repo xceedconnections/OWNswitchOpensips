@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
-# Temporary SIP IP denies for ASR cool-down (drop INVITE flood before OpenSIPS).
+# Temporary SIP IP DROP for ASR cool-down (before UFW chains → OpenSIPS never sees INVITEs).
+# Uses iptables/ip6tables INSERT on INPUT (UFW "insert deny" is unreliable with peer ALLOW rules).
+#
 # Usage:
 #   ownswitch-asr-fw block <username> <ip>
 #   ownswitch-asr-fw unblock <username>
 #   ownswitch-asr-fw unblock-ip <ip>
 #   ownswitch-asr-fw list
+#   ownswitch-asr-fw reapply   # re-insert DROPs from state files (after ufw reload)
 set -euo pipefail
 
 STATE_DIR=/var/lib/ownswitch/asr-fw
@@ -26,98 +29,68 @@ safe_ip() {
 
 mkdir -p "$STATE_DIR"
 chmod 0750 "$STATE_DIR" 2>/dev/null || true
-
 state_file() { echo "$STATE_DIR/$(safe_user "$1").env"; }
 
-backend() {
-  if command -v firewall-cmd >/dev/null 2>&1 && systemctl is-active --quiet firewalld 2>/dev/null; then
-    echo firewalld
-  elif command -v ufw >/dev/null 2>&1; then
-    echo ufw
-  else
-    echo none
-  fi
+is_v6() { [[ "${1:-}" == *:* ]]; }
+
+ipt_bin() {
+  if is_v6 "$1"; then echo ip6tables; else echo iptables; fi
 }
 
-ufw_delete_comment() {
-  local comment="$1"
-  local nums n
-  mapfile -t nums < <(ufw status numbered 2>/dev/null | grep -F "$comment" | sed -n 's/^\[\s*\([0-9]\+\)\].*/\1/p' | sort -rn || true)
-  for n in "${nums[@]:-}"; do
-    [[ -n "$n" ]] || continue
-    yes | ufw delete "$n" >/dev/null 2>&1 || true
+# Remove any existing DROP rules for this comment (idempotent).
+ipt_delete_comment() {
+  local comment="$1" bin="${2:-iptables}"
+  local spec
+  while true; do
+    spec="$("$bin" -S INPUT 2>/dev/null | grep -F "comment \"${comment}\"" | head -1 || true)"
+    [[ -n "$spec" ]] || break
+    # shellcheck disable=SC2086
+    eval "$bin -D ${spec#-A }" >/dev/null 2>&1 || break
   done
 }
 
-fw_drop_rule() {
-  local ip="$1" port="$2" proto="$3"
-  local rule fam
-  if [[ "$ip" == *:* ]]; then fam=ipv6; else fam=ipv4; fi
-  rule="rule family=\"${fam}\" source address=\"${ip}\" port port=\"${port}\" protocol=\"${proto}\" drop"
-  firewall-cmd --permanent --remove-rich-rule="${rule}" >/dev/null 2>&1 || true
-}
-
-fw_add_drop() {
-  local ip="$1" port="$2" proto="$3"
-  local rule fam
-  if [[ "$ip" == *:* ]]; then fam=ipv6; else fam=ipv4; fi
-  rule="rule family=\"${fam}\" source address=\"${ip}\" port port=\"${port}\" protocol=\"${proto}\" drop"
-  firewall-cmd --permanent --add-rich-rule="${rule}" >/dev/null 2>&1 || true
-}
-
-block_ufw() {
+ipt_add_drop() {
   local user="$1" ip="$2"
   local comment="ownswitch-asr:${user}"
-  ufw_delete_comment "$comment"
-  # Insert at top so DENY wins over peer/world ALLOW.
-  ufw insert 1 deny from "$ip" to any port "$SIP_LISTEN" proto udp comment "$comment" >/dev/null
-  ufw insert 1 deny from "$ip" to any port "$SIP_LISTEN" proto tcp comment "$comment" >/dev/null
+  local bin proto
+  bin="$(ipt_bin "$ip")"
+  ipt_delete_comment "$comment" "$bin"
+  for proto in udp tcp; do
+    "$bin" -I INPUT 1 -s "$ip" -p "$proto" --dport "$SIP_LISTEN" \
+      -m comment --comment "$comment" -j DROP
+  done
 }
 
-unblock_ufw_user() {
-  local user="$1"
-  ufw_delete_comment "ownswitch-asr:${user}"
-}
-
-block_fw() {
-  local user="$1" ip="$2"
-  fw_drop_rule "$ip" "$SIP_LISTEN" udp
-  fw_drop_rule "$ip" "$SIP_LISTEN" tcp
-  fw_add_drop "$ip" "$SIP_LISTEN" udp
-  fw_add_drop "$ip" "$SIP_LISTEN" tcp
-  firewall-cmd --reload >/dev/null 2>&1 || true
-}
-
-unblock_fw_ip() {
-  local ip="$1"
-  fw_drop_rule "$ip" "$SIP_LISTEN" udp
-  fw_drop_rule "$ip" "$SIP_LISTEN" tcp
-  firewall-cmd --reload >/dev/null 2>&1 || true
+ipt_remove_user() {
+  local user="$1" ip="${2:-}"
+  local comment="ownswitch-asr:${user}"
+  ipt_delete_comment "$comment" iptables
+  ipt_delete_comment "$comment" ip6tables
+  if [[ -n "$ip" ]]; then
+    local bin
+    bin="$(ipt_bin "$ip")"
+    "$bin" -D INPUT -s "$ip" -p udp --dport "$SIP_LISTEN" -m comment --comment "$comment" -j DROP >/dev/null 2>&1 || true
+    "$bin" -D INPUT -s "$ip" -p tcp --dport "$SIP_LISTEN" -m comment --comment "$comment" -j DROP >/dev/null 2>&1 || true
+  fi
 }
 
 cmd_block() {
-  local user ip be
+  local user ip
   user="$(safe_user "${1:-}")"
   ip="$(safe_ip "${2:-}")"
-  be="$(backend)"
-  case "$be" in
-    ufw) block_ufw "$user" "$ip" ;;
-    firewalld) block_fw "$user" "$ip" ;;
-    *) die "no firewall backend" ;;
-  esac
+  ipt_add_drop "$user" "$ip"
   cat >"$(state_file "$user")" <<EOF
 USER=${user}
 IP=${ip}
 PORT=${SIP_LISTEN}
 EOF
   chmod 0640 "$(state_file "$user")" 2>/dev/null || true
-  echo "OK blocked user=${user} ip=${ip} backend=${be}"
+  echo "OK blocked user=${user} ip=${ip} backend=iptables"
 }
 
 cmd_unblock() {
-  local user ip be f
+  local user ip f
   user="$(safe_user "${1:-}")"
-  be="$(backend)"
   f="$(state_file "$user")"
   ip=""
   if [[ -f "$f" ]]; then
@@ -125,45 +98,33 @@ cmd_unblock() {
     source "$f"
     ip="${IP:-}"
   fi
-  case "$be" in
-    ufw) unblock_ufw_user "$user" ;;
-    firewalld)
-      if [[ -n "${ip:-}" ]]; then unblock_fw_ip "$ip"; fi
-      ;;
-    *) die "no firewall backend" ;;
-  esac
+  ipt_remove_user "$user" "$ip"
   rm -f "$f" 2>/dev/null || true
-  echo "OK unblocked user=${user} ip=${ip:-} backend=${be}"
+  echo "OK unblocked user=${user} ip=${ip:-} backend=iptables"
 }
 
 cmd_unblock_ip() {
-  local ip be
+  local ip f user
   ip="$(safe_ip "${1:-}")"
-  be="$(backend)"
-  case "$be" in
-    ufw)
-      # Remove any asr comments that match this IP in the rule line.
-      local nums n
-      mapfile -t nums < <(ufw status numbered 2>/dev/null | grep -F "$ip" | grep -F 'ownswitch-asr:' | sed -n 's/^\[\s*\([0-9]\+\)\].*/\1/p' | sort -rn || true)
-      for n in "${nums[@]:-}"; do
-        [[ -n "$n" ]] || continue
-        yes | ufw delete "$n" >/dev/null 2>&1 || true
-      done
-      ;;
-    firewalld) unblock_fw_ip "$ip" ;;
-    *) die "no firewall backend" ;;
-  esac
-  # Clear state files pointing at this IP.
-  local f
   for f in "$STATE_DIR"/*.env; do
     [[ -f "$f" ]] || continue
     # shellcheck disable=SC1090
     source "$f"
     if [[ "${IP:-}" == "$ip" ]]; then
-      rm -f "$f" 2>/dev/null || true
+      user="${USER:-}"
+      if [[ -n "$user" ]]; then
+        ipt_remove_user "$user" "$ip"
+        rm -f "$f" 2>/dev/null || true
+      fi
     fi
   done
-  echo "OK unblocked ip=${ip} backend=${be}"
+  # Also sweep any leftover comments mentioning this IP (best-effort).
+  local line
+  while read -r line; do
+    [[ -n "$line" ]] || continue
+    eval "iptables -D ${line#-A }" >/dev/null 2>&1 || true
+  done < <(iptables -S INPUT 2>/dev/null | grep -F "$ip" | grep -F 'ownswitch-asr:' || true)
+  echo "OK unblocked ip=${ip} backend=iptables"
 }
 
 cmd_list() {
@@ -174,7 +135,22 @@ cmd_list() {
     source "$f"
     echo "user=${USER:-} ip=${IP:-} port=${PORT:-$SIP_LISTEN}"
   done
-  echo "OK backend=$(backend)"
+  echo "OK backend=iptables"
+}
+
+cmd_reapply() {
+  local f user ip
+  for f in "$STATE_DIR"/*.env; do
+    [[ -f "$f" ]] || continue
+    # shellcheck disable=SC1090
+    source "$f"
+    user="${USER:-}"
+    ip="${IP:-}"
+    [[ -n "$user" && -n "$ip" ]] || continue
+    ipt_add_drop "$user" "$ip"
+    echo "reapplied user=${user} ip=${ip}"
+  done
+  echo "OK reapply done"
 }
 
 case "${1:-}" in
@@ -182,8 +158,9 @@ case "${1:-}" in
   unblock) shift; cmd_unblock "${1:-}" ;;
   unblock-ip) shift; cmd_unblock_ip "${1:-}" ;;
   list) cmd_list ;;
+  reapply) cmd_reapply ;;
   *)
-    echo "usage: ownswitch-asr-fw block|unblock|unblock-ip|list ..." >&2
+    echo "usage: ownswitch-asr-fw block|unblock|unblock-ip|list|reapply ..." >&2
     exit 2
     ;;
 esac

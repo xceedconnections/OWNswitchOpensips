@@ -199,6 +199,12 @@ final class AsrCooldownService
         } catch (\Throwable $e) {
             error_log('[ownswitch] asr_cooldown expireBlocks: ' . $e->getMessage());
         }
+        // Keep iptables DROPs present if ufw/netfilter was reloaded.
+        try {
+            (new AsrCooldownFirewallService())->reapply();
+        } catch (\Throwable) {
+            // ignore
+        }
         return ['expired' => $expired, 'unblocked_fw' => $unblockedFw];
     }
 
