@@ -238,6 +238,7 @@ final class FeatureVisibilityService
             '/settings/system-tools/admin-sip' => 'menu.settings.system_tools.admin_sip',
             '/settings/system-tools/attention' => 'menu.settings.system_tools.attention',
             '/settings/system-tools/asr-cooldown' => 'menu.settings.system_tools.asr_cooldown',
+            '/settings/system-tools/asr-cooldown/blocks' => 'menu.settings.system_tools.asr_cooldown',
             '/settings/firewall' => 'menu.settings.system_tools.firewall',
             '/settings/disk-clean' => 'menu.settings.system_tools.disk',
             '/settings/restart' => 'menu.settings.system_tools.restart',

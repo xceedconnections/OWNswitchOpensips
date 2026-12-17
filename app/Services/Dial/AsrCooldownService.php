@@ -16,6 +16,9 @@ use PDO;
  *   asr_cooldown.max_asr_pct       cool down when ASR% <= this (default 20)
  *   asr_cooldown.block_min         cool-down length minutes (default 5)
  *   asr_cooldown.single_trunk_only 1 = only when TG has exactly 1 active trunk (default 1)
+ *
+ * Active blocks are stored in asr_cooldown_blocks (and DialHotCache) so the UI can
+ * list every blocked SIP user with remaining time.
  */
 final class AsrCooldownService
 {
@@ -32,6 +35,8 @@ final class AsrCooldownService
         self::SETTING_BLOCK => '5',
         self::SETTING_SINGLE => '1',
     ];
+
+    private static bool $schemaReady = false;
 
     public function __construct(private PDO $pdo)
     {
@@ -137,30 +142,71 @@ final class AsrCooldownService
 
     public function isBlocked(string $username): bool
     {
-        $user = strtolower(trim($username));
-        if ($user === '') {
-            return false;
-        }
-        $until = DialHotCache::get($this->blockKey($user));
-        if (!is_numeric($until)) {
-            return false;
-        }
-        if ((int) $until > time()) {
-            return true;
-        }
-        DialHotCache::forget($this->blockKey($user));
-        return false;
+        return $this->remainingSeconds($username) > 0;
     }
 
     /** Seconds remaining on cool-down, or 0. */
     public function remainingSeconds(string $username): int
     {
         $user = strtolower(trim($username));
-        $until = DialHotCache::get($this->blockKey($user));
-        if (!is_numeric($until)) {
+        if ($user === '') {
             return 0;
         }
-        return max(0, (int) $until - time());
+        $until = $this->blockUntil($user);
+        if ($until === null) {
+            return 0;
+        }
+        return max(0, $until - time());
+    }
+
+    /**
+     * Active cool-downs for the System Tools panel / JSON poll.
+     *
+     * @return list<array{
+     *   username:string,
+     *   remaining_sec:int,
+     *   until_unix:int,
+     *   asr_pct:int,
+     *   attempts:int,
+     *   routing_plan_id:int,
+     *   tripped_at:?string
+     * }>
+     */
+    public function listActiveBlocks(): array
+    {
+        $this->ensureBlocksTable();
+        $now = time();
+        $out = [];
+        try {
+            $this->pdo->exec('DELETE FROM asr_cooldown_blocks WHERE until_unix <= ' . (int) $now);
+            $st = $this->pdo->query(
+                'SELECT username, until_unix, asr_pct, attempts, routing_plan_id, tripped_at
+                 FROM asr_cooldown_blocks
+                 WHERE until_unix > ' . (int) $now . '
+                 ORDER BY until_unix ASC, username ASC'
+            );
+            while ($row = $st->fetch(PDO::FETCH_ASSOC)) {
+                $user = strtolower(trim((string) ($row['username'] ?? '')));
+                $until = (int) ($row['until_unix'] ?? 0);
+                if ($user === '' || $until <= $now) {
+                    continue;
+                }
+                $rem = $until - $now;
+                DialHotCache::set($this->blockKey($user), $until, max(1, $rem));
+                $out[] = [
+                    'username' => $user,
+                    'remaining_sec' => $rem,
+                    'until_unix' => $until,
+                    'asr_pct' => (int) ($row['asr_pct'] ?? 0),
+                    'attempts' => (int) ($row['attempts'] ?? 0),
+                    'routing_plan_id' => (int) ($row['routing_plan_id'] ?? 0),
+                    'tripped_at' => isset($row['tripped_at']) ? (string) $row['tripped_at'] : null,
+                ];
+            }
+        } catch (\Throwable $e) {
+            error_log('[ownswitch] asr_cooldown listActiveBlocks: ' . $e->getMessage());
+        }
+        return $out;
     }
 
     /**
@@ -230,6 +276,7 @@ final class AsrCooldownService
         $ttl = max(60, $blockMin * 60);
         $until = time() + $ttl;
         DialHotCache::set($this->blockKey($user), $until, $ttl);
+        $this->persistBlock($user, $until, $asr, $attempts, $rplan);
         error_log(sprintf(
             '[ownswitch] ASR cool-down user=%s asr=%d%% attempts=%d rplan=%d block=%ds',
             $user,
@@ -238,6 +285,94 @@ final class AsrCooldownService
             $rplan,
             $ttl
         ));
+    }
+
+    private function blockUntil(string $user): ?int
+    {
+        $cached = DialHotCache::get($this->blockKey($user));
+        if (is_numeric($cached)) {
+            $until = (int) $cached;
+            if ($until > time()) {
+                return $until;
+            }
+            DialHotCache::forget($this->blockKey($user));
+            $this->clearBlockRow($user);
+            return null;
+        }
+
+        $this->ensureBlocksTable();
+        try {
+            $st = $this->pdo->prepare(
+                'SELECT until_unix FROM asr_cooldown_blocks WHERE username = ? LIMIT 1'
+            );
+            $st->execute([$user]);
+            $until = $st->fetchColumn();
+            if ($until === false || !is_numeric($until)) {
+                return null;
+            }
+            $until = (int) $until;
+            if ($until <= time()) {
+                $this->clearBlockRow($user);
+                return null;
+            }
+            DialHotCache::set($this->blockKey($user), $until, max(1, $until - time()));
+            return $until;
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    private function persistBlock(string $user, int $until, int $asr, int $attempts, int $rplan): void
+    {
+        $this->ensureBlocksTable();
+        try {
+            $this->pdo->prepare(
+                'INSERT INTO asr_cooldown_blocks
+                    (username, until_unix, asr_pct, attempts, routing_plan_id, tripped_at)
+                 VALUES (?,?,?,?,?,UTC_TIMESTAMP())
+                 ON DUPLICATE KEY UPDATE
+                    until_unix = VALUES(until_unix),
+                    asr_pct = VALUES(asr_pct),
+                    attempts = VALUES(attempts),
+                    routing_plan_id = VALUES(routing_plan_id),
+                    tripped_at = VALUES(tripped_at)'
+            )->execute([$user, $until, $asr, $attempts, $rplan]);
+        } catch (\Throwable $e) {
+            error_log('[ownswitch] asr_cooldown persistBlock: ' . $e->getMessage());
+        }
+    }
+
+    private function clearBlockRow(string $user): void
+    {
+        try {
+            $this->pdo->prepare('DELETE FROM asr_cooldown_blocks WHERE username = ?')->execute([$user]);
+        } catch (\Throwable) {
+            // ignore
+        }
+    }
+
+    private function ensureBlocksTable(): void
+    {
+        if (self::$schemaReady) {
+            return;
+        }
+        try {
+            $this->pdo->exec(
+                'CREATE TABLE IF NOT EXISTS asr_cooldown_blocks (
+                    username VARCHAR(64) NOT NULL,
+                    until_unix INT UNSIGNED NOT NULL,
+                    asr_pct SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+                    attempts INT UNSIGNED NOT NULL DEFAULT 0,
+                    routing_plan_id BIGINT UNSIGNED NOT NULL DEFAULT 0,
+                    tripped_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (username),
+                    KEY ix_asrcool_until (until_unix)
+                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4'
+            );
+            self::$schemaReady = true;
+        } catch (\Throwable $e) {
+            error_log('[ownswitch] asr_cooldown_blocks ensure: ' . $e->getMessage());
+        }
     }
 
     /** @return array{enabled:bool,window_min:int,max_asr_pct:int,block_min:int,single_trunk_only:bool} */

@@ -83,8 +83,11 @@ final class SystemToolsController extends BaseController
             $attentionCatalog = (new \Ownswitch\Services\Dashboard\AttentionAlertService($this->db()))->catalogWithState();
         }
         $asrCooldown = [];
+        $asrBlocked = [];
         if ($tab === 'asr-cooldown') {
-            $asrCooldown = (new \Ownswitch\Services\Dial\AsrCooldownService($this->db()))->config();
+            $asrSvc = new \Ownswitch\Services\Dial\AsrCooldownService($this->db());
+            $asrCooldown = $asrSvc->config();
+            $asrBlocked = $asrSvc->listActiveBlocks();
         }
 
         return $this->view('settings/system_tools', [
@@ -115,7 +118,9 @@ final class SystemToolsController extends BaseController
             'attentionCatalog' => $attentionCatalog,
             'attentionSaved' => (string) $r->query('attention', '') === '1',
             'asrCooldown' => $asrCooldown,
+            'asrBlocked' => $asrBlocked,
             'asrCooldownSaved' => (string) $r->query('asr', '') === '1',
+            'asrBlocksUrl' => url('/settings/system-tools/asr-cooldown/blocks'),
         ]);
     }
 
@@ -139,6 +144,50 @@ final class SystemToolsController extends BaseController
     public function asrCooldownRedirect(Request $r, array $p = []): Response
     {
         return $this->redirect($r, '/settings/system-tools?tab=asr-cooldown');
+    }
+
+    /** Live JSON list of SIP users currently in ASR cool-down. */
+    public function asrCooldownBlocks(Request $r, array $p = []): Response
+    {
+        $features = new FeatureVisibilityService($this->db());
+        $user = $this->user($r);
+        if (!in_array('asr-cooldown', $features->allowedSystemToolsTabs($user), true)) {
+            return Response::json(['ok' => false, 'error' => 'forbidden'], 403);
+        }
+        $svc = new \Ownswitch\Services\Dial\AsrCooldownService($this->db());
+        $blocks = $svc->listActiveBlocks();
+        $tzName = $this->userTimezone($r);
+        try {
+            $tz = new \DateTimeZone($tzName !== '' ? $tzName : 'UTC');
+        } catch (\Throwable) {
+            $tz = new \DateTimeZone('UTC');
+            $tzName = 'UTC';
+        }
+        $rows = [];
+        foreach ($blocks as $b) {
+            $until = (int) ($b['until_unix'] ?? 0);
+            $untilLocal = '';
+            if ($until > 0) {
+                $untilLocal = (new \DateTimeImmutable('@' . $until))->setTimezone($tz)->format('Y-m-d H:i:s T');
+            }
+            $rows[] = [
+                'username' => (string) ($b['username'] ?? ''),
+                'remaining_sec' => (int) ($b['remaining_sec'] ?? 0),
+                'until_unix' => $until,
+                'until_local' => $untilLocal,
+                'asr_pct' => (int) ($b['asr_pct'] ?? 0),
+                'attempts' => (int) ($b['attempts'] ?? 0),
+                'routing_plan_id' => (int) ($b['routing_plan_id'] ?? 0),
+                'tripped_at' => $b['tripped_at'] ?? null,
+            ];
+        }
+        return Response::json([
+            'ok' => true,
+            'enabled' => !empty($svc->config()['enabled']),
+            'server_unix' => time(),
+            'timezone' => $tzName,
+            'blocks' => $rows,
+        ]);
     }
 
     public function saveAsrCooldown(Request $r, array $p = []): Response

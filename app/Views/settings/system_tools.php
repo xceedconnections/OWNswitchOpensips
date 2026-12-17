@@ -726,12 +726,22 @@ sudo bash /opt/ownswitch-src/deploy/install-disk-clean-helper.sh</pre>
         $acAsr = (int) ($asrCooldown['max_asr_pct'] ?? 20);
         $acBlock = (int) ($asrCooldown['block_min'] ?? 5);
         $acSingle = !isset($asrCooldown['single_trunk_only']) || !empty($asrCooldown['single_trunk_only']);
+        $asrBlocked = is_array($asrBlocked ?? null) ? $asrBlocked : [];
+        $asrBlocksUrl = (string) ($asrBlocksUrl ?? url('/settings/system-tools/asr-cooldown/blocks'));
+        $viewerTz = (string) ($viewerTimezone ?? 'UTC');
+        try {
+            $tzObj = new DateTimeZone($viewerTz !== '' ? $viewerTz : 'UTC');
+        } catch (Throwable) {
+            $tzObj = new DateTimeZone('UTC');
+            $viewerTz = 'UTC';
+        }
     ?>
     <div class="os-panel p-3 p-md-4">
         <h2 class="h5 mb-1">ASR Cool-down</h2>
         <p class="text-muted small mb-3">
-            In the lookback window, if a SIP user’s ASR is at or below the max, Ownswitch rejects new INVITEs
-            for the cool-down duration (no ACC flood). After that, traffic is accepted again and re-checked.
+            Per SIP user: in the lookback window, if that user’s ASR is at or below the max, Ownswitch rejects
+            only that user’s new INVITEs for the cool-down duration (no ACC / no CDR). Other SIP users keep dialing.
+            After the timer ends, that user is accepted again and re-checked.
             Optional: only when the trunk group has exactly one trunk (no failover).
         </p>
         <form method="post" action="<?= e(url('/settings/system-tools/asr-cooldown')) ?>" class="row g-3">
@@ -777,4 +787,127 @@ sudo bash /opt/ownswitch-src/deploy/install-disk-clean-helper.sh</pre>
             </div>
         </form>
     </div>
+
+    <div class="os-panel p-3 p-md-4 mt-3" id="asr-blocked-panel"
+         data-blocks-url="<?= e($asrBlocksUrl) ?>"
+         data-tz="<?= e($viewerTz) ?>">
+        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+            <div>
+                <h2 class="h5 mb-0">Blocked SIP users</h2>
+                <p class="text-muted small mb-0">Live timers — only users currently in cool-down. Auto-refreshes every 5s.</p>
+            </div>
+            <span class="badge text-bg-secondary" id="asr-blocked-count"><?= count($asrBlocked) ?> blocked</span>
+        </div>
+        <div class="table-responsive">
+            <table class="table table-sm align-middle mb-0" id="asr-blocked-table">
+                <thead>
+                <tr>
+                    <th>SIP user</th>
+                    <th>ASR when tripped</th>
+                    <th>Attempts</th>
+                    <th>Time left</th>
+                    <th>Allows again at</th>
+                </tr>
+                </thead>
+                <tbody id="asr-blocked-body">
+                <?php if ($asrBlocked === []): ?>
+                    <tr class="asr-empty"><td colspan="5" class="text-muted small">No SIP users are in cool-down right now.</td></tr>
+                <?php else: ?>
+                    <?php foreach ($asrBlocked as $b): ?>
+                        <?php
+                            $u = (string) ($b['username'] ?? '');
+                            $rem = (int) ($b['remaining_sec'] ?? 0);
+                            $until = (int) ($b['until_unix'] ?? 0);
+                            $untilLocal = '';
+                            if ($until > 0) {
+                                $untilLocal = (new DateTimeImmutable('@' . $until))->setTimezone($tzObj)->format('Y-m-d H:i:s T');
+                            }
+                        ?>
+                        <tr data-user="<?= e($u) ?>" data-until="<?= e((string) $until) ?>">
+                            <td><code><?= e($u) ?></code></td>
+                            <td><?= e((string) ((int) ($b['asr_pct'] ?? 0))) ?>%</td>
+                            <td><?= e((string) ((int) ($b['attempts'] ?? 0))) ?></td>
+                            <td class="asr-remain fw-semibold font-monospace"><?= e(sprintf('%02d:%02d', intdiv($rem, 60), $rem % 60)) ?></td>
+                            <td class="asr-until small text-muted"><?= e($untilLocal) ?></td>
+                        </tr>
+                    <?php endforeach; ?>
+                <?php endif; ?>
+                </tbody>
+            </table>
+        </div>
+    </div>
+    <script>
+    (function () {
+        var panel = document.getElementById('asr-blocked-panel');
+        if (!panel) return;
+        var url = panel.getAttribute('data-blocks-url') || '';
+        var body = document.getElementById('asr-blocked-body');
+        var countEl = document.getElementById('asr-blocked-count');
+        if (!url || !body) return;
+
+        function fmtRemain(sec) {
+            sec = Math.max(0, sec | 0);
+            var m = Math.floor(sec / 60);
+            var s = sec % 60;
+            return (m < 10 ? '0' : '') + m + ':' + (s < 10 ? '0' : '') + s;
+        }
+
+        function tickLocal() {
+            var now = Math.floor(Date.now() / 1000);
+            var rows = body.querySelectorAll('tr[data-until]');
+            rows.forEach(function (tr) {
+                var until = parseInt(tr.getAttribute('data-until') || '0', 10) || 0;
+                var rem = Math.max(0, until - now);
+                var cell = tr.querySelector('.asr-remain');
+                if (cell) cell.textContent = fmtRemain(rem);
+                if (rem <= 0) tr.remove();
+            });
+            if (!body.querySelector('tr[data-until]') && !body.querySelector('tr.asr-empty')) {
+                body.innerHTML = '<tr class="asr-empty"><td colspan="5" class="text-muted small">No SIP users are in cool-down right now.</td></tr>';
+            }
+            var n = body.querySelectorAll('tr[data-until]').length;
+            if (countEl) countEl.textContent = n + ' blocked';
+        }
+
+        function render(blocks) {
+            blocks = Array.isArray(blocks) ? blocks : [];
+            if (blocks.length === 0) {
+                body.innerHTML = '<tr class="asr-empty"><td colspan="5" class="text-muted small">No SIP users are in cool-down right now.</td></tr>';
+                if (countEl) countEl.textContent = '0 blocked';
+                return;
+            }
+            var html = '';
+            var now = Math.floor(Date.now() / 1000);
+            blocks.forEach(function (b) {
+                var user = String(b.username || '');
+                var until = parseInt(b.until_unix || 0, 10) || 0;
+                var rem = Math.max(0, parseInt(b.remaining_sec || 0, 10) || (until - now));
+                var untilLocal = String(b.until_local || '');
+                html += '<tr data-user="' + user.replace(/"/g, '') + '" data-until="' + until + '">'
+                    + '<td><code>' + user.replace(/</g, '&lt;') + '</code></td>'
+                    + '<td>' + (parseInt(b.asr_pct || 0, 10) || 0) + '%</td>'
+                    + '<td>' + (parseInt(b.attempts || 0, 10) || 0) + '</td>'
+                    + '<td class="asr-remain fw-semibold font-monospace">' + fmtRemain(rem) + '</td>'
+                    + '<td class="asr-until small text-muted">' + untilLocal.replace(/</g, '&lt;') + '</td>'
+                    + '</tr>';
+            });
+            body.innerHTML = html;
+            if (countEl) countEl.textContent = blocks.length + ' blocked';
+        }
+
+        function refresh() {
+            fetch(url, { credentials: 'same-origin', headers: { 'Accept': 'application/json' } })
+                .then(function (r) { return r.ok ? r.json() : null; })
+                .then(function (data) {
+                    if (!data || !data.ok) return;
+                    render(data.blocks || []);
+                })
+                .catch(function () {});
+        }
+
+        setInterval(tickLocal, 1000);
+        setInterval(refresh, 5000);
+        refresh();
+    })();
+    </script>
 <?php endif; ?>
