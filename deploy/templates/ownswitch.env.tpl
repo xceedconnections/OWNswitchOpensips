@@ -66,7 +66,8 @@ RTPENGINE_PORT=@@RTPENGINE_NG_PORT@@
 RTP_PORT_MIN=@@RTP_PORT_MIN@@
 RTP_PORT_MAX=@@RTP_PORT_MAX@@
 RECORDINGS_DIR=@@OWN_VAR@@/recordings
-RTPENGINE_SPOOL_DIR=@@RTPENGINE_SPOOL_DIR@@
+# Literal path (same as stage 70) — avoid @@placeholder@@ export misses on fresh installs
+RTPENGINE_SPOOL_DIR=/var/spool/rtpengine
 RECORDING_NOTIFY_TOKEN=@@RECORDING_NOTIFY_TOKEN@@
 
 # --- Public addressing ---

@@ -74,6 +74,23 @@ trap 'trap_err $LINENO' ERR
 
 ensure_base_layout_early() { install -d -m 0750 -o root -g root "${OWN_STATE}" "${OWN_STATE}/runs"; }
 ensure_base_layout_early
+
+# Best-effort: refresh this checkout so --from N picks up GitHub fixes (e.g. env placeholders).
+# Stages are launched as new bash processes, so updated stage scripts apply immediately.
+if [[ "${OWNSWITCH_SELF_UPDATE:-1}" != "0" && -d "${REPO_ROOT}/.git" ]]; then
+  _br="$(git -C "${REPO_ROOT}" rev-parse --abbrev-ref HEAD 2>/dev/null || echo main)"
+  [[ "${_br}" == "HEAD" ]] && _br="main"
+  log_info "Refreshing ${REPO_ROOT} from origin/${_br} (set OWNSWITCH_SELF_UPDATE=0 to skip)"
+  if git -C "${REPO_ROOT}" fetch --depth 1 origin "${_br}" 2>/dev/null; then
+    git -C "${REPO_ROOT}" reset --hard "FETCH_HEAD" >/dev/null 2>&1 \
+      || git -C "${REPO_ROOT}" reset --hard "origin/${_br}" >/dev/null 2>&1 \
+      || log_warn "git reset failed — continuing with local tree"
+    log_ok "Source at $(git -C "${REPO_ROOT}" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+  else
+    log_warn "git fetch failed (offline/auth) — continuing with local tree"
+  fi
+fi
+
 init_config
 # Fresh install: ask domain / contact email / hostname / optional admin (unless --non-interactive).
 if ! ((CREATE_ADMIN_ONLY)); then
@@ -129,6 +146,9 @@ for f in "${STAGE_FILES[@]}"; do
 done
 
 if [[ -n "$FAILED_STAGE" ]]; then
+  log_error "----- last errors from ${INSTALL_LOG} -----"
+  grep -E '\[ERROR\]|\[FAIL \]|unresolved placeholder|Command failed' "${INSTALL_LOG}" 2>/dev/null | tail -n 40 >&2 || true
+  log_error "----- end -----"
   # Still produce a report so there is something to attach to a support ticket.
   if [[ "$FAILED_STAGE" != 99_* ]]; then bash "${SELF_DIR}/stages/99_health_report.sh" || true; fi
   exit 1

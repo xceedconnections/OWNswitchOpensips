@@ -170,9 +170,6 @@ fi
 # ---------------------------------------------------------------------------
 # 1. Secrets + env file
 # ---------------------------------------------------------------------------
-export APP_KEY MYSQL_OWNSWITCH_PASSWORD MYSQL_OPENSIPS_PASSWORD MYSQL_CGRATES_RO_PASSWORD REDIS_PASSWORD \
-       RECORDING_NOTIFY_TOKEN OPENSIPS_MI_HTTP_URL RTPENGINE_SPOOL_DIR
-: "${RTPENGINE_SPOOL_DIR:=/var/spool/rtpengine}"
 APP_KEY="$(ensure_secret app_key 64)"
 MYSQL_OWNSWITCH_PASSWORD="$(get_secret mysql_ownswitch_password)"
 MYSQL_OPENSIPS_PASSWORD="$(get_secret mysql_opensips_password)"
@@ -180,6 +177,22 @@ MYSQL_CGRATES_RO_PASSWORD="$(get_secret mysql_cgrates_ro_password)"
 REDIS_PASSWORD="$(get_secret redis_password)"
 RECORDING_NOTIFY_TOKEN="$(ensure_secret recording_notify_token 40)"
 if ss -H -ltn 'sport = :8888' | grep -q .; then OPENSIPS_MI_HTTP_URL="http://127.0.0.1:8888/mi"; else OPENSIPS_MI_HTTP_URL=""; fi
+
+# Every @@VAR@@ in ownswitch.env.tpl must be exported (perl render reads ENV only).
+: "${RTPENGINE_SPOOL_DIR:=/var/spool/rtpengine}"
+export APP_KEY MYSQL_OWNSWITCH_PASSWORD MYSQL_OPENSIPS_PASSWORD MYSQL_CGRATES_RO_PASSWORD REDIS_PASSWORD \
+       RECORDING_NOTIFY_TOKEN OPENSIPS_MI_HTTP_URL RTPENGINE_SPOOL_DIR \
+       OWNSWITCH_DOMAIN OWN_OPT OWN_VAR OWN_LOG INTERNAL_HTTP_ADDR \
+       DB_OWNSWITCH DB_OPENSIPS DB_CGRATES PUBLIC_IP PRIVATE_IP SIP_PORT \
+       OPENSIPS_FIFO OPENSIPS_MI_HTTP_URL CGRATES_TENANT CGR_JSONRPC_ADDR CGR_HTTP_ADDR CGR_BIJSON_ADDR \
+       REDIS_PORTAL_DB RTPENGINE_NG_PORT RTP_PORT_MIN RTP_PORT_MAX
+_missing=()
+while IFS= read -r _v; do
+  [[ -n "${!_v+x}" ]] || _missing+=("$_v")
+done < <(grep -oE '@@[A-Za-z0-9_]+@@' "${TEMPLATE_DIR}/ownswitch.env.tpl" | tr -d '@' | sort -u)
+if ((${#_missing[@]})); then
+  die "ownswitch.env.tpl missing exports: ${_missing[*]} (pull latest deploy/ and re-run --from 90)"
+fi
 
 render_template "${TEMPLATE_DIR}/ownswitch.env.tpl" "${ENV_FILE}" 0640 root ownswitch
 env_changed="${RENDER_CHANGED}"
@@ -258,17 +271,8 @@ ln -sfn "${OWN_VAR}/storage" "$release/storage"
 install -d -m 0750 -o ownswitch -g ownswitch "${OWN_VAR}/storage/cache" "${OWN_VAR}/storage/uploads"
 
 # ---------------------------------------------------------------------------
-# 3. Migrations (before switching traffic)
-# ---------------------------------------------------------------------------
-install_migrate_helper
-if (( placeholder )); then
-  log_info "Placeholder release - migrations skipped"
-else
-  migrations_hook "$release"
-fi
-
-# ---------------------------------------------------------------------------
-# 4. Atomic switch + FPM reload (opcache validate_timestamps=0)
+# 3. Atomic switch FIRST (so a later migrate/admin failure cannot leave the
+#    nginx bootstrap "application not deployed yet" page live).
 # ---------------------------------------------------------------------------
 prev="$(readlink -f "${CURRENT}" 2>/dev/null || true)"
 if [[ "$prev" != "$(readlink -f "$release")" ]]; then
@@ -280,6 +284,7 @@ if [[ "$prev" != "$(readlink -f "$release")" ]]; then
 else
   switched=0
 fi
+rm -f "${OWN_OPT}/current/.ownswitch-placeholder" "${release}/.ownswitch-placeholder" 2>/dev/null || true
 if (( switched )) || [[ "${env_changed}" == "1" ]]; then
   systemctl reload "php${PHP_VERSION}-fpm" || systemctl restart "php${PHP_VERSION}-fpm"
 fi
@@ -290,6 +295,16 @@ mapfile -t old < <(find "${OWN_OPT}/releases" -maxdepth 1 -mindepth 1 -type d | 
 for r in "${old[@]:-}"; do
   [[ -n "$r" && "$(readlink -f "$r")" != "$live" ]] && { rm -rf "$r"; note_change "pruned old release $(basename "$r")"; }
 done
+
+# ---------------------------------------------------------------------------
+# 4. Migrations (after switch — portal code is already live)
+# ---------------------------------------------------------------------------
+install_migrate_helper
+if (( placeholder )); then
+  log_info "Placeholder release - migrations skipped"
+else
+  migrations_hook "$release"
+fi
 
 # ---------------------------------------------------------------------------
 # 5. First admin
