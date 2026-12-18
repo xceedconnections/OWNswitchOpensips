@@ -75,8 +75,10 @@ final class LedgerService
             }
             return ['id' => $id, 'duplicate' => false, 'balance_changed' => (bool) $affects];
         });
-        // Sync OpenSIPS allow_calls after top-up / spend (402 Payment Required gate)
-        if (!empty($result['balance_changed'])) {
+        // Sync OpenSIPS allow_calls after top-up / spend (402 Payment Required gate).
+        // Skip while an outer TX is still open (CDR commit batch) — caller refreshes after commit
+        // so a rollback cannot leave allow_calls based on uncommitted spend.
+        if (!empty($result['balance_changed']) && !$this->pdo->inTransaction()) {
             try {
                 \Ownswitch\Integrations\OpenSIPS\OpensipsProvisioner::fromConfig()
                     ->refreshAllowCallsForCustomer((int) $e['customer_id']);

@@ -33,6 +33,10 @@ final class CdrIngestService
     private array $trunkRoundingCache = [];
     /** @var array<int, ?array<string,mixed>> */
     private array $customerCache = [];
+    /** @var array<int, ?int> */
+    private array $trunkCarrierCache = [];
+    /** @var array<int, array{delayed_bye:mixed,delayed_bye_mcd:mixed,delayed_bye_count_buying:mixed}|null> */
+    private array $trunkDelayedByeCache = [];
 
     public function __construct(
         private PDO $pdo,
@@ -50,6 +54,25 @@ final class CdrIngestService
      * @return array{status:string,id?:int,errors?:list<string>,settlement?:string,discrepancy?:bool}
      */
     public function ingest(array $raw, string $sourceSystem = 'api'): array
+    {
+        $prepared = $this->prepareIngest($raw, $sourceSystem);
+        if (($prepared['status'] ?? '') !== 'ready') {
+            unset($prepared['plan']);
+            return $prepared;
+        }
+        /** @var array<string,mixed> $plan */
+        $plan = $prepared['plan'];
+        $out = $this->commitPlans([$plan]);
+        return $out[0] ?? ['status' => 'invalid', 'errors' => ['commit failed']];
+    }
+
+    /**
+     * Rate + build one CDR plan without writing. Same maths as before; used by single ingest and commit batches.
+     *
+     * @param array<string,mixed> $raw
+     * @return array{status:string,id?:int,errors?:list<string>,plan?:array<string,mixed>}
+     */
+    public function prepareIngest(array $raw, string $sourceSystem = 'api'): array
     {
         [$d, $errors] = $this->validate($raw);
         if ($errors) {
@@ -108,7 +131,6 @@ final class CdrIngestService
             'currency' => $customer['currency'] ?? null, 'is_demo' => 0,
         ];
 
-        $ledgerPost = null;
         $discrepancy = false;
         $callId = $d['sip_call_id'];
 
@@ -225,39 +247,153 @@ final class CdrIngestService
             $recNote
         );
 
-        // Persist CDR + ledger atomically so a crash can never leave a charge without a CDR (or vice versa).
-        $id = $this->ledger->tx(function () use ($row, $customer, $callId, &$ledgerPost, $key): int {
-            $id = $this->cdrs->insert($row);
-            if ($row['settlement_status'] === 'settled' && $customer !== null && bccomp((string) $row['customer_charge'], '0', 6) > 0) {
-                $ledgerPost = $this->ledger->post([
-                    'customer_id' => (int) $customer['id'], 'reseller_id' => $customer['reseller_id'] !== null ? (int) $customer['reseller_id'] : null,
-                    'entry_type' => 'call_charge', 'amount' => bcmul((string) $row['customer_charge'], '-1', 6), 'currency' => (string) $row['currency'],
-                    'cdr_id' => $id, 'source_system' => $row['source_system'], 'external_ref' => $key, 'run_type' => 'customer',
-                    'idempotency_key' => 'cdr:' . $key . ':customer', 'description' => 'Call ' . $row['dst_normalized'],
-                ]);
+        return [
+            'status' => 'ready',
+            'plan' => [
+                'row' => $row,
+                'customer' => $customer,
+                'call_id' => $callId,
+                'key' => $key,
+                'discrepancy' => $discrepancy,
+                'duration' => $duration,
+                'answered' => $answered,
+            ],
+        ];
+    }
+
+    /**
+     * Persist one or more prepared CDR plans in a single DB transaction.
+     * Same charge/ledger/prepaid/carrier maths as single ingest — only the commit count changes.
+     * On failure the whole batch rolls back (worker falls back to one-by-one).
+     *
+     * @param list<array<string,mixed>> $plans
+     * @return list<array{status:string,id?:int,settlement?:string,discrepancy?:bool,errors?:list<string>}>
+     */
+    public function commitPlans(array $plans): array
+    {
+        if ($plans === []) {
+            return [];
+        }
+
+        // Stable lock order: customer then carrier (avoids deadlocks across workers).
+        usort($plans, static function (array $a, array $b): int {
+            $ca = (int) (($a['customer']['id'] ?? 0));
+            $cb = (int) (($b['customer']['id'] ?? 0));
+            if ($ca !== $cb) {
+                return $ca <=> $cb;
             }
-            if ($customer !== null && $callId !== null) {
-                $this->prepaid->release((int) $customer['id'], $callId, 'settled');
-            }
-            return $id;
+            $va = (int) (($a['row']['carrier_id'] ?? 0));
+            $vb = (int) (($b['row']['carrier_id'] ?? 0));
+            return $va <=> $vb;
         });
 
-        // Provider wallet: deduct buy cost from provider balance (never blocks the call / trunk).
-        if (
-            ($row['settlement_status'] ?? '') === 'settled'
-            && !empty($row['carrier_id'])
-            && isset($row['carrier_cost'])
-            && bccomp((string) $row['carrier_cost'], '0', 6) > 0
-        ) {
-            (new CarrierBalanceService($this->pdo))->chargeCall(
-                (int) $row['carrier_id'],
-                (string) $row['carrier_cost'],
-                $id,
-                $key,
-                (string) ($row['dst_normalized'] ?? ''),
-                (string) ($row['currency'] ?? 'USD')
-            );
+        $carrierBal = new CarrierBalanceService($this->pdo);
+        // CREATE TABLE must NOT run inside the batch TX (MySQL DDL implicit-commits and breaks the batch).
+        $carrierBal->ensureSchema();
+        foreach ($plans as $p) {
+            $cid = (int) (($p['row']['carrier_id'] ?? 0));
+            if ($cid > 0) {
+                $carrierBal->ensureBalanceRow($cid, (string) (($p['row']['currency'] ?? 'USD') ?: 'USD'));
+            }
         }
+        $allowRefresh = [];
+        /** @var list<array{id:int,plan:array<string,mixed>}> $committed */
+        $committed = $this->ledger->tx(function () use ($plans, $carrierBal, &$allowRefresh): array {
+            $out = [];
+            foreach ($plans as $plan) {
+                $row = $plan['row'];
+                $customer = $plan['customer'];
+                $callId = $plan['call_id'] ?? null;
+                $key = (string) $plan['key'];
+
+                $id = $this->cdrs->insert($row);
+                $balanceChanged = false;
+                if ($row['settlement_status'] === 'settled' && $customer !== null && bccomp((string) $row['customer_charge'], '0', 6) > 0) {
+                    $posted = $this->ledger->post([
+                        'customer_id' => (int) $customer['id'],
+                        'reseller_id' => $customer['reseller_id'] !== null ? (int) $customer['reseller_id'] : null,
+                        'entry_type' => 'call_charge',
+                        'amount' => bcmul((string) $row['customer_charge'], '-1', 6),
+                        'currency' => (string) $row['currency'],
+                        'cdr_id' => $id,
+                        'source_system' => $row['source_system'],
+                        'external_ref' => $key,
+                        'run_type' => 'customer',
+                        'idempotency_key' => 'cdr:' . $key . ':customer',
+                        'description' => 'Call ' . $row['dst_normalized'],
+                    ]);
+                    // Nested post skips allow_calls sync while outer TX is open.
+                    if (empty($posted['duplicate'])) {
+                        $balanceChanged = true;
+                    }
+                }
+                if ($customer !== null && $callId !== null) {
+                    $this->prepaid->release((int) $customer['id'], (string) $callId, 'settled');
+                }
+
+                // Provider wallet inside the same TX (CarrierBalanceService is nesting-safe).
+                if (
+                    ($row['settlement_status'] ?? '') === 'settled'
+                    && !empty($row['carrier_id'])
+                    && isset($row['carrier_cost'])
+                    && bccomp((string) $row['carrier_cost'], '0', 6) > 0
+                ) {
+                    $carrierBal->chargeCall(
+                        (int) $row['carrier_id'],
+                        (string) $row['carrier_cost'],
+                        $id,
+                        $key,
+                        (string) ($row['dst_normalized'] ?? ''),
+                        (string) ($row['currency'] ?? 'USD')
+                    );
+                }
+
+                if ($balanceChanged && $customer !== null) {
+                    $allowRefresh[(int) $customer['id']] = true;
+                }
+                $out[] = ['id' => $id, 'plan' => $plan];
+            }
+            return $out;
+        });
+
+        // After commit: push allow_calls for customers that spent (same as single-path ledger post).
+        foreach (array_keys($allowRefresh) as $cid) {
+            try {
+                \Ownswitch\Integrations\OpenSIPS\OpensipsProvisioner::fromConfig()
+                    ->refreshAllowCallsForCustomer((int) $cid);
+            } catch (\Throwable $e) {
+                error_log('[ownswitch] allow_calls sync after CDR batch: ' . $e->getMessage());
+            }
+        }
+
+        $results = [];
+        foreach ($committed as $item) {
+            $plan = $item['plan'];
+            $id = (int) $item['id'];
+            $this->afterCommitSideEffects($id, $plan);
+            $results[] = [
+                'status' => 'ingested',
+                'id' => $id,
+                'settlement' => (string) ($plan['row']['settlement_status'] ?? ''),
+                'discrepancy' => (bool) ($plan['discrepancy'] ?? false),
+            ];
+        }
+        return $results;
+    }
+
+    /**
+     * Non-money side effects after CDR + ledger are durable.
+     *
+     * @param array<string,mixed> $plan
+     */
+    private function afterCommitSideEffects(int $id, array $plan): void
+    {
+        $row = $plan['row'];
+        $customer = $plan['customer'];
+        $callId = $plan['call_id'] ?? null;
+        $key = (string) $plan['key'];
+        $duration = (int) ($plan['duration'] ?? 0);
+        $answered = !empty($plan['answered']);
 
         // Recordings menu log (not a CDR scan): one pending row when media was record.
         if (($row['recording_status'] ?? '') === 'pending' && $customer !== null) {
@@ -300,8 +436,6 @@ final class CdrIngestService
         } catch (\Throwable $e) {
             error_log('[ownswitch] report apply on ingest: ' . $e->getMessage());
         }
-
-        return ['status' => 'ingested', 'id' => $id, 'settlement' => (string) $row['settlement_status'], 'discrepancy' => $discrepancy];
     }
 
     /**
@@ -551,18 +685,8 @@ final class CdrIngestService
         if ($trunkId <= 0 || $actual <= 0) {
             return $actual;
         }
-        try {
-            DelayedBye::ensureColumns($this->pdo);
-            $st = $this->pdo->prepare(
-                'SELECT delayed_bye, delayed_bye_mcd, delayed_bye_count_buying
-                 FROM carrier_trunks WHERE id = ? LIMIT 1'
-            );
-            $st->execute([$trunkId]);
-            $row = $st->fetch(PDO::FETCH_ASSOC);
-        } catch (\Throwable) {
-            return $actual;
-        }
-        if (!is_array($row)) {
+        $row = $this->trunkDelayedBye($trunkId);
+        if ($row === null) {
             return $actual;
         }
         $extra = DelayedBye::clampSeconds($row['delayed_bye'] ?? 0);
@@ -576,6 +700,30 @@ final class CdrIngestService
             return max(0, min(172800, $durationCarrier));
         }
         return DelayedBye::carrierDuration($actual, $mcd, $extra, true);
+    }
+
+    /** @return array{delayed_bye:mixed,delayed_bye_mcd:mixed,delayed_bye_count_buying:mixed}|null */
+    private function trunkDelayedBye(int $trunkId): ?array
+    {
+        if ($trunkId <= 0) {
+            return null;
+        }
+        if (array_key_exists($trunkId, $this->trunkDelayedByeCache)) {
+            return $this->trunkDelayedByeCache[$trunkId];
+        }
+        try {
+            DelayedBye::ensureColumns($this->pdo);
+            $st = $this->pdo->prepare(
+                'SELECT delayed_bye, delayed_bye_mcd, delayed_bye_count_buying
+                 FROM carrier_trunks WHERE id = ? LIMIT 1'
+            );
+            $st->execute([$trunkId]);
+            $row = $st->fetch(PDO::FETCH_ASSOC);
+            $this->trunkDelayedByeCache[$trunkId] = is_array($row) ? $row : null;
+        } catch (\Throwable) {
+            $this->trunkDelayedByeCache[$trunkId] = null;
+        }
+        return $this->trunkDelayedByeCache[$trunkId];
     }
 
     /**
@@ -620,21 +768,12 @@ final class CdrIngestService
             $notes[] = 'Recording: ' . $st . ($dst !== '' ? ' · ' . $dst : '');
         }
         if ($trunkId !== null && $trunkId > 0) {
-            try {
-                DelayedBye::ensureColumns($this->pdo);
-                $st = $this->pdo->prepare(
-                    'SELECT delayed_bye, delayed_bye_mcd, delayed_bye_count_buying
-                     FROM carrier_trunks WHERE id = ? LIMIT 1'
-                );
-                $st->execute([$trunkId]);
-                $trow = $st->fetch(PDO::FETCH_ASSOC);
-                if (is_array($trow)) {
-                    $extra = DelayedBye::clampSeconds($trow['delayed_bye'] ?? 0);
-                    $mcd = DelayedBye::clampSeconds($trow['delayed_bye_mcd'] ?? 0);
-                    $countBuying = (int) ($trow['delayed_bye_count_buying'] ?? 0) === 1;
-                    $notes[] = DelayedBye::traceAnnotation($actual, $mcd, $extra, $countBuying);
-                }
-            } catch (\Throwable) {
+            $trow = $this->trunkDelayedBye($trunkId);
+            if (is_array($trow)) {
+                $extra = DelayedBye::clampSeconds($trow['delayed_bye'] ?? 0);
+                $mcd = DelayedBye::clampSeconds($trow['delayed_bye_mcd'] ?? 0);
+                $countBuying = (int) ($trow['delayed_bye_count_buying'] ?? 0) === 1;
+                $notes[] = DelayedBye::traceAnnotation($actual, $mcd, $extra, $countBuying);
             }
         }
         if ($notes === []) {
@@ -649,10 +788,17 @@ final class CdrIngestService
 
     private function carrierOfTrunk(int $trunkId): ?int
     {
+        if ($trunkId <= 0) {
+            return null;
+        }
+        if (array_key_exists($trunkId, $this->trunkCarrierCache)) {
+            return $this->trunkCarrierCache[$trunkId];
+        }
         $st = $this->pdo->prepare('SELECT carrier_id FROM carrier_trunks WHERE id = ?');
         $st->execute([$trunkId]);
         $v = $st->fetchColumn();
-        return $v === false ? null : (int) $v;
+        $this->trunkCarrierCache[$trunkId] = $v === false ? null : (int) $v;
+        return $this->trunkCarrierCache[$trunkId];
     }
 
     /** Prefer ACC/media_ip; else derive from media policy (direct = signalling IP, relay = switch public IP). */

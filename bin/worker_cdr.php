@@ -8,6 +8,9 @@ declare(strict_types=1);
  *   2. spool files storage/cdr_spool/*.json (one object or an array of objects)
  * Idempotent: retries/duplicates never double charge (unique external_cdr_key + ledger idempotency key).
  *
+ * Commit batching: rate several CDRs then one MySQL transaction for CDR+ledger+prepaid+carrier.
+ * Same maths as single ingest. Set system_settings cdr_ingest_commit_batch=1 to disable batching.
+ *
  *   php bin/worker_cdr.php            process once and exit (use Windows Task Scheduler / cron)
  *   php bin/worker_cdr.php --loop     poll every 2 seconds
  *   php bin/worker_cdr.php --limit=500
@@ -45,6 +48,10 @@ $ledger = new LedgerService($pdo);
 $ingest = new CdrIngestService($pdo, $rating, new RateResolver($pdo, $settings), $ledger, new PrepaidService($pdo, $ledger, $rating), $settings, new CdrRepository($pdo));
 $prepaid = new PrepaidService($pdo, $ledger, $rating);
 
+// 1 = legacy one-commit-per-CDR; 8 default; hard-capped for lock time safety.
+$commitBatch = (int) ($settings->get('cdr_ingest_commit_batch', '8') ?: 8);
+$commitBatch = max(1, min(32, $commitBatch));
+
 $spool = App::basePath('storage/cdr_spool');
 foreach ([$spool, "$spool/done", "$spool/failed"] as $d) {
     if (!is_dir($d)) {
@@ -62,7 +69,49 @@ $accImporter = ($opensips !== null && $opensips->enabled())
     ? new OpensipsAccImporter($pdo, $opensips)
     : null;
 
-$cycle = static function (int $cycleNum) use ($pdo, $ingest, $prepaid, $limit, $spool, $accImporter): int {
+/**
+ * @param list<array{queue_id:?int,plan:array<string,mixed>}> $chunk
+ */
+$flushCommitChunk = static function (array $chunk) use ($ingest, $pdo): int {
+    if ($chunk === []) {
+        return 0;
+    }
+    $plans = [];
+    foreach ($chunk as $item) {
+        $plans[] = $item['plan'];
+    }
+    try {
+        $ingest->commitPlans($plans);
+        foreach ($chunk as $item) {
+            if ($item['queue_id'] !== null) {
+                $pdo->prepare('DELETE FROM cdr_ingest_queue WHERE id = ?')->execute([(int) $item['queue_id']]);
+            }
+        }
+        return count($chunk);
+    } catch (\Throwable $e) {
+        fwrite(STDERR, 'commit batch (' . count($chunk) . ') failed, falling back one-by-one: ' . $e->getMessage() . "\n");
+        $done = 0;
+        foreach ($chunk as $item) {
+            try {
+                // Same prepared plan (same maths); one-commit path. Idempotent keys prevent double charge.
+                $ingest->commitPlans([$item['plan']]);
+                if ($item['queue_id'] !== null) {
+                    $pdo->prepare('DELETE FROM cdr_ingest_queue WHERE id = ?')->execute([(int) $item['queue_id']]);
+                }
+                $done++;
+            } catch (\Throwable $e2) {
+                if ($item['queue_id'] !== null) {
+                    $pdo->prepare("UPDATE cdr_ingest_queue SET status = IF(attempts >= 4, 'failed', 'pending'), attempts = attempts + 1, last_error = ? WHERE id = ?")
+                        ->execute([mb_substr($e2->getMessage(), 0, 480), $item['queue_id']]);
+                }
+                fwrite(STDERR, 'queue #' . ($item['queue_id'] ?? '?') . ' error: ' . $e2->getMessage() . "\n");
+            }
+        }
+        return $done;
+    }
+};
+
+$cycle = static function (int $cycleNum) use ($pdo, $ingest, $prepaid, $limit, $spool, $accImporter, $commitBatch, $flushCommitChunk): int {
     $done = 0;
     // Reservations expire rarely — every ~15s in loop mode, not every tick.
     if ($cycleNum % 8 === 0) {
@@ -82,6 +131,8 @@ $cycle = static function (int $cycleNum) use ($pdo, $ingest, $prepaid, $limit, $
     }
 
     $rows = $pdo->query("SELECT id, payload, source FROM cdr_ingest_queue WHERE status = 'pending' ORDER BY id LIMIT " . (int) $limit)->fetchAll();
+    /** @var list<array{queue_id:?int,plan:array<string,mixed>}> $chunk */
+    $chunk = [];
     foreach ($rows as $row) {
         try {
             $payload = json_decode((string) $row['payload'], true, 16, JSON_THROW_ON_ERROR);
@@ -89,18 +140,33 @@ $cycle = static function (int $cycleNum) use ($pdo, $ingest, $prepaid, $limit, $
             if ($srcLabel === '') {
                 $srcLabel = 'worker';
             }
-            $res = $ingest->ingest(is_array($payload) ? $payload : [], $srcLabel);
-            if ($res['status'] === 'invalid') {
-                throw new \RuntimeException(implode('; ', $res['errors'] ?? []));
+            $prepared = $ingest->prepareIngest(is_array($payload) ? $payload : [], $srcLabel);
+            if (($prepared['status'] ?? '') === 'invalid') {
+                throw new \RuntimeException(implode('; ', $prepared['errors'] ?? ['invalid']));
             }
-            // Delete finished rows — keeping status=done forever blew MySQL to multi‑GB and high CPU.
-            $pdo->prepare('DELETE FROM cdr_ingest_queue WHERE id = ?')->execute([(int) $row['id']]);
-            $done++;
+            if (($prepared['status'] ?? '') === 'duplicate') {
+                // Already ingested — drop queue row (never double charge).
+                $pdo->prepare('DELETE FROM cdr_ingest_queue WHERE id = ?')->execute([(int) $row['id']]);
+                $done++;
+                continue;
+            }
+            if (($prepared['status'] ?? '') !== 'ready' || !isset($prepared['plan']) || !is_array($prepared['plan'])) {
+                throw new \RuntimeException('unexpected prepare status');
+            }
+            $chunk[] = ['queue_id' => (int) $row['id'], 'plan' => $prepared['plan']];
+            if (count($chunk) >= $commitBatch) {
+                $done += $flushCommitChunk($chunk);
+                $chunk = [];
+            }
         } catch (\Throwable $e) {
             $pdo->prepare("UPDATE cdr_ingest_queue SET status = IF(attempts >= 4, 'failed', 'pending'), attempts = attempts + 1, last_error = ? WHERE id = ?")
                 ->execute([mb_substr($e->getMessage(), 0, 480), $row['id']]);
             fwrite(STDERR, "queue #{$row['id']} error: {$e->getMessage()}\n");
         }
+    }
+    if ($chunk !== []) {
+        $done += $flushCommitChunk($chunk);
+        $chunk = [];
     }
 
     // Legacy done/failed purge — rare; empty DELETE every tick still burns InnoDB.
@@ -121,12 +187,27 @@ $cycle = static function (int $cycleNum) use ($pdo, $ingest, $prepaid, $limit, $
         try {
             $data = json_decode((string) file_get_contents($file), true, 16, JSON_THROW_ON_ERROR);
             $list = is_array($data) && array_is_list($data) ? $data : [$data];
+            $spoolChunk = [];
             foreach ($list as $item) {
-                $res = $ingest->ingest(is_array($item) ? $item : [], 'worker');
-                if ($res['status'] === 'invalid') {
-                    throw new \RuntimeException(implode('; ', $res['errors'] ?? []));
+                $prepared = $ingest->prepareIngest(is_array($item) ? $item : [], 'worker');
+                if (($prepared['status'] ?? '') === 'invalid') {
+                    throw new \RuntimeException(implode('; ', $prepared['errors'] ?? ['invalid']));
                 }
-                $done++;
+                if (($prepared['status'] ?? '') === 'duplicate') {
+                    $done++;
+                    continue;
+                }
+                if (($prepared['status'] ?? '') !== 'ready' || !isset($prepared['plan']) || !is_array($prepared['plan'])) {
+                    throw new \RuntimeException('unexpected prepare status');
+                }
+                $spoolChunk[] = ['queue_id' => null, 'plan' => $prepared['plan']];
+                if (count($spoolChunk) >= $commitBatch) {
+                    $done += $flushCommitChunk($spoolChunk);
+                    $spoolChunk = [];
+                }
+            }
+            if ($spoolChunk !== []) {
+                $done += $flushCommitChunk($spoolChunk);
             }
             rename($file, $spool . '/done/' . basename($file));
         } catch (\Throwable $e) {
@@ -144,7 +225,7 @@ $cycle = static function (int $cycleNum) use ($pdo, $ingest, $prepaid, $limit, $
 $cycleNum = 0;
 do {
     $n = $cycle($cycleNum);
-    echo gmdate('c') . " processed {$n} CDR(s)\n";
+    echo gmdate('c') . " processed {$n} CDR(s) (commit_batch={$commitBatch})\n";
     $cycleNum++;
     if ($loop) {
         // Busy: short pause. Idle: longer sleep. Call flow unaffected (acc keeps writing).
