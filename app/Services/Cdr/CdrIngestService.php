@@ -19,7 +19,8 @@ use Ownswitch\Support\RoundingMethod;
 use PDO;
 
 /**
- * Ingest one CDR: attribute -> rate (customer + carrier via RatingService) -> persist -> settle to ledger.
+ * Ingest one CDR: attribute -> rate (customer + carrier via RatingService) -> persist -> wallet debit.
+ * Call charges update user/provider balances without per-call ledger history rows (CDR is the charge record).
  * Idempotent on external_cdr_key, so retries and failover duplicates never double charge.
  * Only ANSWERED calls with duration > 0 produce charges; failed failover attempts are stored with 0 charge.
  */
@@ -308,30 +309,18 @@ final class CdrIngestService
 
                 $id = $this->cdrs->insert($row);
                 $balanceChanged = false;
+                // Wallet debit only — no per-call call_charge row in ledger_entries (CDR holds the charge).
                 if ($row['settlement_status'] === 'settled' && $customer !== null && bccomp((string) $row['customer_charge'], '0', 6) > 0) {
-                    $posted = $this->ledger->post([
-                        'customer_id' => (int) $customer['id'],
-                        'reseller_id' => $customer['reseller_id'] !== null ? (int) $customer['reseller_id'] : null,
-                        'entry_type' => 'call_charge',
-                        'amount' => bcmul((string) $row['customer_charge'], '-1', 6),
-                        'currency' => (string) $row['currency'],
-                        'cdr_id' => $id,
-                        'source_system' => $row['source_system'],
-                        'external_ref' => $key,
-                        'run_type' => 'customer',
-                        'idempotency_key' => 'cdr:' . $key . ':customer',
-                        'description' => 'Call ' . $row['dst_normalized'],
-                    ]);
-                    // Nested post skips allow_calls sync while outer TX is open.
-                    if (empty($posted['duplicate'])) {
-                        $balanceChanged = true;
-                    }
+                    $balanceChanged = $this->ledger->applyCallDebit(
+                        (int) $customer['id'],
+                        (string) $row['customer_charge']
+                    );
                 }
                 if ($customer !== null && $callId !== null) {
                     $this->prepaid->release((int) $customer['id'], (string) $callId, 'settled');
                 }
 
-                // Provider wallet inside the same TX (CarrierBalanceService is nesting-safe).
+                // Provider wallet inside the same TX — balance only, no carrier_ledger call_charge history.
                 if (
                     ($row['settlement_status'] ?? '') === 'settled'
                     && !empty($row['carrier_id'])

@@ -89,6 +89,42 @@ final class LedgerService
         return ['id' => (int) $result['id'], 'duplicate' => (bool) $result['duplicate']];
     }
 
+    /**
+     * Debit customer wallet for a settled CDR without a call_charge ledger history row.
+     * Idempotency is owned by cdrs.external_cdr_key (ingest never double-inserts the CDR).
+     * Top-ups / adjustments / reservations still use post() and keep ledger history.
+     *
+     * @param string $charge Positive customer_charge from the CDR
+     * @return bool True when the wallet was updated
+     */
+    public function applyCallDebit(int $customerId, string $charge): bool
+    {
+        if ($customerId <= 0 || bccomp($charge, '0', 6) <= 0) {
+            return false;
+        }
+        if (!preg_match('/^\d+(\.\d+)?$/', $charge)) {
+            throw new \InvalidArgumentException('Call debit charge must be a non-negative decimal string');
+        }
+        $debit = RatingService::round(bcmul($charge, '-1', 6), 6);
+        $changed = (bool) $this->tx(function () use ($customerId, $debit): bool {
+            $this->ensureBalanceRow($customerId);
+            $this->pdo->prepare('SELECT balance FROM balances WHERE customer_id = ? FOR UPDATE')->execute([$customerId]);
+            $this->pdo->prepare('UPDATE balances SET balance = balance + ? WHERE customer_id = ?')
+                ->execute([$debit, $customerId]);
+            return true;
+        });
+        // Same allow_calls rule as post(): defer while an outer CDR batch TX is open.
+        if ($changed && !$this->pdo->inTransaction()) {
+            try {
+                \Ownswitch\Integrations\OpenSIPS\OpensipsProvisioner::fromConfig()
+                    ->refreshAllowCallsForCustomer($customerId);
+            } catch (\Throwable $ex) {
+                error_log('[ownswitch] allow_calls sync after call debit: ' . $ex->getMessage());
+            }
+        }
+        return $changed;
+    }
+
     /** Post a reversing entry that nets the original to zero. */
     public function reverse(int $entryId, string $reason, ?int $userId): array
     {

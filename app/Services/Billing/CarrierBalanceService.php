@@ -188,24 +188,54 @@ final class CarrierBalanceService
         return $out;
     }
 
-    /** Debit provider for a connected call buy cost. Never throws to CDR path callers — logs instead. */
-    public function chargeCall(int $carrierId, string $cost, int $cdrId, string $key, string $dst, string $currency = 'USD'): void
+    /**
+     * Debit provider wallet for a settled CDR buy cost without a call_charge ledger history row.
+     * Nesting-safe (joins an outer CDR TX when present). Top-ups/adjustments still use post().
+     */
+    public function applyCallDebit(int $carrierId, string $cost, string $currency = 'USD'): void
     {
         if ($carrierId <= 0 || bccomp($cost, '0', 6) <= 0) {
             return;
         }
+        if (!preg_match('/^\d+(\.\d+)?$/', $cost)) {
+            throw new \InvalidArgumentException('Call debit cost must be a non-negative decimal string');
+        }
+        $currency = $currency !== '' ? $currency : 'USD';
+        $debit = RatingService::round(bcmul($cost, '-1', 6), 6);
+        $this->ensureBalanceRow($carrierId, $currency);
+
+        $ownTx = !$this->pdo->inTransaction();
         try {
-            $this->post([
-                'carrier_id' => $carrierId,
-                'entry_type' => 'call_charge',
-                'amount' => bcmul($cost, '-1', 6),
-                'currency' => $currency,
-                'cdr_id' => $cdrId,
-                'source_system' => 'cdr',
-                'external_ref' => $key,
-                'idempotency_key' => 'cdr:' . $key . ':carrier',
-                'description' => 'Call buy ' . $dst,
-            ]);
+            if ($ownTx) {
+                $this->pdo->beginTransaction();
+            }
+            $this->pdo->prepare('SELECT balance FROM carrier_balances WHERE carrier_id = ? FOR UPDATE')->execute([$carrierId]);
+            $this->pdo->prepare('UPDATE carrier_balances SET balance = balance + ?, currency = ? WHERE carrier_id = ?')
+                ->execute([$debit, $currency, $carrierId]);
+            if ($ownTx) {
+                $this->pdo->commit();
+            }
+        } catch (\Throwable $e) {
+            if ($ownTx && $this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $e;
+        }
+    }
+
+    /**
+     * Debit provider for a connected call buy cost (balance only — no carrier_ledger history).
+     * Never throws to CDR path callers — logs instead.
+     * $cdrId / $key / $dst kept for call-site compatibility.
+     */
+    public function chargeCall(int $carrierId, string $cost, int $cdrId, string $key, string $dst, string $currency = 'USD'): void
+    {
+        unset($cdrId, $key, $dst);
+        if ($carrierId <= 0 || bccomp($cost, '0', 6) <= 0) {
+            return;
+        }
+        try {
+            $this->applyCallDebit($carrierId, $cost, $currency);
         } catch (\Throwable $e) {
             error_log('[ownswitch] carrier call charge: ' . $e->getMessage());
         }
