@@ -169,13 +169,18 @@ if [[ -n "$pool" ]]; then
   if [[ "$before" != "$after" ]]; then
     changed=1
     log "updated ${pool}"
-    fpm_unit=""
-    for u in php8.3-fpm php8.2-fpm php8.1-fpm php-fpm; do
-      if systemctl list-unit-files "${u}.service" >/dev/null 2>&1; then fpm_unit="$u"; break; fi
-    done
-    if [[ -n "$fpm_unit" ]]; then
-      systemctl reload "$fpm_unit" 2>/dev/null || systemctl restart "$fpm_unit" || true
-      log "reloaded ${fpm_unit}"
+    # Boot mode runs Before=php-fpm — never restart/reload here or systemd deadlocks until TimeoutStartSec.
+    if [[ "$MODE" != "boot" ]]; then
+      fpm_unit=""
+      for u in php8.3-fpm php8.2-fpm php8.1-fpm php-fpm; do
+        if systemctl list-unit-files "${u}.service" >/dev/null 2>&1; then fpm_unit="$u"; break; fi
+      done
+      if [[ -n "$fpm_unit" ]]; then
+        systemctl reload "$fpm_unit" 2>/dev/null || systemctl restart "$fpm_unit" || true
+        log "reloaded ${fpm_unit}"
+      fi
+    else
+      log "boot: FPM pool written; php-fpm will start with new settings"
     fi
   fi
 else
@@ -241,7 +246,9 @@ if [[ -f /etc/nginx/nginx.conf ]]; then
     changed=1
   fi
   if nginx -t >/dev/null 2>&1; then
-    systemctl reload nginx 2>/dev/null || true
+    if [[ "$MODE" != "boot" ]]; then
+      systemctl reload nginx 2>/dev/null || true
+    fi
     log "nginx worker_connections=${worker_conn}"
   else
     log "nginx -t failed; left previous config"
@@ -266,9 +273,9 @@ if [[ -f "$OS_CFG" ]]; then
     changed=1
     log "opensips.cfg workers -> udp=${udp_workers} tcp=${tcp_workers}"
     if opensips -c -f "$OS_CFG" >/dev/null 2>&1; then
+      # Boot unit is Before=opensips — do not restart or we deadlock with systemd ordering.
       if [[ "$MODE" == "boot" ]]; then
-        systemctl try-restart opensips 2>/dev/null || systemctl restart opensips 2>/dev/null || true
-        log "opensips restarted (boot mode)"
+        log "boot: opensips.cfg written; opensips will start with new workers"
       else
         log "opensips.cfg updated; restart opensips (or reboot) to apply workers under live traffic"
       fi
@@ -291,12 +298,16 @@ EOF
   if ! cmp -s "${drop_file}.tmp" "$drop_file" 2>/dev/null; then
     mv -f "${drop_file}.tmp" "$drop_file"
     changed=1
-    systemctl daemon-reload 2>/dev/null || true
-    if systemctl is-active --quiet ownswitch-diald 2>/dev/null; then
-      systemctl restart ownswitch-diald 2>/dev/null || true
-      log "diald workers -> ${diald_workers} (restarted)"
+    if [[ "$MODE" != "boot" ]]; then
+      systemctl daemon-reload 2>/dev/null || true
+      if systemctl is-active --quiet ownswitch-diald 2>/dev/null; then
+        systemctl restart ownswitch-diald 2>/dev/null || true
+        log "diald workers -> ${diald_workers} (restarted)"
+      else
+        log "diald workers drop-in -> ${diald_workers}"
+      fi
     else
-      log "diald workers drop-in -> ${diald_workers}"
+      log "boot: diald workers drop-in -> ${diald_workers}"
     fi
   else
     rm -f "${drop_file}.tmp"

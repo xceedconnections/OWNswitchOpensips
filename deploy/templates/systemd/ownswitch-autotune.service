@@ -2,16 +2,16 @@
 [Unit]
 Description=Ownswitch hardware auto-tune (CPU/RAM → FPM/MySQL/nginx/OpenSIPS)
 Documentation=file:///usr/local/sbin/ownswitch-autotune
-After=network-online.target
-Wants=network-online.target
-# Before app services so boot resize takes effect before heavy traffic
-Before=php8.3-fpm.service php8.2-fpm.service nginx.service opensips.service
+After=local-fs.target
+# Write configs before app services start. --boot MUST NOT systemctl restart/reload
+# those units or systemd deadlocks until TimeoutStartSec (portal appears "down").
+Before=php8.3-fpm.service php8.2-fpm.service nginx.service opensips.service mysql.service
 
 [Service]
 Type=oneshot
 ExecStart=/usr/local/sbin/ownswitch-autotune --boot
 RemainAfterExit=yes
-TimeoutStartSec=120
+TimeoutStartSec=60
 Nice=5
 
 [Install]
