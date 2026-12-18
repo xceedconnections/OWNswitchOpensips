@@ -27,6 +27,13 @@ final class CdrIngestService
 {
     private const DISPOSITIONS = ['ANSWERED', 'NO_ANSWER', 'BUSY', 'FAILED', 'CANCELLED', 'SUSPENDED'];
 
+    /** @var array<int, string> */
+    private array $sipRoundingCache = [];
+    /** @var array<int, string> */
+    private array $trunkRoundingCache = [];
+    /** @var array<int, ?array<string,mixed>> */
+    private array $customerCache = [];
+
     public function __construct(
         private PDO $pdo,
         private RatingService $rating,
@@ -470,9 +477,13 @@ final class CdrIngestService
             $customerId = $d['customer_id'];   // only trusted internal sources may name the customer directly
         }
         if ($customerId !== null) {
-            $st = $this->pdo->prepare('SELECT id, reseller_id, currency, billing_mode, credit_limit FROM customers WHERE id = ?');
-            $st->execute([$customerId]);
-            $out['customer'] = $st->fetch(PDO::FETCH_ASSOC) ?: null;
+            if (!array_key_exists($customerId, $this->customerCache)) {
+                $st = $this->pdo->prepare('SELECT id, reseller_id, currency, billing_mode, credit_limit FROM customers WHERE id = ?');
+                $st->execute([$customerId]);
+                $row = $st->fetch(PDO::FETCH_ASSOC) ?: null;
+                $this->customerCache[$customerId] = is_array($row) ? $row : null;
+            }
+            $out['customer'] = $this->customerCache[$customerId];
         }
         return $out;
     }
@@ -492,14 +503,19 @@ final class CdrIngestService
         if ($id <= 0) {
             return RoundingMethod::EXACT;
         }
+        if (isset($this->sipRoundingCache[$id])) {
+            return $this->sipRoundingCache[$id];
+        }
         try {
             $st = $this->pdo->prepare('SELECT rounding_method FROM sip_accounts WHERE id = ? LIMIT 1');
             $st->execute([$id]);
             $v = $st->fetchColumn();
-            return RoundingMethod::normalize(is_string($v) ? $v : null);
+            $method = RoundingMethod::normalize(is_string($v) ? $v : null);
         } catch (\Throwable) {
-            return RoundingMethod::EXACT;
+            $method = RoundingMethod::EXACT;
         }
+        $this->sipRoundingCache[$id] = $method;
+        return $method;
     }
 
     private function roundingMethodForTrunk(?int $trunkId): string
@@ -508,14 +524,19 @@ final class CdrIngestService
         if ($id <= 0) {
             return RoundingMethod::EXACT;
         }
+        if (isset($this->trunkRoundingCache[$id])) {
+            return $this->trunkRoundingCache[$id];
+        }
         try {
             $st = $this->pdo->prepare('SELECT rounding_method FROM carrier_trunks WHERE id = ? LIMIT 1');
             $st->execute([$id]);
             $v = $st->fetchColumn();
-            return RoundingMethod::normalize(is_string($v) ? $v : null);
+            $method = RoundingMethod::normalize(is_string($v) ? $v : null);
         } catch (\Throwable) {
-            return RoundingMethod::EXACT;
+            $method = RoundingMethod::EXACT;
         }
+        $this->trunkRoundingCache[$id] = $method;
+        return $method;
     }
 
     /**

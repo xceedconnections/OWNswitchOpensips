@@ -475,22 +475,26 @@ binlog_prune_quiet() {
 
 binlog_status() {
   kv helper 1
-  local expire="" size="" files="" total_bytes="" oldest="" newest="" pruned="0"
+  local expire="" size="" files="" total_bytes="" oldest="" newest="" pruned="0" log_bin="OFF"
   if command -v mysql >/dev/null 2>&1; then
-    # Drop anything older than the 1-day retention before reporting.
-    before="$(mysql -N -e 'SHOW BINARY LOGS' 2>/dev/null | wc -l | tr -d ' ' || true)"
-    binlog_prune_quiet || true
-    after="$(mysql -N -e 'SHOW BINARY LOGS' 2>/dev/null | wc -l | tr -d ' ' || true)"
-    if [[ "${before:-0}" =~ ^[0-9]+$ && "${after:-0}" =~ ^[0-9]+$ && "$before" -gt "$after" ]]; then
-      pruned="$((before - after))"
+    log_bin="$(mysql -N -e "SHOW VARIABLES LIKE 'log_bin'" 2>/dev/null | awk '{print $2}' || true)"
+    if [[ "${log_bin}" == "ON" ]]; then
+      # Drop anything older than the 1-day retention before reporting.
+      before="$(mysql -N -e 'SHOW BINARY LOGS' 2>/dev/null | wc -l | tr -d ' ' || true)"
+      binlog_prune_quiet || true
+      after="$(mysql -N -e 'SHOW BINARY LOGS' 2>/dev/null | wc -l | tr -d ' ' || true)"
+      if [[ "${before:-0}" =~ ^[0-9]+$ && "${after:-0}" =~ ^[0-9]+$ && "$before" -gt "$after" ]]; then
+        pruned="$((before - after))"
+      fi
+      expire="$(mysql -N -e "SHOW VARIABLES LIKE 'binlog_expire_logs_seconds'" 2>/dev/null | awk '{print $2}' || true)"
+      size="$(mysql -N -e "SHOW VARIABLES LIKE 'max_binlog_size'" 2>/dev/null | awk '{print $2}' || true)"
+      files="$(mysql -N -e 'SHOW BINARY LOGS' 2>/dev/null | wc -l | tr -d ' ' || true)"
+      total_bytes="$(mysql -N -e 'SHOW BINARY LOGS' 2>/dev/null | awk '{s+=$2} END{print s+0}' || true)"
+      oldest="$(mysql -N -e 'SHOW BINARY LOGS' 2>/dev/null | head -1 | awk '{print $1}' || true)"
+      newest="$(mysql -N -e 'SHOW BINARY LOGS' 2>/dev/null | tail -1 | awk '{print $1}' || true)"
     fi
-    expire="$(mysql -N -e "SHOW VARIABLES LIKE 'binlog_expire_logs_seconds'" 2>/dev/null | awk '{print $2}' || true)"
-    size="$(mysql -N -e "SHOW VARIABLES LIKE 'max_binlog_size'" 2>/dev/null | awk '{print $2}' || true)"
-    files="$(mysql -N -e 'SHOW BINARY LOGS' 2>/dev/null | wc -l | tr -d ' ' || true)"
-    total_bytes="$(mysql -N -e 'SHOW BINARY LOGS' 2>/dev/null | awk '{s+=$2} END{print s+0}' || true)"
-    oldest="$(mysql -N -e 'SHOW BINARY LOGS' 2>/dev/null | head -1 | awk '{print $1}' || true)"
-    newest="$(mysql -N -e 'SHOW BINARY LOGS' 2>/dev/null | tail -1 | awk '{print $1}' || true)"
   fi
+  kv log_bin "${log_bin:-OFF}"
   kv binlog_expire_seconds "${expire:-}"
   kv binlog_max_size "${size:-}"
   kv binlog_file_count "${files:-0}"
@@ -504,7 +508,11 @@ binlog_status() {
     kv binlog_expire_days ""
   fi
   kv ok 1
-  kv message "Binlog status collected (retention ~1 day; ${pruned} old file(s) pruned)."
+  if [[ "${log_bin}" == "ON" ]]; then
+    kv message "Binlog status collected (retention ~1 day; ${pruned} old file(s) pruned)."
+  else
+    kv message "Binary log disabled (skip-log-bin) — daily SQL backups are the recovery path."
+  fi
 }
 
 binlog_prune() {

@@ -93,15 +93,20 @@ final class CarrierBalanceService
 
         $this->ensureBalanceRow($cid, $currency);
 
+        $ownTx = !$this->pdo->inTransaction();
         try {
-            $this->pdo->beginTransaction();
+            if ($ownTx) {
+                $this->pdo->beginTransaction();
+            }
             $this->pdo->prepare('SELECT balance FROM carrier_balances WHERE carrier_id = ? FOR UPDATE')->execute([$cid]);
 
             $dup = $this->pdo->prepare('SELECT id FROM carrier_ledger_entries WHERE idempotency_key = ?');
             $dup->execute([$e['idempotency_key']]);
             $existing = $dup->fetchColumn();
             if ($existing !== false) {
-                $this->pdo->commit();
+                if ($ownTx) {
+                    $this->pdo->commit();
+                }
                 return ['id' => (int) $existing, 'duplicate' => true];
             }
 
@@ -127,7 +132,9 @@ final class CarrierBalanceService
             } catch (PDOException $ex) {
                 if ($ex->getCode() === '23000') {
                     $dup->execute([$e['idempotency_key']]);
-                    $this->pdo->commit();
+                    if ($ownTx) {
+                        $this->pdo->commit();
+                    }
                     return ['id' => (int) $dup->fetchColumn(), 'duplicate' => true];
                 }
                 throw $ex;
@@ -137,10 +144,12 @@ final class CarrierBalanceService
                 $this->pdo->prepare('UPDATE carrier_balances SET balance = balance + ?, currency = ? WHERE carrier_id = ?')
                     ->execute([RatingService::round($e['amount'], 6), $currency, $cid]);
             }
-            $this->pdo->commit();
+            if ($ownTx) {
+                $this->pdo->commit();
+            }
             return ['id' => $id, 'duplicate' => false];
         } catch (\Throwable $e) {
-            if ($this->pdo->inTransaction()) {
+            if ($ownTx && $this->pdo->inTransaction()) {
                 $this->pdo->rollBack();
             }
             throw $e;

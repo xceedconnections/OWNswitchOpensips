@@ -147,7 +147,7 @@ do {
     echo gmdate('c') . " processed {$n} CDR(s)\n";
     $cycleNum++;
     if ($loop) {
-        // Busy: short pause (smooth CPU). Idle: longer sleep.
+        // Busy: short pause. Idle: longer sleep. Call flow unaffected (acc keeps writing).
         if ($n > 0) {
             usleep(80_000); // 80ms
         } else {
