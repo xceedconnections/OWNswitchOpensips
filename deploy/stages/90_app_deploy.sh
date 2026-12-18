@@ -189,7 +189,8 @@ export APP_KEY MYSQL_OWNSWITCH_PASSWORD MYSQL_OPENSIPS_PASSWORD MYSQL_CGRATES_RO
 _missing=()
 while IFS= read -r _v; do
   [[ -n "${!_v+x}" ]] || _missing+=("$_v")
-done < <(grep -oE '@@[A-Za-z0-9_]+@@' "${TEMPLATE_DIR}/ownswitch.env.tpl" | tr -d '@' | sort -u)
+done < <(grep -vE '^[[:space:]]*#' "${TEMPLATE_DIR}/ownswitch.env.tpl" \
+  | grep -oE '@@[A-Za-z0-9_]+@@' | tr -d '@' | sort -u)
 if ((${#_missing[@]})); then
   die "ownswitch.env.tpl missing exports: ${_missing[*]} (pull latest deploy/ and re-run --from 90)"
 fi
