@@ -125,12 +125,12 @@ if nginx -t >/dev/null 2>&1; then add OK "nginx config" "nginx -t passed"; else 
 code="$(curl -ks -o /dev/null -w '%{http_code}' --max-time 10 --resolve "${OWNSWITCH_DOMAIN}:443:127.0.0.1" "https://${OWNSWITCH_DOMAIN}/" || true)"
 if [[ "$code" =~ ^[2345][0-9][0-9]$ ]]; then add OK "HTTPS portal" "HTTP ${code}"; else add FAIL "HTTPS portal" "no answer (${code})"; fi
 _cur="$(readlink -f "${OWN_OPT}/current" 2>/dev/null || true)"
-if [[ -f "${OWN_OPT}/current/.ownswitch-placeholder" || -f "${_cur}/.ownswitch-placeholder" ]]; then
-  add WARN "application" "placeholder deployed - application code not yet installed"
+if [[ -z "${_cur}" || "${_cur}" == "${OWN_OPT}/bootstrap" ]] \
+  || [[ -f "${OWN_OPT}/current/.ownswitch-placeholder" || -f "${_cur}/.ownswitch-placeholder" ]] \
+  || grep -ql 'application not deployed yet' "${OWN_OPT}/current/public/index.php" 2>/dev/null; then
+  add FAIL "application" "bootstrap/placeholder still live — run: sudo ${DEPLOY_DIR}/install.sh --from 90"
 elif [[ ! -f "${OWN_OPT}/current/public/index.php" ]]; then
-  add FAIL "application" "public/index.php missing under current"
-elif grep -ql 'application has not been deployed yet' "${OWN_OPT}/current/public/index.php" 2>/dev/null; then
-  add WARN "application" "placeholder index.php still live"
+  add FAIL "application" "public/index.php missing under current — run stage 90"
 else
   add OK "application" "release $(basename "${_cur:-unknown}")"
 fi

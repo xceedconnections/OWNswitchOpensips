@@ -9,6 +9,17 @@ stage_init "95_workers"
 ensure_base_layout
 export OWN_OPT OWN_ETC OWN_VAR OWN_LOG
 
+# Stage 90 must have switched `current` off the nginx bootstrap placeholder.
+_cur="$(readlink -f "${OWN_OPT}/current" 2>/dev/null || true)"
+if [[ -z "${_cur}" || "${_cur}" == "${OWN_OPT}/bootstrap" ]] \
+  || [[ -f "${OWN_OPT}/current/.ownswitch-placeholder" ]] \
+  || [[ -f "${_cur}/.ownswitch-placeholder" ]] \
+  || grep -ql 'application not deployed yet' "${OWN_OPT}/current/public/index.php" 2>/dev/null; then
+  die "Application still on bootstrap placeholder (portal shows 'Ownswitch: application not deployed yet'). Deploy the app first: sudo ${DEPLOY_DIR}/install.sh --from 90"
+fi
+[[ -f "${OWN_OPT}/current/public/index.php" ]] \
+  || die "Missing ${OWN_OPT}/current/public/index.php — run: sudo ${DEPLOY_DIR}/install.sh --from 90"
+
 # --- backup tool (Settings → Backup SQL dumps) + optional encrypted host tool ---
 install -d -m 0755 /usr/local/sbin
 PORTAL_BACKUP="${TEMPLATE_DIR}/backup/ownswitch-backup.sh"
