@@ -47,8 +47,18 @@ elif [[ "${_sip_owner}" == *freeswitch* ]]; then
 else
   add FAIL "SIP ${SIP_PORT}" "OpenSIPS is not bound (${_sip_owner:-no listener})"
 fi
-svc_check ownswitch-scheduler.timer 1
-svc_check ownswitch-backup.timer 1
+# Timers are installed in stage 95. If stage 90 failed earlier, units may not exist yet —
+# report WARN instead of FAIL so the real blocker (env render / app deploy) stays obvious.
+if [[ -f /etc/systemd/system/ownswitch-scheduler.timer ]]; then
+  svc_check ownswitch-scheduler.timer 1
+else
+  add WARN "service ownswitch-scheduler.timer" "unit not installed yet (run stage 95)"
+fi
+if [[ -f /etc/systemd/system/ownswitch-backup.timer ]]; then
+  svc_check ownswitch-backup.timer 1
+else
+  add WARN "service ownswitch-backup.timer" "unit not installed yet (run stage 95)"
+fi
 if [[ -f "${OWN_OPT}/current/bin/worker.php" || -f "${OWN_OPT}/current/bin/worker_cdr.php" ]]; then
   svc_check ownswitch-worker 1
 else

@@ -171,7 +171,8 @@ fi
 # 1. Secrets + env file
 # ---------------------------------------------------------------------------
 export APP_KEY MYSQL_OWNSWITCH_PASSWORD MYSQL_OPENSIPS_PASSWORD MYSQL_CGRATES_RO_PASSWORD REDIS_PASSWORD \
-       RECORDING_NOTIFY_TOKEN OPENSIPS_MI_HTTP_URL
+       RECORDING_NOTIFY_TOKEN OPENSIPS_MI_HTTP_URL RTPENGINE_SPOOL_DIR
+: "${RTPENGINE_SPOOL_DIR:=/var/spool/rtpengine}"
 APP_KEY="$(ensure_secret app_key 64)"
 MYSQL_OWNSWITCH_PASSWORD="$(get_secret mysql_ownswitch_password)"
 MYSQL_OPENSIPS_PASSWORD="$(get_secret mysql_opensips_password)"
