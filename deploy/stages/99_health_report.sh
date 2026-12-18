@@ -49,12 +49,23 @@ else
 fi
 # Timers are installed in stage 95. If stage 90 failed earlier, units may not exist yet —
 # report WARN instead of FAIL so the real blocker (env render / app deploy) stays obvious.
+# If the unit exists but is inactive (legacy OnBootSec/OnUnitActiveSec chicken-egg), try once.
+ensure_timer_active() { # unit
+  local u=$1
+  [[ -f "/etc/systemd/system/${u}" ]] || return 1
+  systemctl is-active --quiet "$u" && return 0
+  systemctl enable "$u" >/dev/null 2>&1 || true
+  systemctl restart "$u" >/dev/null 2>&1 || systemctl start "$u" >/dev/null 2>&1 || true
+  systemctl is-active --quiet "$u"
+}
 if [[ -f /etc/systemd/system/ownswitch-scheduler.timer ]]; then
+  ensure_timer_active ownswitch-scheduler.timer || true
   svc_check ownswitch-scheduler.timer 1
 else
   add WARN "service ownswitch-scheduler.timer" "unit not installed yet (run stage 95)"
 fi
 if [[ -f /etc/systemd/system/ownswitch-backup.timer ]]; then
+  ensure_timer_active ownswitch-backup.timer || true
   svc_check ownswitch-backup.timer 1
 else
   add WARN "service ownswitch-backup.timer" "unit not installed yet (run stage 95)"

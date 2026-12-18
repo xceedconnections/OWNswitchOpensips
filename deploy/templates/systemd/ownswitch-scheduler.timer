@@ -3,9 +3,11 @@
 Description=Run the Ownswitch scheduler every minute
 
 [Timer]
-OnBootSec=60
-OnUnitActiveSec=60
-AccuracySec=1s
+# OnCalendar (not OnBootSec/OnUnitActiveSec): the old pair went inactive after the first
+# tick when the oneshot was skipped (e.g. ConditionPathExists) or when enabled long after boot.
+OnCalendar=*-*-* *:*:00
+AccuracySec=5s
+Persistent=true
 Unit=ownswitch-scheduler.service
 
 [Install]

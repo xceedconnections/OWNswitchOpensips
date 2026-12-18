@@ -86,8 +86,17 @@ else
   log_info "bin/diald.php not deployed yet: ownswitch-diald enabled but dormant (ConditionPathExists)"
 fi
 for t in ownswitch-scheduler.timer ownswitch-backup.timer ownswitch-autotune.timer; do
-  systemctl enable --now "$t" >/dev/null 2>&1 || die "could not enable ${t}"
-  log_ok "${t} enabled"
+  systemctl enable "$t" >/dev/null 2>&1 || die "could not enable ${t}"
+  # restart (not only start) so a re-render of the unit file takes effect immediately
+  systemctl restart "$t" >/dev/null 2>&1 || systemctl start "$t" >/dev/null 2>&1 || {
+    systemctl status "$t" --no-pager -l >&2 || true
+    die "could not start ${t}"
+  }
+  if ! systemctl is-active --quiet "$t"; then
+    systemctl status "$t" --no-pager -l >&2 || true
+    die "${t} is still inactive after enable/start"
+  fi
+  log_ok "${t} enabled and active"
 done
 systemctl enable ownswitch-autotune.service >/dev/null 2>&1 || true
 # Apply once now so a fresh install / update picks up current hardware immediately
