@@ -235,6 +235,15 @@ final class RateCapService
         if ($u === '') {
             return ['cap' => null, 'type' => self::TYPE_INTRA, 'customer_id' => null];
         }
+        $snap = \Ownswitch\Services\Dial\DialSnapshotCache::sipByUsername($u);
+        if (is_array($snap) && (string) ($snap['status'] ?? '') === 'active') {
+            $cid = $snap['customer_id'] ?? null;
+            return [
+                'cap' => $this->capOrNull($snap['rate_cap'] ?? null),
+                'type' => self::normalizeType($snap['rate_cap_type'] ?? self::TYPE_INTRA),
+                'customer_id' => ($cid !== null && $cid !== '' && (int) $cid > 0) ? (int) $cid : null,
+            ];
+        }
         try {
             $st = $this->pdo->prepare(
                 "SELECT rate_cap, rate_cap_type, customer_id FROM sip_accounts WHERE username = ? AND status = 'active' LIMIT 1"
@@ -265,6 +274,10 @@ final class RateCapService
     /** @return array{cap:?string,type:string} */
     private function trunkCapRow(int $trunkId): array
     {
+        $snap = \Ownswitch\Services\Dial\DialSnapshotCache::trunk($trunkId);
+        if (is_array($snap)) {
+            return $this->capFromTrunkRow($snap);
+        }
         try {
             $st = $this->pdo->prepare('SELECT rate_cap, rate_cap_type FROM carrier_trunks WHERE id = ? LIMIT 1');
             $st->execute([$trunkId]);

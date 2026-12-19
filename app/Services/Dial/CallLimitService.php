@@ -226,6 +226,13 @@ final class CallLimitService
     /** @return array{max_channels:int,max_cps:int}|null */
     private function sipLimits(string $username): ?array
     {
+        $snap = DialSnapshotCache::sipByUsername($username);
+        if (is_array($snap) && (string) ($snap['status'] ?? '') === 'active') {
+            return [
+                'max_channels' => (int) ($snap['max_channels'] ?? -1),
+                'max_cps' => (int) ($snap['max_cps'] ?? -1),
+            ];
+        }
         try {
             $st = $this->portalDb->prepare(
                 "SELECT max_channels, max_cps FROM sip_accounts
@@ -267,6 +274,13 @@ final class CallLimitService
     /** @return array{max_channels:int,max_cps:int}|null */
     private function trunkLimits(int $trunkId): ?array
     {
+        $snap = DialSnapshotCache::trunk($trunkId);
+        if (is_array($snap) && (string) ($snap['status'] ?? '') === 'active') {
+            return [
+                'max_channels' => (int) ($snap['max_channels'] ?? -1),
+                'max_cps' => (int) ($snap['max_cps'] ?? -1),
+            ];
+        }
         try {
             $st = $this->portalDb->prepare(
                 "SELECT max_channels, max_cps FROM carrier_trunks WHERE id = ? AND status = 'active' LIMIT 1"

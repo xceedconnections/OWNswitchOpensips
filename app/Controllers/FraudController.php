@@ -89,6 +89,7 @@ final class FraudController extends BaseController
         $this->audit($r, 'fraud_rule_update', 'fraud_rules', $id, $before, [
             'threshold' => $threshold, 'window_seconds' => (int) $window, 'action' => $action, 'status' => $status,
         ]);
+        \Ownswitch\Services\Dial\DialSnapshotCache::rebuildQuiet('fraud-rule');
         return $this->redirect($r, '/fraud', 'Fraud rule updated.');
     }
 }

@@ -321,6 +321,10 @@ final class RoutingController extends CrudController
         if ($this->kind === 'plans' || $this->kind === 'rules') {
             $this->pushRoutes();
         }
+        // Deleting a trunk group clears tariff / SIP trunk-group links. Membership edits do not rebuild.
+        if ($this->kind === 'plans') {
+            \Ownswitch\Services\Dial\DialSnapshotCache::rebuildQuiet('trunk-group-delete');
+        }
     }
 
     protected function formValues(Request $r, ?array $existing, array $values): array

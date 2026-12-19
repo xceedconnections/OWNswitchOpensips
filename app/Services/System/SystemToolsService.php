@@ -85,6 +85,7 @@ final class SystemToolsService
                 'binlog' => [],
                 'report_interval_min' => $reportMin,
                 'db_retention' => (new DbRetentionPurgeService(App::db()))->config(),
+                'dial_cache' => $this->dialCacheConfig(),
                 'viewer_timezone' => $viewerTz,
             ];
         }
@@ -142,6 +143,7 @@ final class SystemToolsService
             'runnable' => '1',
         ];
         $jobs[] = $this->dbRetentionJob($viewerTz, $f);
+        $jobs[] = $this->dialCacheJob($viewerTz, $f);
         $jobs[] = [
             'id' => 'scheduler',
             'name' => 'Portal scheduler',
@@ -172,7 +174,7 @@ final class SystemToolsService
         if ($cronFiles !== '') {
             foreach (explode(',', $cronFiles) as $cf) {
                 $cf = trim($cf);
-                if ($cf === '' || $cf === 'ownswitch-report-rollup' || $cf === 'ownswitch-db-retention') {
+                if ($cf === '' || $cf === 'ownswitch-report-rollup' || $cf === 'ownswitch-db-retention' || $cf === 'ownswitch-dial-cache') {
                     continue; // already shown as dedicated jobs
                 }
                 $jobs[] = [
@@ -212,6 +214,7 @@ final class SystemToolsService
             'fields' => $f,
             'report_interval_min' => $reportMin,
             'db_retention' => (new DbRetentionPurgeService(App::db()))->config(),
+            'dial_cache' => $this->dialCacheConfig($f),
             'viewer_timezone' => $viewerTz,
         ];
     }
@@ -412,6 +415,151 @@ final class SystemToolsService
         ];
     }
 
+    /**
+     * @param array<string,string> $helperFields
+     * @return array<string,mixed>
+     */
+    public function dialCacheConfig(array $helperFields = []): array
+    {
+        $enabled = true;
+        $hm = '04:15';
+        $tz = 'Asia/Karachi';
+        $file = App::basePath('storage/scheduler/dial_cache.json');
+        if (is_file($file)) {
+            $raw = json_decode((string) file_get_contents($file), true);
+            if (is_array($raw)) {
+                $enabled = !empty($raw['enabled']);
+                $hm = (string) ($raw['time_hm'] ?? $hm);
+                $tz = (string) ($raw['timezone'] ?? $tz);
+            }
+        }
+        if (($helperFields['dial_cache_time_hm'] ?? '') !== '') {
+            $hm = (string) $helperFields['dial_cache_time_hm'];
+        }
+        if (($helperFields['dial_cache_timezone'] ?? '') !== '') {
+            $tz = (string) $helperFields['dial_cache_timezone'];
+        }
+        if (isset($helperFields['dial_cache_enabled'])) {
+            $enabled = (string) $helperFields['dial_cache_enabled'] === '1';
+        }
+        $status = [];
+        try {
+            $status = \Ownswitch\Services\Dial\DialSnapshotCache::status();
+        } catch (\Throwable) {
+            $status = [];
+        }
+        return [
+            'enabled' => $enabled,
+            'time_hm' => $hm,
+            'timezone' => $tz,
+            'status' => $status,
+            'cron_active' => (string) ($helperFields['dial_cache_cron_active'] ?? ''),
+            'last_line' => (string) ($helperFields['dial_cache_last_line'] ?? ''),
+        ];
+    }
+
+    /**
+     * @param array<string,string> $helperFields
+     * @return array<string,string>
+     */
+    private function dialCacheJob(string $viewerTz, array $helperFields = []): array
+    {
+        $cfg = $this->dialCacheConfig($helperFields);
+        $enabled = !empty($cfg['enabled']);
+        $hm = (string) $cfg['time_hm'];
+        $tz = (string) $cfg['timezone'];
+        $active = (string) ($cfg['cron_active'] ?? '');
+        if ($active === '') {
+            $active = is_file('/etc/cron.d/ownswitch-dial-cache') ? 'active' : ($enabled ? 'pending' : 'disabled');
+        }
+        if (!$enabled) {
+            $active = 'disabled';
+        }
+        $status = is_array($cfg['status'] ?? null) ? $cfg['status'] : [];
+        $last = (string) ($status['built_at'] ?? '');
+        if ($last !== '') {
+            $last = Timezone::formatAny($last, $viewerTz);
+        } elseif (trim((string) ($cfg['last_line'] ?? '')) !== '') {
+            $last = trim((string) $cfg['last_line']);
+        }
+        return [
+            'id' => 'dial_cache',
+            'name' => 'Dial cache (clear + rebuild)',
+            'schedule' => $enabled ? ('Daily ' . $hm . ' ' . $tz) : 'Daily rebuild off',
+            'timezone' => $tz,
+            'time_hm' => $hm,
+            'active' => $active,
+            'enabled' => $enabled ? '1' : '0',
+            'next' => '',
+            'last' => $last,
+            'editable' => '1',
+            'runnable' => '1',
+        ];
+    }
+
+    /**
+     * @param array{enabled?:bool,time_hm?:string,timezone?:string} $in
+     * @return array{ok:bool,detail:string}
+     */
+    public function setDialCacheSchedule(array $in): array
+    {
+        $enabled = !empty($in['enabled']);
+        $hm = trim((string) ($in['time_hm'] ?? '04:15'));
+        $tz = trim((string) ($in['timezone'] ?? 'Asia/Karachi'));
+        if (!preg_match('/^([01]?[0-9]|2[0-3]):([0-5][0-9])$/', $hm)) {
+            return ['ok' => false, 'detail' => 'Invalid time. Use HH:MM (24-hour).'];
+        }
+        $parts = explode(':', $hm);
+        $hm = sprintf('%02d:%02d', (int) $parts[0], (int) $parts[1]);
+        $tz = Timezone::normalize($tz);
+        $path = App::basePath('storage/scheduler/dial_cache.json');
+        $dir = dirname($path);
+        if (!is_dir($dir)) {
+            @mkdir($dir, 0770, true);
+        }
+        @file_put_contents($path, json_encode([
+            'enabled' => $enabled,
+            'time_hm' => $hm,
+            'timezone' => $tz,
+            'updated_at_utc' => gmdate('c'),
+        ], JSON_PRETTY_PRINT) . "\n", LOCK_EX);
+
+        if (!is_file(self::BIN)) {
+            return [
+                'ok' => true,
+                'detail' => 'Dial cache schedule saved in the portal. Install System Tools helper so cron.d is updated.',
+            ];
+        }
+        $res = SudoHelper::run(self::BIN, [
+            'cron-set-dial-cache',
+            $enabled ? '1' : '0',
+            $hm,
+            $tz,
+        ]);
+        return [
+            'ok' => !empty($res['ok']),
+            'detail' => (string) ($res['detail'] ?? ($enabled ? 'Dial cache schedule saved.' : 'Dial cache daily rebuild disabled.')),
+        ];
+    }
+
+    /** @return array{ok:bool,detail:string} */
+    public function runDialCacheNow(): array
+    {
+        @set_time_limit(0);
+        if (is_file(self::BIN)) {
+            $res = SudoHelper::run(self::BIN, ['cron-run-dial-cache']);
+            if (!empty($res['ok'])) {
+                return ['ok' => true, 'detail' => (string) $res['detail']];
+            }
+        }
+        try {
+            $built = \Ownswitch\Services\Dial\DialSnapshotCache::clearAndRebuild(App::db(), 'manual');
+            return ['ok' => !empty($built['ok']), 'detail' => (string) ($built['detail'] ?? 'Dial cache rebuild finished.')];
+        } catch (\Throwable $e) {
+            return ['ok' => false, 'detail' => 'Dial cache rebuild failed: ' . mb_substr($e->getMessage(), 0, 240)];
+        }
+    }
+
     /** Last successful CDR→Reports rollup, shown in the admin's profile timezone. */
     private function reportLastRollupDisplay(string $viewerTz): string
     {
@@ -519,6 +667,7 @@ final class SystemToolsService
                 'runnable' => '1',
             ],
             $this->dbRetentionJob($viewerTz),
+            $this->dialCacheJob($viewerTz),
         ];
     }
 

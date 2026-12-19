@@ -108,6 +108,7 @@ final class PrefixImportController extends BaseController
             }
             $n = (new PrefixCsvService($this->db()))->importRows($preview['rows']);
             ImportUploadStore::forget($token);
+            \Ownswitch\Services\Dial\DialSnapshotCache::rebuildQuiet('prefix-import');
             return $this->view('prefixes/import', [
                 'title' => 'Prefix import / export', 'step' => 'upload', 'flash' => "Imported {$n} prefix(es).",
                 'token' => null, 'headers' => [], 'map' => [], 'sample' => [], 'row_count' => 0, 'preview' => null,

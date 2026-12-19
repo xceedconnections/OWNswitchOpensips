@@ -104,6 +104,7 @@ final class SystemToolsController extends BaseController
             'dbRetention' => is_array($cron['db_retention'] ?? null)
                 ? $cron['db_retention']
                 : (new \Ownswitch\Services\System\DbRetentionPurgeService($this->db()))->config(),
+            'dialCache' => is_array($cron['dial_cache'] ?? null) ? $cron['dial_cache'] : $tools->dialCacheConfig(),
             'viewerTimezone' => $viewerTz,
             'restartStatus' => $restart,
             'apiEnabled' => $apiEnabled,
@@ -281,6 +282,7 @@ final class SystemToolsController extends BaseController
             ]);
         } catch (\Throwable) {
         }
+        \Ownswitch\Services\Dial\DialSnapshotCache::rebuildQuiet('admin-sip');
         $flash = 'Admin SIP ' . (string) ($res['username'] ?? '') . ' created.';
         $type = 'success';
         if (!empty($res['warning'])) {
@@ -308,6 +310,7 @@ final class SystemToolsController extends BaseController
             return $this->redirect($r, '/settings/system-tools?tab=admin-sip', (string) ($res['error'] ?? 'Update failed'), 'danger');
         }
         $label = ($res['phone_type'] ?? '') === 'udp' ? 'UDP softphone' : 'WebRTC webphone';
+        \Ownswitch\Services\Dial\DialSnapshotCache::rebuildQuiet('admin-sip');
         return $this->redirect($r, '/settings/system-tools?tab=admin-sip', 'Phone type set to ' . $label . '.', 'success');
     }
 
@@ -334,6 +337,7 @@ final class SystemToolsController extends BaseController
             $this->audit($r, 'admin_sip_reset', 'sip_accounts', $id, null, ['username' => $user]);
         } catch (\Throwable) {
         }
+        \Ownswitch\Services\Dial\DialSnapshotCache::rebuildQuiet('admin-sip');
         $flash = 'Password reset for ' . $user . '.';
         $type = 'success';
         if (!empty($res['warning'])) {
@@ -367,6 +371,7 @@ final class SystemToolsController extends BaseController
             ]);
         } catch (\Throwable) {
         }
+        \Ownswitch\Services\Dial\DialSnapshotCache::rebuildQuiet('admin-sip');
         return $this->redirect($r, '/settings/system-tools?tab=admin-sip', 'Admin SIP deleted.', 'success');
     }
 
@@ -490,6 +495,30 @@ final class SystemToolsController extends BaseController
                 $res['ok'] ? 'success' : 'danger'
             );
         }
+        if ($job === 'dial_cache') {
+            $tz = trim((string) $r->input('dial_cache_timezone', ''));
+            if ($tz === '') {
+                $tz = $this->userTimezone($r);
+            }
+            $res = $tools->setDialCacheSchedule([
+                'enabled' => (string) $r->input('dial_cache_enabled', '0') === '1',
+                'time_hm' => trim((string) $r->input('dial_cache_time', '04:15')),
+                'timezone' => $tz,
+            ]);
+            try {
+                $this->audit($r, 'system_tools_cron_save', 'system', null, null, [
+                    'job' => 'dial_cache',
+                    'ok' => $res['ok'],
+                ]);
+            } catch (\Throwable) {
+            }
+            return $this->redirect(
+                $r,
+                '/settings/system-tools?tab=cron',
+                $res['detail'],
+                $res['ok'] ? 'success' : 'danger'
+            );
+        }
         if ($job === 'db_retention' || $job === 'retention') {
             $tz = trim((string) $r->input('db_retention_timezone', ''));
             if ($tz === '') {
@@ -566,6 +595,22 @@ final class SystemToolsController extends BaseController
             try {
                 $this->audit($r, 'system_tools_cron_run', 'system', null, null, [
                     'job' => 'report',
+                    'ok' => $res['ok'],
+                ]);
+            } catch (\Throwable) {
+            }
+            return $this->redirect(
+                $r,
+                '/settings/system-tools?tab=cron',
+                $res['detail'],
+                $res['ok'] ? 'success' : 'danger'
+            );
+        }
+        if ($job === 'dial_cache') {
+            $res = $tools->runDialCacheNow();
+            try {
+                $this->audit($r, 'system_tools_cron_run', 'system', null, null, [
+                    'job' => 'dial_cache',
                     'ok' => $res['ok'],
                 ]);
             } catch (\Throwable) {

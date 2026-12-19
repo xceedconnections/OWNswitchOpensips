@@ -7,6 +7,7 @@ namespace Ownswitch\Services\Dial;
 use Ownswitch\Services\Billing\RateResolver;
 use Ownswitch\Support\DstFormat;
 use Ownswitch\Support\DstPrefixMap;
+use Ownswitch\Services\Dial\DialSnapshotCache;
 use Ownswitch\Support\MediaPolicy;
 use PDO;
 
@@ -231,6 +232,14 @@ final class DialInviteService
     private function loadAccount(string $user): ?array
     {
         $cacheKey = 'acct:' . strtolower($user);
+        if (DialSnapshotCache::ensureReady($this->pdo)) {
+            $snap = DialSnapshotCache::sipByUsername($user);
+            if (!is_array($snap) || (string) ($snap['status'] ?? '') !== 'active') {
+                return null;
+            }
+            unset($snap['username']);
+            return $snap;
+        }
         $cached = DialHotCache::get($cacheKey);
         if (is_array($cached)) {
             return $cached;
@@ -375,6 +384,10 @@ final class DialInviteService
     {
         if ($sipId <= 0) {
             return false;
+        }
+        $snapCli = DialSnapshotCache::hasCliRestriction($sipId);
+        if ($snapCli !== null) {
+            return $snapCli;
         }
         $cacheKey = 'cli:' . $sipId;
         $cached = DialHotCache::get($cacheKey);

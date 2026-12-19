@@ -212,27 +212,33 @@ function diald_build_handler(): callable
                 return [$empty, 1];
             }
             $cacheKey = 'prof:' . strtolower($user);
-            $cached = DialHotCache::get($cacheKey);
-            if (is_string($cached) && $cached !== '' && !str_contains($cached, 'cid=;') && !str_ends_with($cached, 'cid=')) {
-                return [$cached, 1];
-            }
-            try {
-                $st = $state->pdo->prepare(
-                    "SELECT s.dnc_group_id, s.caller_id_mode, s.caller_id, s.media_policy, s.dtmf_pass,
-                            s.cid_min_len, s.cid_max_len, s.dst_format, s.status, s.customer_id,
-                            c.status AS customer_status
-                     FROM sip_accounts s
-                     LEFT JOIN customers c ON c.id = s.customer_id
-                     WHERE s.username = ? LIMIT 1"
-                );
-                $st->execute([$user]);
-                $row = $st->fetch(\PDO::FETCH_ASSOC);
-            } catch (\Throwable) {
-                return [$empty, 1];
+            $row = \Ownswitch\Services\Dial\DialSnapshotCache::sipByUsername($user);
+            $fromSnap = is_array($row);
+            if (!$fromSnap) {
+                $cached = DialHotCache::get($cacheKey);
+                if (is_string($cached) && $cached !== '' && !str_contains($cached, 'cid=;') && !str_ends_with($cached, 'cid=')) {
+                    return [$cached, 1];
+                }
+                try {
+                    $st = $state->pdo->prepare(
+                        "SELECT s.dnc_group_id, s.caller_id_mode, s.caller_id, s.media_policy, s.dtmf_pass,
+                                s.cid_min_len, s.cid_max_len, s.dst_format, s.status, s.customer_id,
+                                c.status AS customer_status
+                         FROM sip_accounts s
+                         LEFT JOIN customers c ON c.id = s.customer_id
+                         WHERE s.username = ? LIMIT 1"
+                    );
+                    $st->execute([$user]);
+                    $row = $st->fetch(\PDO::FETCH_ASSOC);
+                } catch (\Throwable) {
+                    return [$empty, 1];
+                }
             }
             if (!is_array($row) || ($row['status'] ?? '') !== 'active') {
                 $out = 'dncid=0;cid_mode=passthrough;media=relay;dtmf=1;allow=0;cidmin=0;cidmax=0;dstfmt=as_is';
-                DialHotCache::set($cacheKey, $out, 15);
+                if (!$fromSnap) {
+                    DialHotCache::set($cacheKey, $out, 15);
+                }
                 return [$out, 1];
             }
             $allow = \Ownswitch\Support\CustomerAccountStatus::allowsDialing(
@@ -278,7 +284,9 @@ function diald_build_handler(): callable
                 $profParts[] = 'cid=' . $cidDigits;
             }
             $out = implode(';', $profParts);
-            DialHotCache::set($cacheKey, $out, 20);
+            if (!$fromSnap) {
+                DialHotCache::set($cacheKey, $out, 20);
+            }
             return [$out, 1];
         }
 
@@ -302,6 +310,20 @@ function diald_build_handler(): callable
             $cli = preg_replace('/\D+/', '', (string) ($parts[2] ?? '')) ?? '';
             if ($user === '' || $cli === '' || strlen($cli) < 3) {
                 return ['ALLOW skip', 1];
+            }
+            $snapSip = \Ownswitch\Services\Dial\DialSnapshotCache::sipByUsername($user);
+            if (is_array($snapSip)) {
+                $sipId = (int) ($snapSip['id'] ?? 0);
+                if ($sipId <= 0) {
+                    return ['ALLOW no-sip', 1];
+                }
+                $hit = \Ownswitch\Services\Dial\DialSnapshotCache::cliRestricted($sipId, $cli);
+                if ($hit === true) {
+                    return ['DENY CLI restricted', 0];
+                }
+                if ($hit === false) {
+                    return ['ALLOW ok', 1];
+                }
             }
             $cacheKey = 'cli:' . strtolower($user) . ':' . $cli;
             $cached = DialHotCache::get($cacheKey);

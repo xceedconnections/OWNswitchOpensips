@@ -150,7 +150,9 @@ final class DncService
         }
         $st = $this->pdo->prepare('INSERT INTO dnc_groups (name, status, notes) VALUES (?,?,?)');
         $st->execute([$name, $status, $notes !== null && trim($notes) !== '' ? trim($notes) : null]);
-        return (int) $this->pdo->lastInsertId();
+        $id = (int) $this->pdo->lastInsertId();
+        \Ownswitch\Services\Dial\DialSnapshotCache::rebuildQuiet('dnc-group');
+        return $id;
     }
 
     public function updateGroup(int $id, string $name, string $status, ?string $notes): void
@@ -165,6 +167,7 @@ final class DncService
         $st = $this->pdo->prepare('UPDATE dnc_groups SET name = ?, status = ?, notes = ? WHERE id = ?');
         $st->execute([$name, $status, $notes !== null && trim($notes) !== '' ? trim($notes) : null, $id]);
         $this->rebuildGroupCache($id);
+        \Ownswitch\Services\Dial\DialSnapshotCache::rebuildQuiet('dnc-group');
     }
 
     public function deleteGroup(int $id): void
@@ -172,6 +175,7 @@ final class DncService
         $this->pdo->prepare('UPDATE carrier_trunks SET dnc_group_id = NULL WHERE dnc_group_id = ?')->execute([$id]);
         $this->pdo->prepare('DELETE FROM dnc_groups WHERE id = ?')->execute([$id]);
         $this->dropGroupCache($id);
+        \Ownswitch\Services\Dial\DialSnapshotCache::rebuildQuiet('dnc-group');
     }
 
     /**
@@ -241,6 +245,7 @@ final class DncService
         }
         $this->bumpCount($groupId, 1);
         $this->cacheAdd($groupId, self::nanpAliases($digits));
+        \Ownswitch\Services\Dial\DialSnapshotCache::rebuildQuiet('dnc-number');
         return $digits;
     }
 
@@ -281,6 +286,7 @@ final class DncService
         if ($n > 0) {
             $this->bumpCount($groupId, -$n);
             $this->cacheRemove($groupId, $digits);
+            \Ownswitch\Services\Dial\DialSnapshotCache::rebuildQuiet('dnc-number');
         }
         return $n;
     }
@@ -362,6 +368,9 @@ final class DncService
             $flushAdd();
         } elseif ($ok > 0) {
             $this->recount($groupId);
+        }
+        if ($ok > 0) {
+            \Ownswitch\Services\Dial\DialSnapshotCache::rebuildQuiet('dnc-import');
         }
         return ['ok' => $ok, 'skipped' => $skipped, 'errors' => $errors];
     }

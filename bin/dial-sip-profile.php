@@ -26,6 +26,8 @@ if ($user === '') {
     exit(0);
 }
 
+$row = \Ownswitch\Services\Dial\DialSnapshotCache::sipByUsername($user);
+if (!is_array($row)) {
 try {
     $st = App::db()->prepare(
         "SELECT s.dnc_group_id, s.caller_id_mode, s.caller_id, s.media_policy, s.dtmf_pass,
@@ -40,6 +42,7 @@ try {
 } catch (\Throwable) {
     fwrite(STDOUT, $empty . "\n");
     exit(0);
+}
 }
 
 if (!is_array($row) || ($row['status'] ?? '') !== 'active') {

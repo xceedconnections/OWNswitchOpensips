@@ -173,6 +173,7 @@ final class SettingsController extends BaseController
             }
         }
         $this->audit($r, 'settings_update', 'system_settings', null, array_intersect_key($before, $clean), $clean);
+        \Ownswitch\Services\Dial\DialSnapshotCache::rebuildQuiet('settings');
         $msg = 'Settings saved.';
         if (array_key_exists('failover_sip_codes', $clean)
             && (($before['failover_sip_codes'] ?? null) !== ($clean['failover_sip_codes'] ?? null))) {

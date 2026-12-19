@@ -125,6 +125,9 @@ final class PrefixController extends CrudController
         $this->audit($r, 'prefix_bulk_delete', 'prefixes', null, null, [
             'mode' => $mode, 'count' => $n, 'q' => $q,
         ]);
+        if ($n > 0) {
+            \Ownswitch\Services\Dial\DialSnapshotCache::rebuildQuiet('prefix-bulk-delete');
+        }
         $qs = $q !== '' ? ('?q=' . rawurlencode($q)) : '';
         return $this->redirect(
             $r,
@@ -179,6 +182,9 @@ final class PrefixController extends CrudController
             $repo->syncTariffDestinations($updated, $destination);
         }
 
+        if ($updated !== []) {
+            \Ownswitch\Services\Dial\DialSnapshotCache::rebuildQuiet('prefix-destination');
+        }
         $this->audit($r, 'prefix_bulk_destination', 'prefixes', null, null, [
             'destination' => $destination,
             'prefix_match' => $matchRaw,

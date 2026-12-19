@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ownswitch\Services\Billing;
 
 use Ownswitch\Services\Dial\DialHotCache;
+use Ownswitch\Services\Dial\DialSnapshotCache;
 use Ownswitch\Services\Settings\SettingsService;
 use Ownswitch\Support\Destination;
 use PDO;
@@ -33,13 +34,16 @@ final class RateResolver
     {
         $hint = preg_replace('/\D+/', '', (string) ($dialPrefixHint ?? '')) ?? '';
         $dstKey = preg_replace('/\D+/', '', $dst) ?? '';
+        $useSnap = DialSnapshotCache::ensureReady($this->pdo);
         $cacheKey = 'rate:c:' . $customerId . ':' . $dstKey . ':' . $hint . ':' . ($recoverStripped ? '1' : '0');
-        $cached = DialHotCache::get($cacheKey);
-        if ($cached === false) {
-            return null;
-        }
-        if (is_array($cached)) {
-            return $cached;
+        if (!$useSnap) {
+            $cached = DialHotCache::get($cacheKey);
+            if ($cached === false) {
+                return null;
+            }
+            if (is_array($cached)) {
+                return $cached;
+            }
         }
 
         $hint = preg_replace('/\D+/', '', (string) ($dialPrefixHint ?? '')) ?? '';
@@ -47,22 +51,30 @@ final class RateResolver
         if ($hint !== '' && $dst !== '' && !str_starts_with($dst, $hint)) {
             $withHint = $this->customerMatch($customerId, $hint . $dst);
             if ($withHint !== null) {
-                DialHotCache::set($cacheKey, $withHint, 12);
+                if (!$useSnap) {
+                    DialHotCache::set($cacheKey, $withHint, 12);
+                }
                 return $withHint;
             }
         }
         $direct = $this->customerMatch($customerId, $dst);
         if ($direct !== null) {
-            DialHotCache::set($cacheKey, $direct, 12);
+            if (!$useSnap) {
+                DialHotCache::set($cacheKey, $direct, 12);
+            }
             return $direct;
         }
         if (!$recoverStripped || $dst === '') {
-            DialHotCache::set($cacheKey, false, 8);
+            if (!$useSnap) {
+                DialHotCache::set($cacheKey, false, 8);
+            }
             return null;
         }
         // Older ACC rows with no pp column: try each non-blank plan prefix once.
         $via = $this->customerMatchViaPlanPrefixes($customerId, $dst);
-        DialHotCache::set($cacheKey, $via ?? false, $via !== null ? 12 : 8);
+        if (!$useSnap) {
+            DialHotCache::set($cacheKey, $via ?? false, $via !== null ? 12 : 8);
+        }
         return $via;
     }
 
@@ -73,20 +85,36 @@ final class RateResolver
      */
     private function customerMatch(int $customerId, string $dst): ?array
     {
-        $c = $this->pdo->prepare('SELECT rate_plan_id FROM customers WHERE id = ?');
-        $c->execute([$customerId]);
-        $planId = $c->fetchColumn();
-        if (!$planId) {
+        $plan = null;
+        $planId = 0;
+        if (DialSnapshotCache::ready()) {
+            $cust = DialSnapshotCache::customer($customerId);
+            $planId = (int) ($cust['rate_plan_id'] ?? 0);
+            $cachedPlan = $planId > 0 ? DialSnapshotCache::plan($planId) : null;
+            if (is_array($cachedPlan) && (string) ($cachedPlan['status'] ?? '') === 'active') {
+                $plan = $cachedPlan;
+            }
+        }
+        if ($plan === null) {
+            $c = $this->pdo->prepare('SELECT rate_plan_id FROM customers WHERE id = ?');
+            $c->execute([$customerId]);
+            $planId = (int) $c->fetchColumn();
+            if ($planId <= 0) {
+                return null;
+            }
+            $p = $this->pdo->prepare("SELECT * FROM rate_plans WHERE id = ? AND status = 'active'");
+            $p->execute([$planId]);
+            $plan = $p->fetch(PDO::FETCH_ASSOC);
+            if (!$plan) {
+                return null;
+            }
+        }
+        if ($planId <= 0) {
             return null;
         }
-        $p = $this->pdo->prepare("SELECT * FROM rate_plans WHERE id = ? AND status = 'active'");
-        $p->execute([$planId]);
-        $plan = $p->fetch(PDO::FETCH_ASSOC);
-        if (!$plan) {
-            return null;
-        }
-        $defI = $this->positive($plan['initial_increment'], $this->settings->int('default_customer_initial', 6));
-        $defS = $this->positive($plan['subsequent_increment'], $this->settings->int('default_customer_subsequent', 6));
+        $defs = DialSnapshotCache::ready() ? DialSnapshotCache::defaults() : null;
+        $defI = $this->positive($plan['initial_increment'], $defs['customer_initial'] ?? $this->settings->int('default_customer_initial', 6));
+        $defS = $this->positive($plan['subsequent_increment'], $defs['customer_subsequent'] ?? $this->settings->int('default_customer_subsequent', 6));
         $dial = $this->matchPlanPrefix((int) $planId, $dst);
         if ($dial !== null && $dial['remainder'] === '') {
             return null;
@@ -120,15 +148,30 @@ final class RateResolver
             if ($cands === []) {
                 continue;
             }
-            $in = Destination::placeholders($cands);
-            $hit = $this->longest(
-                "SELECT prefix, destination, rate, rate_inter, initial_increment, subsequent_increment, additional_time,
-                        connect_fee, routing_plan_id, plan_prefix_id
-                 FROM rate_plan_tariffs WHERE rate_plan_id = ? AND status = 'active' AND prefix IN ({$in})
-                 {$attempt['sql']}
-                 AND (effective_from IS NULL OR effective_from <= ?) AND (effective_to IS NULL OR effective_to > ?)",
-                [(int) $planId, ...$cands, ...$attempt['params'], $now, $now]
-            );
+            $hit = null;
+            if (DialSnapshotCache::ready()) {
+                $ppKey = 0;
+                if (str_contains((string) $attempt['sql'], 'plan_prefix_id =')) {
+                    $ppKey = (int) ($attempt['params'][0] ?? 0);
+                }
+                foreach ($cands as $cand) {
+                    $rowHit = DialSnapshotCache::tariff((int) $planId, $ppKey, $cand);
+                    if ($rowHit !== null && DialSnapshotCache::rowEffective($rowHit, $now)) {
+                        $hit = $rowHit;
+                        break;
+                    }
+                }
+            } else {
+                $in = Destination::placeholders($cands);
+                $hit = $this->longest(
+                    "SELECT prefix, destination, rate, rate_inter, initial_increment, subsequent_increment, additional_time,
+                            connect_fee, routing_plan_id, plan_prefix_id
+                     FROM rate_plan_tariffs WHERE rate_plan_id = ? AND status = 'active' AND prefix IN ({$in})
+                     {$attempt['sql']}
+                     AND (effective_from IS NULL OR effective_from <= ?) AND (effective_to IS NULL OR effective_to > ?)",
+                    [(int) $planId, ...$cands, ...$attempt['params'], $now, $now]
+                );
+            }
             if ($hit !== null) {
                 $row = $hit;
                 $lookup = (string) $attempt['lookup'];
@@ -138,11 +181,21 @@ final class RateResolver
         if ($row === null) {
             $cands = Destination::candidates($dst);
             if ($cands !== []) {
-                $in = Destination::placeholders($cands);
-                $row = $this->longest(
-                    "SELECT * FROM customer_rate_overrides WHERE customer_id = ? AND status = 'active' AND prefix IN ({$in})",
-                    [$customerId, ...$cands]
-                );
+                if (DialSnapshotCache::ready()) {
+                    foreach ($cands as $cand) {
+                        $ov = DialSnapshotCache::override($customerId, $cand);
+                        if ($ov !== null) {
+                            $row = $ov;
+                            break;
+                        }
+                    }
+                } else {
+                    $in = Destination::placeholders($cands);
+                    $row = $this->longest(
+                        "SELECT * FROM customer_rate_overrides WHERE customer_id = ? AND status = 'active' AND prefix IN ({$in})",
+                        [$customerId, ...$cands]
+                    );
+                }
                 if ($row !== null) {
                     $source = 'override';
                     $lookup = $dst;
@@ -187,19 +240,34 @@ final class RateResolver
             return null;
         }
         try {
-            $c = $this->pdo->prepare('SELECT rate_plan_id FROM customers WHERE id = ?');
-            $c->execute([$customerId]);
-            $planId = (int) $c->fetchColumn();
+            $planId = 0;
+            $prefixes = [];
+            if (DialSnapshotCache::ready()) {
+                $cust = DialSnapshotCache::customer($customerId);
+                $planId = (int) ($cust['rate_plan_id'] ?? 0);
+                foreach (DialSnapshotCache::planPrefixes($planId) as $pp) {
+                    if ((string) ($pp['prefix'] ?? '') !== '') {
+                        $prefixes[] = (string) $pp['prefix'];
+                    }
+                }
+            } else {
+                $c = $this->pdo->prepare('SELECT rate_plan_id FROM customers WHERE id = ?');
+                $c->execute([$customerId]);
+                $planId = (int) $c->fetchColumn();
+                if ($planId <= 0) {
+                    return null;
+                }
+                $st = $this->pdo->prepare(
+                    "SELECT prefix FROM plan_prefixes
+                     WHERE rate_plan_id = ? AND status = 'active' AND prefix <> ''
+                     ORDER BY CHAR_LENGTH(prefix) DESC, id ASC"
+                );
+                $st->execute([$planId]);
+                $prefixes = $st->fetchAll(PDO::FETCH_COLUMN) ?: [];
+            }
             if ($planId <= 0) {
                 return null;
             }
-            $st = $this->pdo->prepare(
-                "SELECT prefix FROM plan_prefixes
-                 WHERE rate_plan_id = ? AND status = 'active' AND prefix <> ''
-                 ORDER BY CHAR_LENGTH(prefix) DESC, id ASC"
-            );
-            $st->execute([$planId]);
-            $prefixes = $st->fetchAll(PDO::FETCH_COLUMN) ?: [];
         } catch (\Throwable) {
             return null;
         }
@@ -225,12 +293,19 @@ final class RateResolver
         if ($customerId <= 0 || $dst === '') {
             return $dst;
         }
-        try {
-            $c = $this->pdo->prepare('SELECT rate_plan_id FROM customers WHERE id = ?');
-            $c->execute([$customerId]);
-            $planId = $c->fetchColumn();
-        } catch (\Throwable) {
-            return $dst;
+        $planId = 0;
+        if (DialSnapshotCache::ensureReady($this->pdo)) {
+            $cust = DialSnapshotCache::customer($customerId);
+            $planId = (int) ($cust['rate_plan_id'] ?? 0);
+        }
+        if ($planId <= 0) {
+            try {
+                $c = $this->pdo->prepare('SELECT rate_plan_id FROM customers WHERE id = ?');
+                $c->execute([$customerId]);
+                $planId = $c->fetchColumn();
+            } catch (\Throwable) {
+                return $dst;
+            }
         }
         if (!$planId) {
             return $dst;
@@ -248,36 +323,56 @@ final class RateResolver
     public function carrier(int $trunkId, string $dst): ?array
     {
         $dstKey = preg_replace('/\D+/', '', $dst) ?? '';
+        $useSnap = DialSnapshotCache::ensureReady($this->pdo);
         $cacheKey = 'rate:v:' . $trunkId . ':' . $dstKey;
-        $cached = DialHotCache::get($cacheKey);
-        if ($cached === false) {
-            return null;
-        }
-        if (is_array($cached)) {
-            return $cached;
+        if (!$useSnap) {
+            $cached = DialHotCache::get($cacheKey);
+            if ($cached === false) {
+                return null;
+            }
+            if (is_array($cached)) {
+                return $cached;
+            }
         }
 
-        $t = $this->pdo->prepare(
-            'SELECT id, carrier_id, initial_increment, subsequent_increment, default_rate, connect_fee
-             FROM carrier_trunks WHERE id = ? LIMIT 1'
-        );
-        $t->execute([$trunkId]);
-        $trunk = $t->fetch(PDO::FETCH_ASSOC);
+        $trunk = $useSnap ? DialSnapshotCache::trunk($trunkId) : null;
+        if (!is_array($trunk)) {
+            $t = $this->pdo->prepare(
+                'SELECT id, carrier_id, initial_increment, subsequent_increment, default_rate, connect_fee
+                 FROM carrier_trunks WHERE id = ? LIMIT 1'
+            );
+            $t->execute([$trunkId]);
+            $trunk = $t->fetch(PDO::FETCH_ASSOC);
+        }
         if (!$trunk) {
-            DialHotCache::set($cacheKey, false, 8);
+            if (!$useSnap) {
+                DialHotCache::set($cacheKey, false, 8);
+            }
             return null;
         }
-        $defI = $this->positive($trunk['initial_increment'], $this->settings->int('default_carrier_initial', 6));
-        $defS = $this->positive($trunk['subsequent_increment'], $this->settings->int('default_carrier_subsequent', 6));
+        $defs = $useSnap ? DialSnapshotCache::defaults() : null;
+        $defI = $this->positive($trunk['initial_increment'], $defs['carrier_initial'] ?? $this->settings->int('default_carrier_initial', 6));
+        $defS = $this->positive($trunk['subsequent_increment'], $defs['carrier_subsequent'] ?? $this->settings->int('default_carrier_subsequent', 6));
         $cands = Destination::candidates($dst);
-        $in = Destination::placeholders($cands);
         $now = gmdate('Y-m-d H:i:s');
-        $row = $cands === [] ? null : $this->longest(
-            "SELECT prefix, rate, rate_inter, initial_increment, subsequent_increment, additional_time, connect_fee
-             FROM carrier_tariffs WHERE carrier_id = ? AND status = 'active' AND prefix IN ({$in})
-             AND (effective_from IS NULL OR effective_from <= ?) AND (effective_to IS NULL OR effective_to > ?)",
-            [(int) $trunk['carrier_id'], ...$cands, $now, $now]
-        );
+        $row = null;
+        if ($cands !== [] && $useSnap) {
+            foreach ($cands as $cand) {
+                $hit = DialSnapshotCache::carrierTariff((int) $trunk['carrier_id'], $cand);
+                if ($hit !== null && DialSnapshotCache::rowEffective($hit, $now)) {
+                    $row = $hit;
+                    break;
+                }
+            }
+        } elseif ($cands !== []) {
+            $in = Destination::placeholders($cands);
+            $row = $this->longest(
+                "SELECT prefix, rate, rate_inter, initial_increment, subsequent_increment, additional_time, connect_fee
+                 FROM carrier_tariffs WHERE carrier_id = ? AND status = 'active' AND prefix IN ({$in})
+                 AND (effective_from IS NULL OR effective_from <= ?) AND (effective_to IS NULL OR effective_to > ?)",
+                [(int) $trunk['carrier_id'], ...$cands, $now, $now]
+            );
+        }
         if ($row !== null) {
             $intra = (string) $row['rate'];
             $out = [
@@ -289,7 +384,9 @@ final class RateResolver
                 'connect_fee' => $row['connect_fee'] !== null ? (string) $row['connect_fee'] : (string) $trunk['connect_fee'],
                 'prefix' => (string) $row['prefix'], 'source' => 'carrier_tariff', 'carrier_id' => (int) $trunk['carrier_id'],
             ];
-            DialHotCache::set($cacheKey, $out, 12);
+            if (!$useSnap) {
+                DialHotCache::set($cacheKey, $out, 12);
+            }
             return $out;
         }
         if ($trunk['default_rate'] !== null) {
@@ -299,10 +396,14 @@ final class RateResolver
                 'initial' => $defI, 'subsequent' => $defS,
                 'connect_fee' => (string) $trunk['connect_fee'], 'prefix' => '', 'source' => 'trunk_default', 'carrier_id' => (int) $trunk['carrier_id'],
             ];
-            DialHotCache::set($cacheKey, $out, 12);
+            if (!$useSnap) {
+                DialHotCache::set($cacheKey, $out, 12);
+            }
             return $out;
         }
-        DialHotCache::set($cacheKey, false, 8);
+        if (!$useSnap) {
+            DialHotCache::set($cacheKey, false, 8);
+        }
         return null;
     }
 
@@ -316,16 +417,21 @@ final class RateResolver
         if ($planId <= 0 || $dst === '' || !$this->planPrefixColumn()) {
             return null;
         }
-        try {
-            $st = $this->pdo->prepare(
-                "SELECT id, prefix, name FROM plan_prefixes
-                 WHERE rate_plan_id = ? AND status = 'active'
-                 ORDER BY CHAR_LENGTH(prefix) DESC, id ASC"
-            );
-            $st->execute([$planId]);
-            $rows = $st->fetchAll(PDO::FETCH_ASSOC) ?: [];
-        } catch (\Throwable) {
-            return null;
+        $rows = [];
+        if (DialSnapshotCache::ready()) {
+            $rows = DialSnapshotCache::planPrefixes($planId);
+        } else {
+            try {
+                $st = $this->pdo->prepare(
+                    "SELECT id, prefix, name FROM plan_prefixes
+                     WHERE rate_plan_id = ? AND status = 'active'
+                     ORDER BY CHAR_LENGTH(prefix) DESC, id ASC"
+                );
+                $st->execute([$planId]);
+                $rows = $st->fetchAll(PDO::FETCH_ASSOC) ?: [];
+            } catch (\Throwable) {
+                return null;
+            }
         }
         $blank = null;
         foreach ($rows as $row) {
@@ -404,6 +510,9 @@ final class RateResolver
 
     private function versionId(int $planId): ?int
     {
+        if (DialSnapshotCache::ready()) {
+            return DialSnapshotCache::planVersion($planId);
+        }
         $st = $this->pdo->prepare('SELECT id FROM rate_plan_versions WHERE rate_plan_id = ? ORDER BY version_no DESC LIMIT 1');
         $st->execute([$planId]);
         $v = $st->fetchColumn();
@@ -431,7 +540,9 @@ final class RateResolver
             'additional_time' => max(0, $additionalTime),
             'initial' => $i, 'subsequent' => $s, 'connect_fee' => $fee,
             'min_billable' => (int) $plan['min_billable_seconds'],
-            'charge_connect_on_zero' => (bool) $plan['charge_connect_on_zero'] || $this->settings->bool('charge_connect_on_zero'),
+            'charge_connect_on_zero' => (bool) $plan['charge_connect_on_zero'] || (DialSnapshotCache::ready()
+                ? DialSnapshotCache::defaults()['charge_connect_on_zero']
+                : $this->settings->bool('charge_connect_on_zero')),
             'prefix' => $prefix, 'destination' => $dest, 'source' => $source,
             'rate_plan_id' => (int) $plan['id'], 'version_id' => $versionId, 'currency' => (string) $plan['currency'],
             'routing_plan_id' => null,

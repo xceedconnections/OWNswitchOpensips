@@ -19,17 +19,18 @@ final class DialHotCache
     public static function get(string $key): mixed
     {
         $now = time();
-        if (isset(self::$local[$key]) && self::$local[$key]['exp'] >= $now) {
-            return self::$local[$key]['v'];
+        $localKey = self::localKey($key);
+        if (isset(self::$local[$localKey]) && self::$local[$localKey]['exp'] >= $now) {
+            return self::$local[$localKey]['v'];
         }
-        unset(self::$local[$key]);
+        unset(self::$local[$localKey]);
 
         $r = self::redis();
         if ($r === null) {
             return null;
         }
         try {
-            $raw = $r->get('osdial:' . $key);
+            $raw = $r->get(self::redisKey($key));
             if (!is_string($raw) || $raw === '') {
                 return null;
             }
@@ -37,7 +38,7 @@ final class DialHotCache
             if ($decoded === false && $raw !== serialize(false)) {
                 return null;
             }
-            self::$local[$key] = ['v' => $decoded, 'exp' => $now + 2];
+            self::$local[$localKey] = ['v' => $decoded, 'exp' => $now + 2];
             return $decoded;
         } catch (\Throwable) {
             return null;
@@ -47,7 +48,7 @@ final class DialHotCache
     public static function set(string $key, mixed $value, int $ttlSeconds): void
     {
         $ttl = max(1, $ttlSeconds);
-        self::$local[$key] = ['v' => $value, 'exp' => time() + $ttl];
+        self::$local[self::localKey($key)] = ['v' => $value, 'exp' => time() + $ttl];
         if (count(self::$local) > 5000) {
             self::evictLocal();
         }
@@ -56,7 +57,7 @@ final class DialHotCache
             return;
         }
         try {
-            $r->setex('osdial:' . $key, $ttl, serialize($value));
+            $r->setex(self::redisKey($key), $ttl, serialize($value));
         } catch (\Throwable) {
             // ignore cache write failures
         }
@@ -64,12 +65,13 @@ final class DialHotCache
 
     public static function forget(string $key): void
     {
-        unset(self::$local[$key]);
+        unset(self::$local[self::localKey($key)], self::$local[$key]);
         $r = self::redis();
         if ($r === null) {
             return;
         }
         try {
+            $r->del(self::redisKey($key));
             $r->del('osdial:' . $key);
         } catch (\Throwable) {
             // ignore
@@ -95,6 +97,28 @@ final class DialHotCache
         }
     }
 
+    private static function localKey(string $key): string
+    {
+        $gen = 0;
+        try {
+            $gen = DialSnapshotCache::generation();
+        } catch (\Throwable) {
+            $gen = 0;
+        }
+        return $gen . ':' . $key;
+    }
+
+    private static function redisKey(string $key): string
+    {
+        $gen = 0;
+        try {
+            $gen = DialSnapshotCache::generation();
+        } catch (\Throwable) {
+            $gen = 0;
+        }
+        return 'osdial:g' . $gen . ':' . $key;
+    }
+
     private static function redis(): ?\Redis
     {
         if (self::$redisTried) {
@@ -105,9 +129,13 @@ final class DialHotCache
             return null;
         }
         try {
-            $host = (string) \Ownswitch\App::config('app.redis.host', '127.0.0.1');
-            $port = (int) \Ownswitch\App::config('app.redis.port', 6379);
-            $pass = (string) \Ownswitch\App::config('app.redis.password', '');
+            $cfg = (array) \Ownswitch\App::config('app.integrations.redis', []);
+            if ($cfg === []) {
+                $cfg = (array) \Ownswitch\App::config('app.redis', []);
+            }
+            $host = (string) ($cfg['host'] ?? '127.0.0.1');
+            $port = (int) ($cfg['port'] ?? 6379);
+            $pass = (string) ($cfg['password'] ?? '');
             $r = new \Redis();
             if (!$r->connect($host, $port, 0.15)) {
                 return null;

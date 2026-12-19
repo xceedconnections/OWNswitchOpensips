@@ -338,6 +338,7 @@ final class DncController extends BaseController
         }
         $id = (int) ($p['id'] ?? 0);
         $this->svc()->rebuildGroupCache($id > 0 ? $id : null);
+        \Ownswitch\Services\Dial\DialSnapshotCache::rebuildQuiet('dnc-rebuild');
         $this->audit($r, 'dnc_rebuild_cache', 'dnc_groups', $id > 0 ? $id : null, null, null);
         $path = $id > 0 ? '/dnc/' . $id : '/dnc';
         return $this->redirect($r, $path, 'DNC cache rebuilt (Redis + dialplan lookup).');

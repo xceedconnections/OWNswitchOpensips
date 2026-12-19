@@ -9,6 +9,7 @@ use Ownswitch\Http\Response;
 use Ownswitch\Repositories\BaseRepository;
 use Ownswitch\Repositories\CustomerRepository;
 use Ownswitch\Support\EntityCode;
+use Ownswitch\Services\Dial\DialSnapshotCache;
 use Ownswitch\Support\Validator;
 
 /**
@@ -55,6 +56,14 @@ abstract class CrudController extends BaseController
 
     protected function afterDelete(Request $r, array $row): void
     {
+    }
+
+    /** Rebuild the dial snapshot after a watched settings table changes. Trunk groups are not watched. */
+    protected function rebuildDialCacheIfWatched(): void
+    {
+        if (DialSnapshotCache::watchesTable($this->repo()->table())) {
+            DialSnapshotCache::rebuildQuiet('crud:' . $this->repo()->table());
+        }
     }
 
     protected function canWrite(Request $r): bool
@@ -200,6 +209,7 @@ abstract class CrudController extends BaseController
         }
         $this->audit($r, 'delete', $this->repo()->table(), (int) $row['id'], $row, null);
         $this->afterDelete($r, $row);
+        $this->rebuildDialCacheIfWatched();
         return $this->redirect($r, $this->base, "{$this->singular} deleted.");
     }
 
@@ -242,6 +252,7 @@ abstract class CrudController extends BaseController
             return $this->form($r, $existing, $r->post, ['_form' => $msg], 422);
         }
         $this->audit($r, $existing ? 'update' : 'create', $this->repo()->table(), $id, $existing, $data);
+        $this->rebuildDialCacheIfWatched();
         return $this->redirect($r, $this->safeReturnPath($r, $this->base), ($msg ?? "{$this->singular} saved."));
     }
 

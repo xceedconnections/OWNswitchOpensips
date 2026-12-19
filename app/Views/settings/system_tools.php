@@ -335,6 +335,7 @@ sudo bash /opt/ownswitch-src/deploy/install-disk-clean-helper.sh</pre>
                                     $runConfirm = match ($runJob) {
                                         'backup' => 'Create a full backup now?',
                                         'db_retention' => 'Purge old ACC/missed and unlinked attempt legs now?',
+                                        'dial_cache' => 'Clear the dial cache and build it again now?',
                                         default => 'Pull CDRs into report summaries now?',
                                     };
                                     ?>
@@ -537,6 +538,98 @@ sudo bash /opt/ownswitch-src/deploy/install-disk-clean-helper.sh</pre>
                     </select>
                 </div>
                 <div class="col-sm-2">
+                    <button type="submit" class="btn btn-primary w-100" data-once>Save</button>
+                </div>
+            </div>
+        </form>
+    </div>
+
+    <?php
+    $dialCache = is_array($dialCache ?? null) ? $dialCache : [];
+    $dcEnabled = !empty($dialCache['enabled']);
+    $dcHm = (string) ($dialCache['time_hm'] ?? '04:15');
+    if ($dcHm === '') {
+        $dcHm = '04:15';
+    }
+    $dcTz = (string) ($dialCache['timezone'] ?? '');
+    if ($dcTz === '' || !isset(\Ownswitch\Support\Timezone::OPTIONS[$dcTz])) {
+        $dcTz = $viewerTimezone;
+    }
+    $dcStatus = is_array($dialCache['status'] ?? null) ? $dialCache['status'] : [];
+    $dcCounts = is_array($dcStatus['counts'] ?? null) ? $dcStatus['counts'] : [];
+    ?>
+    <div class="os-panel p-3 mb-3">
+        <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-2">
+            <div>
+                <h2 class="h6 mb-1">Dial cache</h2>
+                <p class="small text-muted mb-0">
+                    Calls read plans, prefixes, tariffs, SIP users, trunks, CAP, DNC, and CLI from this cache.
+                    Saving those settings rebuilds it. Moving a trunk in a trunk group does not.
+                    Daily run clears the old cache and builds it again.
+                </p>
+            </div>
+            <form method="post" action="<?= e(url('/settings/system-tools/cron/run')) ?>" class="d-inline">
+                <?= csrf_field() ?>
+                <input type="hidden" name="job" value="dial_cache">
+                <button type="submit" class="btn btn-sm btn-outline-primary" title="Clear and rebuild" data-once
+                        data-confirm="Clear the dial cache and build it again now?">
+                    <i class="bi bi-play-fill me-1"></i>Clear and rebuild
+                </button>
+            </form>
+        </div>
+        <p class="small mb-3">
+            <?php if (!empty($dcStatus['ready'])): ?>
+                <span class="badge text-bg-success">Ready</span>
+            <?php else: ?>
+                <span class="badge text-bg-warning">Not built</span>
+            <?php endif; ?>
+            Generation <?= (int) ($dcStatus['generation'] ?? 0) ?>
+            <?php if (($dcStatus['built_at'] ?? '') !== ''): ?>
+                · built <?= e((string) $dcStatus['built_at']) ?> UTC
+            <?php endif; ?>
+            <?php if (($dcStatus['reason'] ?? '') !== ''): ?>
+                · <?= e((string) $dcStatus['reason']) ?>
+            <?php endif; ?>
+            <?php if ($dcCounts !== []): ?>
+                <br><span class="text-muted">
+                    Plans <?= (int) ($dcCounts['plans'] ?? 0) ?>,
+                    prefixes <?= (int) ($dcCounts['plan_prefixes'] ?? 0) ?>,
+                    tariffs <?= (int) ($dcCounts['tariffs'] ?? 0) ?>,
+                    provider rates <?= (int) ($dcCounts['carrier_tariffs'] ?? 0) ?>,
+                    SIP users <?= (int) ($dcCounts['sip_accounts'] ?? 0) ?>,
+                    trunks <?= (int) ($dcCounts['trunks'] ?? 0) ?>
+                </span>
+            <?php endif; ?>
+        </p>
+        <form method="post" action="<?= e(url('/settings/system-tools/cron')) ?>">
+            <?= csrf_field() ?>
+            <input type="hidden" name="job" value="dial_cache">
+            <div class="row g-2 align-items-end">
+                <div class="col-sm-2">
+                    <div class="form-check mt-4">
+                        <input class="form-check-input" type="checkbox" value="1" id="dial_cache_enabled"
+                               name="dial_cache_enabled"<?= $dcEnabled ? ' checked' : '' ?>>
+                        <label class="form-check-label small" for="dial_cache_enabled">Daily rebuild</label>
+                    </div>
+                </div>
+                <div class="col-sm-3">
+                    <label class="form-label small mb-1" for="dial_cache_time">Time (24h)</label>
+                    <input class="form-control" type="time" id="dial_cache_time" name="dial_cache_time"
+                           value="<?= e($dcHm) ?>" required>
+                </div>
+                <div class="col-sm-4">
+                    <label class="form-label small mb-1" for="dial_cache_timezone">Timezone</label>
+                    <select class="form-select" id="dial_cache_timezone" name="dial_cache_timezone">
+                        <?php foreach (\Ownswitch\Support\Timezone::GROUPS as $group => $opts): ?>
+                            <optgroup label="<?= e((string) $group) ?>">
+                                <?php foreach ($opts as $k => $label): ?>
+                                    <option value="<?= e((string) $k) ?>"<?= $dcTz === $k ? ' selected' : '' ?>><?= e((string) $label) ?></option>
+                                <?php endforeach; ?>
+                            </optgroup>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+                <div class="col-sm-3">
                     <button type="submit" class="btn btn-primary w-100" data-once>Save</button>
                 </div>
             </div>

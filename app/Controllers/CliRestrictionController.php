@@ -80,6 +80,7 @@ final class CliRestrictionController extends BaseController
             ], 422);
         }
         $this->audit($r, 'create', 'cli_restrictions', $id, null, ['name' => $name]);
+        \Ownswitch\Services\Dial\DialSnapshotCache::rebuildQuiet('cli');
         return $this->redirect($r, '/cli-restrictions/' . $id, 'CLI restriction list created.');
     }
 
@@ -130,6 +131,7 @@ final class CliRestrictionController extends BaseController
             $msg = ((int) ($e->errorInfo[1] ?? 0) === 1062) ? 'A list with that name already exists.' : 'Could not save the list.';
             return $this->redirect($r, '/cli-restrictions/' . (int) $g['id'], $msg, 'danger');
         }
+        \Ownswitch\Services\Dial\DialSnapshotCache::rebuildQuiet('cli');
         return $this->redirect($r, '/cli-restrictions/' . (int) $g['id'], 'CLI restriction list saved.');
     }
 
@@ -141,6 +143,7 @@ final class CliRestrictionController extends BaseController
         $id = (int) $p['id'];
         $this->db()->prepare('DELETE FROM cli_restrictions WHERE id = ?')->execute([$id]);
         $this->audit($r, 'delete', 'cli_restrictions', $id, null, null);
+        \Ownswitch\Services\Dial\DialSnapshotCache::rebuildQuiet('cli');
         return $this->redirect($r, '/cli-restrictions', 'CLI restriction list deleted.');
     }
 
@@ -167,6 +170,9 @@ final class CliRestrictionController extends BaseController
             $ins->execute([(int) $g['id'], $digits]);
             $n += $ins->rowCount() > 0 ? 1 : 0;
         }
+        if ($n > 0) {
+            \Ownswitch\Services\Dial\DialSnapshotCache::rebuildQuiet('cli');
+        }
         return $this->redirect(
             $r,
             '/cli-restrictions/' . (int) $g['id'],
@@ -184,6 +190,7 @@ final class CliRestrictionController extends BaseController
         $nid = (int) $p['numberId'];
         $this->db()->prepare('DELETE FROM cli_restriction_numbers WHERE id = ? AND cli_restriction_id = ?')
             ->execute([$nid, $gid]);
+        \Ownswitch\Services\Dial\DialSnapshotCache::rebuildQuiet('cli');
         return $this->redirect($r, '/cli-restrictions/' . $gid, 'Caller ID removed.');
     }
 

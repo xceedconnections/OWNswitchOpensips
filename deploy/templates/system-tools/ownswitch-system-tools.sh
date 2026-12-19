@@ -9,9 +9,11 @@
 #   ownswitch-system-tools cron-set-backup <HH:MM> [Asia/Karachi]
 #   ownswitch-system-tools cron-set-report <minutes>
 #   ownswitch-system-tools cron-set-db-retention <0|1> <acc_days> <legs_days> <HH:MM> [Timezone]
+#   ownswitch-system-tools cron-set-dial-cache <0|1> <HH:MM> [Timezone]
 #   ownswitch-system-tools cron-run-backup
 #   ownswitch-system-tools cron-run-report
 #   ownswitch-system-tools cron-run-db-retention
+#   ownswitch-system-tools cron-run-dial-cache
 #   ownswitch-system-tools binlog-status
 #   ownswitch-system-tools binlog-prune
 set -euo pipefail
@@ -32,6 +34,8 @@ REPORT_CONF="/etc/ownswitch/report-rollup.conf"
 REPORT_CRON="/etc/cron.d/ownswitch-report-rollup"
 DBRET_CONF="/etc/ownswitch/db-retention.conf"
 DBRET_CRON="/etc/cron.d/ownswitch-db-retention"
+DIALCACHE_CONF="/etc/ownswitch/dial-cache.conf"
+DIALCACHE_CRON="/etc/cron.d/ownswitch-dial-cache"
 PHP_BIN="/usr/bin/php"
 APP_BIN="/opt/ownswitch/current/bin"
 
@@ -274,6 +278,29 @@ cron_list() {
   fi
   kv db_retention_last_line "${dbret_last}"
 
+  # Dial cache clear + rebuild
+  local dc_enabled="1" dc_hm="04:15" dc_tz="Asia/Karachi"
+  if [[ -f "$DIALCACHE_CONF" ]]; then
+    dc_enabled="$(grep -E '^ENABLED=' "$DIALCACHE_CONF" | tail -1 | cut -d= -f2- || echo 1)"
+    dc_hm="$(grep -E '^TIME_HM=' "$DIALCACHE_CONF" | tail -1 | cut -d= -f2- || echo 04:15)"
+    dc_tz="$(grep -E '^TIMEZONE=' "$DIALCACHE_CONF" | tail -1 | cut -d= -f2- || echo Asia/Karachi)"
+  fi
+  kv dial_cache_enabled "${dc_enabled}"
+  kv dial_cache_time_hm "${dc_hm}"
+  kv dial_cache_timezone "${dc_tz}"
+  if [[ "$dc_enabled" != "1" ]]; then
+    kv dial_cache_cron_active "disabled"
+  elif [[ -f "$DIALCACHE_CRON" ]]; then
+    kv dial_cache_cron_active "active"
+  else
+    kv dial_cache_cron_active "missing"
+  fi
+  local dc_last=""
+  if [[ -f /var/log/ownswitch/dial-cache.log ]]; then
+    dc_last="$(tail -n 20 /var/log/ownswitch/dial-cache.log 2>/dev/null | grep -E 'Dial cache' | tail -1 || true)"
+  fi
+  kv dial_cache_last_line "${dc_last}"
+
   # Scheduler + autotune
   kv scheduler_active "$(systemctl is-active ownswitch-scheduler.timer 2>/dev/null || echo unknown)"
   kv scheduler_next "$(systemctl show ownswitch-scheduler.timer -p NextElapseUSecRealtime --value 2>/dev/null || true)"
@@ -324,6 +351,88 @@ CRON_TZ=${tz}
 ${mm} ${hh} * * * ownswitch env OWNSWITCH_ENV_FILE=/etc/ownswitch/ownswitch.env ${PHP_BIN} ${APP_BIN}/purge_db_retention.php >>/var/log/ownswitch/db-retention.log 2>&1
 EOF
   chmod 0644 "$DBRET_CRON"
+}
+
+write_dial_cache_cron() {
+  local enabled="$1"
+  local hm="$2"
+  local tz="$3"
+  local hh mm
+  hh="$(printf '%02d' "$(echo "$hm" | cut -d: -f1)")"
+  mm="$(printf '%02d' "$(echo "$hm" | cut -d: -f2)")"
+  install -d -m 0755 /etc/ownswitch /var/log/ownswitch
+  cat >"$DIALCACHE_CONF" <<EOF
+# Managed by Ownswitch System Tools → Cron
+ENABLED=${enabled}
+TIME_HM=${hh}:${mm}
+TIMEZONE=${tz}
+UPDATED_AT_UTC=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+EOF
+  chmod 0644 "$DIALCACHE_CONF"
+  if [[ "$enabled" != "1" ]]; then
+    rm -f "$DIALCACHE_CRON"
+    return 0
+  fi
+  cat >"$DIALCACHE_CRON" <<EOF
+# Managed by Ownswitch System Tools → Cron (clear and rebuild dial cache)
+# Daily at ${hh}:${mm} ${tz}
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+CRON_TZ=${tz}
+${mm} ${hh} * * * ownswitch env OWNSWITCH_ENV_FILE=/etc/ownswitch/ownswitch.env ${PHP_BIN} ${APP_BIN}/dial_cache.php --clear --rebuild >>/var/log/ownswitch/dial-cache.log 2>&1
+EOF
+  chmod 0644 "$DIALCACHE_CRON"
+}
+
+cron_set_dial_cache() {
+  local enabled="${ARG2:-1}"
+  local hm="${ARG3:-04:15}"
+  local tz="${ARG4:-Asia/Karachi}"
+  case "$enabled" in
+    0|1) ;;
+    *)
+      kv ok 0
+      kv message "Invalid enabled flag. Use 0 or 1."
+      exit 1
+      ;;
+  esac
+  if [[ ! "$hm" =~ ^([01]?[0-9]|2[0-3]):([0-5][0-9])$ ]]; then
+    kv ok 0
+    kv message "Invalid time. Use HH:MM (24-hour)."
+    exit 1
+  fi
+  if [[ ! -f "/usr/share/zoneinfo/$tz" && "$tz" != "UTC" ]]; then
+    kv ok 0
+    kv message "Unknown timezone: $tz"
+    exit 1
+  fi
+  write_dial_cache_cron "$enabled" "$hm" "$tz"
+  cron_list
+  if [[ "$enabled" == "1" ]]; then
+    kv message "Dial cache schedule saved: daily ${hm} ${tz}."
+  else
+    kv message "Dial cache daily rebuild disabled."
+  fi
+}
+
+cron_run_dial_cache() {
+  local script="${APP_BIN}/dial_cache.php"
+  if [[ ! -f "$script" ]]; then
+    kv ok 0
+    kv message "dial_cache.php not found at $script"
+    exit 1
+  fi
+  install -d -m 0755 /var/log/ownswitch
+  local out
+  if ! out="$(OWNSWITCH_ENV_FILE=/etc/ownswitch/ownswitch.env $PHP_BIN "$script" --clear --rebuild 2>&1)"; then
+    kv ok 0
+    kv message "Dial cache rebuild failed: $(echo "$out" | tr '\n' ' ' | cut -c1-300)"
+    echo "$out" >>/var/log/ownswitch/dial-cache.log || true
+    exit 1
+  fi
+  echo "$out" >>/var/log/ownswitch/dial-cache.log || true
+  kv ok 1
+  kv message "$(echo "$out" | tr '\n' ' ' | cut -c1-280)"
 }
 
 cron_set_backup() {
@@ -542,9 +651,18 @@ case "$CMD" in
     }
     cron_set_db_retention
     ;;
+  cron-set-dial-cache)
+    [[ -n "$ARG2" && -n "$ARG3" ]] || {
+      kv ok 0
+      kv message "Usage: cron-set-dial-cache 0|1 HH:MM [Timezone]"
+      exit 1
+    }
+    cron_set_dial_cache
+    ;;
   cron-run-backup) cron_run_backup ;;
   cron-run-report) cron_run_report ;;
   cron-run-db-retention) cron_run_db_retention ;;
+  cron-run-dial-cache) cron_run_dial_cache ;;
   binlog-status) binlog_status ;;
   binlog-prune) binlog_prune ;;
   *)

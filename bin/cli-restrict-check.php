@@ -21,6 +21,25 @@ if ($user === '' || $cli === '' || strlen($cli) < 3) {
     exit(0);
 }
 
+$snap = \Ownswitch\Services\Dial\DialSnapshotCache::sipByUsername($user);
+if (is_array($snap)) {
+    $sipId = (int) ($snap['id'] ?? 0);
+    if ($sipId <= 0) {
+        fwrite(STDOUT, "ALLOW no-sip\n");
+        exit(0);
+    }
+    $hit = \Ownswitch\Services\Dial\DialSnapshotCache::cliRestricted($sipId, $cli);
+    if ($hit === true) {
+        fwrite(STDOUT, "DENY CLI restricted\n");
+        fwrite(STDERR, "DENY CLI restricted user={$user} cli={$cli}\n");
+        exit(1);
+    }
+    if ($hit === false) {
+        fwrite(STDOUT, "ALLOW ok\n");
+        exit(0);
+    }
+}
+
 $pdo = App::db();
 $st = $pdo->prepare('SELECT id FROM sip_accounts WHERE username = ? LIMIT 1');
 $st->execute([$user]);

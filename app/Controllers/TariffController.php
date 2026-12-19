@@ -461,6 +461,9 @@ final class TariffController extends CrudController
             'status' => $status !== '' ? $status : null,
             'ids_count' => count($idList), 'updated' => $updated, 'skipped' => $skipped, 'matched' => $matched,
         ]);
+        if ($updated > 0) {
+            \Ownswitch\Services\Dial\DialSnapshotCache::rebuildQuiet('tariff-bulk-update');
+        }
         $qs = http_build_query(array_filter($filters + ($q !== '' ? ['q' => $q] : []), static fn ($v) => $v !== null && $v !== ''));
         if ($updated > 0 && $skipped > 0) {
             $msg = "Updated {$updated} " . strtolower($this->plural) . " ({$skipped} already had these values).";
@@ -541,6 +544,9 @@ final class TariffController extends CrudController
         $this->audit($r, 'tariff_bulk_delete', $this->kind === 'carrier' ? 'carrier_tariffs' : 'rate_plan_tariffs', null, null, [
             'mode' => $mode, 'count' => $n, 'filters' => $filters, 'q' => $q,
         ]);
+        if ($n > 0) {
+            \Ownswitch\Services\Dial\DialSnapshotCache::rebuildQuiet('tariff-bulk-delete');
+        }
         $qs = http_build_query(array_filter($filters + ($q !== '' ? ['q' => $q] : []), static fn ($v) => $v !== null && $v !== ''));
         return $this->redirect(
             $r,

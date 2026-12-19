@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ownswitch\Services\Dial;
 
 use Ownswitch\Services\Billing\RateCapService;
+
 use Ownswitch\Services\Settings\SettingsService;
 use Ownswitch\Support\FailoverSipCodes;
 use PDO;
@@ -131,6 +132,13 @@ final class DialTrunkGateService
     /** @return array<string,mixed>|null */
     private function loadTrunk(int $trunkId): ?array
     {
+        $snap = DialSnapshotCache::trunk($trunkId);
+        if (is_array($snap)) {
+            if ((string) ($snap['status'] ?? '') !== 'active') {
+                return null;
+            }
+            return $snap;
+        }
         $cacheKey = 'trunk:' . $trunkId;
         $cached = DialHotCache::get($cacheKey);
         if (is_array($cached)) {

@@ -259,6 +259,7 @@ final class TariffImportController extends BaseController
                     $kind === 'customer' ? ($planPrefixId > 0 ? $planPrefixId : null) : null
                 );
                 ImportUploadStore::forget($token);
+                \Ownswitch\Services\Dial\DialSnapshotCache::rebuildQuiet('tariff-import');
                 $into = $owners[$ownerId];
                 if ($kind === 'customer') {
                     $into .= $planPrefixId > 0
