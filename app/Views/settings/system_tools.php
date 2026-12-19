@@ -585,7 +585,7 @@ sudo bash /opt/ownswitch-src/deploy/install-disk-clean-helper.sh</pre>
             <?php endif; ?>
             Generation <?= (int) ($dcStatus['generation'] ?? 0) ?>
             <?php if (($dcStatus['built_at'] ?? '') !== ''): ?>
-                · built <?= e((string) $dcStatus['built_at']) ?> UTC
+                · built <?= e(\Ownswitch\Support\Timezone::formatAny((string) $dcStatus['built_at'], $viewerTimezone)) ?>
             <?php endif; ?>
             <?php if (($dcStatus['reason'] ?? '') !== ''): ?>
                 · <?= e((string) $dcStatus['reason']) ?>
