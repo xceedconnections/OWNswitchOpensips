@@ -98,7 +98,7 @@ final class DialInviteService
         }
 
         // Live prepaid/postpaid wallet check (do not trust stale subscriber.allow_calls).
-        // Short-TTL hot cache keeps dialer CPS from hitting balances on every INVITE.
+        // Balance and reserved are read from MySQL on every INVITE.
         $billingMode = strtolower(trim((string) ($acct['billing_mode'] ?? 'prepaid')));
         if ($billingMode === '') {
             $billingMode = 'prepaid';
@@ -120,7 +120,6 @@ final class DialInviteService
             $creditLimit,
             $reserveBalance
         );
-        DialHotCache::set('avail:' . $customerId, $avail, 2);
         if (bccomp($avail, '0', 6) <= 0) {
             $fields['allow'] = '0';
             // Still has funds above 0 but not above the reserve floor → R-R (not N-B).
@@ -252,11 +251,9 @@ final class DialInviteService
                 "SELECT s.id, s.customer_id, s.routing_plan_id, s.dnc_group_id, s.caller_id_mode, s.caller_id,
                         s.media_policy, s.dtmf_pass, s.cid_min_len, s.cid_max_len, s.dst_format, s.dst_prefix_map,
                         s.callerid_group_id, s.max_channels, s.max_cps, s.rate_cap, s.status,
-                        c.status AS customer_status, c.billing_mode, c.credit_limit, c.reserve_balance,
-                        b.balance AS wallet_balance, b.reserved AS wallet_reserved
+                        c.status AS customer_status, c.billing_mode, c.credit_limit, c.reserve_balance
                  FROM sip_accounts s
                  LEFT JOIN customers c ON c.id = s.customer_id
-                 LEFT JOIN balances b ON b.customer_id = s.customer_id
                  WHERE s.username = ? LIMIT 1"
             );
             $st->execute([$user]);
@@ -268,11 +265,9 @@ final class DialInviteService
                     "SELECT s.id, s.customer_id, s.routing_plan_id, s.dnc_group_id, s.caller_id_mode, s.caller_id,
                             s.media_policy, s.dtmf_pass, s.cid_min_len, s.cid_max_len, s.dst_format, s.dst_prefix_map,
                             s.callerid_group_id, s.max_channels, s.max_cps, s.rate_cap, s.status,
-                            c.status AS customer_status, c.billing_mode, c.credit_limit,
-                            b.balance AS wallet_balance, b.reserved AS wallet_reserved
+                            c.status AS customer_status, c.billing_mode, c.credit_limit
                      FROM sip_accounts s
                      LEFT JOIN customers c ON c.id = s.customer_id
-                     LEFT JOIN balances b ON b.customer_id = s.customer_id
                      WHERE s.username = ? LIMIT 1"
                 );
                 $st->execute([$user]);
@@ -290,48 +285,25 @@ final class DialInviteService
             DialHotCache::set($cacheKey, false, 10);
             return null;
         }
-        // Seed short-lived wallet cache from this JOIN; never keep balance in the 20s account cache.
-        $cid = (int) ($row['customer_id'] ?? 0);
-        if ($cid > 0) {
-            $mode = strtolower(trim((string) ($row['billing_mode'] ?? 'prepaid')));
-            if ($mode === '') {
-                $mode = 'prepaid';
-            }
-            $avail = \Ownswitch\Services\Billing\LedgerService::computeAvailable(
-                (string) ($row['wallet_balance'] ?? '0'),
-                (string) ($row['wallet_reserved'] ?? '0'),
-                (string) ($row['credit_limit'] ?? '0'),
-                (string) ($row['reserve_balance'] ?? '0')
-            );
-            DialHotCache::set('avail:' . $cid, $avail, 2);
-        }
-        unset($row['wallet_balance'], $row['wallet_reserved']);
         DialHotCache::set($cacheKey, $row, 20);
         return $row;
     }
 
     /**
-     * Latest balance/reserved for a customer (short-lived; dialer CPS).
+     * Latest balance/reserved for a customer. Always read from MySQL.
      *
      * @return array{0:string,1:string} [balance, reserved]
      */
     private function walletParts(int $customerId): array
     {
-        $key = 'wallet:' . $customerId;
-        $cached = DialHotCache::get($key);
-        if (is_array($cached) && isset($cached[0], $cached[1])) {
-            return [(string) $cached[0], (string) $cached[1]];
-        }
         try {
             $st = $this->pdo->prepare('SELECT balance, reserved FROM balances WHERE customer_id = ? LIMIT 1');
             $st->execute([$customerId]);
             $row = $st->fetch(PDO::FETCH_ASSOC) ?: ['balance' => '0', 'reserved' => '0'];
-            $parts = [(string) ($row['balance'] ?? '0'), (string) ($row['reserved'] ?? '0')];
+            return [(string) ($row['balance'] ?? '0'), (string) ($row['reserved'] ?? '0')];
         } catch (\Throwable) {
-            $parts = ['0', '0'];
+            return ['0', '0'];
         }
-        DialHotCache::set($key, $parts, 2);
-        return $parts;
     }
 
     /**
