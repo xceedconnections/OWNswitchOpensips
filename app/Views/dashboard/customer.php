@@ -384,7 +384,7 @@ if ($lastCdrAt) {
                 <div class="sub">Allowed <?= e($limLabel((int) $ccAllowed, $ccUnlimited)) ?> · CPS <?= e($limLabel((int) $cpsAllowed, $cpsUnlimited)) ?></div>
             </div>
             <div class="mc-stat">
-                <div class="lbl">Failed 24 h</div>
+                <div class="lbl">Failed · summaries</div>
                 <div class="val"><?= e(number_format($failed['total'])) ?></div>
                 <div class="sub"><?= e($failed['pct']) ?>% of <?= e(number_format($failed['attempts'])) ?> attempts</div>
             </div>

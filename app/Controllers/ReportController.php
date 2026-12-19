@@ -57,6 +57,16 @@ final class ReportController extends BaseController
         }
 
         [$from, $to] = $this->dateRange($r, $meta['bucket'] === 'month' ? 90 : 7);
+        // Hourly Summary reload applies pending CDRs into report summaries, then reads summaries only.
+        if ($slug === 'summary-hour') {
+            try {
+                @set_time_limit(0);
+                $rollup = new \Ownswitch\Services\Reports\CallSummaryRollupService($this->db());
+                $rollup->rollupRecent($rollup->cronCatchupWindowMinutes(), 5000);
+            } catch (\Throwable $e) {
+                error_log('[ownswitch] hourly summary rollup: ' . $e->getMessage());
+            }
+        }
         $res = (new CallSummaryService($this->db()))->run($slug, $scope, $from, $to, $this->userTimezone($r));
         $sortable = ['bucket', 'dim_label', 'calls', 'failed', 'answered', 'asr', 'acd', 'session_time', 'duration_min', 'sell', 'buy', 'profit'];
         [$res, $result, $query] = $this->paginateRows($res, $r, 10, ['from' => $from, 'to' => $to], $sortable);
@@ -105,6 +115,20 @@ final class ReportController extends BaseController
         }
         try {
             @set_time_limit(0);
+            if ((string) $r->input('hourly_sync', '') === '1') {
+                $svc = new \Ownswitch\Services\Reports\CallSummaryRollupService($this->db());
+                $window = $svc->cronCatchupWindowMinutes();
+                $res = $svc->rollupRecent($window, 5000);
+                try {
+                    $this->audit($r, 'report_rollup_hourly', 'cdr_summary', null, null, $res);
+                } catch (\Throwable) {
+                }
+                $msg = sprintf(
+                    'Hourly summaries synced. Applied %d pending CDR(s) into report summaries. Hourly Summary reads those summaries, not live Call History.',
+                    (int) ($res['applied'] ?? 0)
+                );
+                return $this->redirect($r, $back, $msg, 'success');
+            }
             $okDate = static fn ($v) => is_string($v) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $v) === 1;
             $fromRaw = $r->input('from', $r->query('from'));
             $toRaw = $r->input('to', $r->query('to'));

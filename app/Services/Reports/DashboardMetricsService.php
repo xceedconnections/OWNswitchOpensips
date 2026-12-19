@@ -77,18 +77,18 @@ final class DashboardMetricsService
             'traffic_sips' => 0,
         ];
         try {
+            $tz = \Ownswitch\Support\Timezone::normalize($tz);
+            // Today totals are report figures — read frozen summaries, not live CDRs.
+            $out['today'] = $this->todayFromSummary($scope, $tz);
             if (!$this->tableExists('cdrs')) {
                 $out['attention'] = $this->buildAttention($scope, []);
                 return $out;
             }
             [$tw, $tp] = $scope->where('owned', 'c');
-            $tz = \Ownswitch\Support\Timezone::normalize($tz);
             $since60 = gmdate('Y-m-d H:i:s', time() - 3600);
-            $todayStart = \Ownswitch\Support\Timezone::localMidnightUtc(\Ownswitch\Support\Timezone::today($tz), $tz);
             $window60 = $this->aggregate($tw, $tp, $since60);
             $window60['last_min'] = $this->countAttempts($tw, $tp, gmdate('Y-m-d H:i:s', time() - 60));
             $out['window60'] = $window60;
-            $out['today'] = $this->aggregate($tw, $tp, $todayStart);
             $out['attention'] = $this->buildAttention($scope, $window60);
             $traffic = $this->trafficParticipants($tw, $tp, $since60);
             $out['traffic_users'] = $traffic['users'];
@@ -1071,19 +1071,7 @@ final class DashboardMetricsService
                 ->modify('first day of this month')->format('Y-m-d');
             [$m0, $m1] = $this->summaryDayRange($monthStartYmd, $todayYmd, $tz);
             $out['moneyMonth'] = $this->moneyFromSummary($scope, $m0, $m1);
-
-            $needCdr = ((float) $out['moneyToday']['sell'] === 0.0)
-                && ((float) $out['moneyWeek']['sell'] === 0.0)
-                && ((float) $out['moneyMonth']['sell'] === 0.0);
-            if ($needCdr && $this->tableExists('cdrs')) {
-                [$tw, $tp] = $scope->where('owned', 'c');
-                $todayStart = \Ownswitch\Support\Timezone::localMidnightUtc($todayYmd, $tz);
-                $weekStart = \Ownswitch\Support\Timezone::startOfWeekUtc($tz);
-                $monthStart = \Ownswitch\Support\Timezone::startOfMonthUtc($tz);
-                $out['moneyToday'] = $this->money($tw, $tp, $todayStart);
-                $out['moneyWeek'] = $this->money($tw, $tp, $weekStart);
-                $out['moneyMonth'] = $this->money($tw, $tp, $monthStart);
-            }
+            // Money widgets never fall back to live CDR scans.
         } catch (\Throwable $e) {
             error_log('[ownswitch] dashboard money pack: ' . $e->getMessage());
         }
@@ -1103,19 +1091,19 @@ final class DashboardMetricsService
             'peakPerMin' => 0,
         ];
         try {
+            $out['failed24'] = $this->failedFromSummary($scope, $tz);
+            // Last-60-minute bars are live traffic, same window as the Calls flowing banner.
             if (!$this->tableExists('cdrs')) {
                 return $out;
             }
             [$tw, $tp] = $scope->where('owned', 'c');
             $since60 = gmdate('Y-m-d H:i:s', time() - 3600);
-            $since24 = gmdate('Y-m-d H:i:s', time() - 86400);
             $traffic60 = $this->trafficBuckets($tw, $tp, $since60);
             $peakPerMin = 0;
             foreach ($traffic60 as $b) {
                 $peakPerMin = max($peakPerMin, (int) $b['answered'] + (int) $b['failed']);
             }
             $out['traffic60'] = $traffic60;
-            $out['failed24'] = $this->failedBreakdown($tw, $tp, $since24);
             $out['peakPerMin'] = $peakPerMin;
         } catch (\Throwable $e) {
             error_log('[ownswitch] dashboard charts: ' . $e->getMessage());
@@ -1160,25 +1148,13 @@ final class DashboardMetricsService
             $out['yesterday_pace'] = $this->summaryTotals($scope, $storeY, $storeYTo)['spend'];
 
             $out['routes'] = $this->routeHealth($scope);
+            $out['today'] = $this->todayFromSummary($scope, $tz);
+            $out['failed24'] = $this->failedFromSummary($scope, $tz);
 
-            if (!$this->tableExists('cdrs')) {
-                return $out;
-            }
-            [$tw, $tp] = $scope->where('owned', 'c');
-            $since60 = gmdate('Y-m-d H:i:s', time() - 3600);
-            $since24 = gmdate('Y-m-d H:i:s', time() - 86400);
-            $todayStart = \Ownswitch\Support\Timezone::localMidnightUtc($todayYmd, $tz);
-
-            $out['lastCdrAt'] = $this->lastCdrAt($tw, $tp);
-            $out['failed24'] = $this->failedBreakdown($tw, $tp, $since24);
-            $out['today'] = $this->aggregate($tw, $tp, $todayStart);
-            $out['window60'] = $this->aggregate($tw, $tp, $since60);
-            // If today live CDR aggregate is empty but summaries have today, prefer summary spend/ASR.
-            if ((int) ($out['today']['attempts'] ?? 0) === 0) {
-                $todaySum = $this->summaryTotals($scope, $storeTo7, $storeTo7);
-                if ((int) ($todaySum['attempts'] ?? 0) > 0) {
-                    $out['today'] = $todaySum;
-                }
+            // Last-CDR freshness is a live signal next to the 60-minute banner.
+            if ($this->tableExists('cdrs')) {
+                [$tw, $tp] = $scope->where('owned', 'c');
+                $out['lastCdrAt'] = $this->lastCdrAt($tw, $tp);
             }
         } catch (\Throwable $e) {
             error_log('[ownswitch] dashboard reports: ' . $e->getMessage());
@@ -1387,30 +1363,7 @@ final class DashboardMetricsService
             }
         }
 
-        $needCdr = false;
-        foreach ($days as $row) {
-            if ((int) ($row['attempts'] ?? 0) === 0) {
-                $needCdr = true;
-                break;
-            }
-        }
-        if ($needCdr && $this->tableExists('cdrs')) {
-            try {
-                [$tw, $tp] = $scope->where('owned', 'c');
-                $since = \Ownswitch\Support\Timezone::localMidnightUtc($fromYmd, $viewerTz);
-                foreach ($this->dailyUsage($tw, $tp, $since, $viewerTz) as $row) {
-                    $d = (string) ($row['day'] ?? '');
-                    if (!isset($days[$d]) || (int) ($days[$d]['attempts'] ?? 0) > 0) {
-                        continue;
-                    }
-                    if ((int) ($row['attempts'] ?? 0) > 0) {
-                        $days[$d] = $row;
-                    }
-                }
-            } catch (\Throwable $e) {
-                error_log('[ownswitch] daily7Calendar cdr: ' . $e->getMessage());
-            }
-        }
+        // Empty days stay zero. Daily usage is report summary data, not a live CDR backfill.
 
         return array_values(array_reverse($days));
     }
@@ -1491,6 +1444,128 @@ final class DashboardMetricsService
         } catch (\Throwable) {
         }
         return \Ownswitch\Support\Timezone::systemDefault();
+    }
+
+    /** @return array{attempts:int,answered:int,seconds:int,spend:string,asr:string,acd:string} */
+    private function todayFromSummary(TenantScope $scope, string $tz): array
+    {
+        $todayYmd = \Ownswitch\Support\Timezone::today($tz);
+        [$from, $to] = $this->summaryDayRange($todayYmd, $todayYmd, $tz);
+        return $this->summaryTotals($scope, $from, $to);
+    }
+
+    /**
+     * Failed totals from report summaries (today + yesterday storage days).
+     * Reason rows come from cdr_summary_day_sip so this widget does not scan cdrs.
+     *
+     * @return array{total:int,attempts:int,pct:string,reasons:list<array{label:string,count:int,pct:float}>}
+     */
+    private function failedFromSummary(TenantScope $scope, string $tz): array
+    {
+        $empty = ['total' => 0, 'attempts' => 0, 'pct' => '0', 'reasons' => []];
+        try {
+            $tz = \Ownswitch\Support\Timezone::normalize($tz);
+            $todayYmd = \Ownswitch\Support\Timezone::today($tz);
+            $yYmd = \Ownswitch\Support\Timezone::daysAgo($tz, 1);
+            [$from, $to] = $this->summaryDayRange($yYmd, $todayYmd, $tz);
+            [$table, $tenantSql, $tenantParams] = $this->summaryTable($scope);
+            if (!$this->tableExists($table)) {
+                return $empty;
+            }
+            $st = $this->pdo->prepare(
+                "SELECT COALESCE(SUM(s.calls),0) AS attempts,
+                        COALESCE(SUM(s.failed),0) AS failed
+                 FROM {$table} s
+                 WHERE ({$tenantSql}) AND s.day >= ? AND s.day <= ?"
+            );
+            $st->execute([...$tenantParams, $from, $to]);
+            $r = $st->fetch(PDO::FETCH_ASSOC) ?: [];
+            $attempts = (int) ($r['attempts'] ?? 0);
+            $failed = (int) ($r['failed'] ?? 0);
+            $reasons = $this->failedReasonsFromSipSummary($scope, $from, $to, $failed);
+            $failPct = $attempts > 0
+                ? \Ownswitch\Services\Billing\RatingService::round(
+                    bcdiv(bcmul((string) $failed, '100', 8), (string) $attempts, 8),
+                    0
+                )
+                : '0';
+            return [
+                'total' => $failed,
+                'attempts' => $attempts,
+                'pct' => $failPct,
+                'reasons' => $reasons,
+            ];
+        } catch (\Throwable $e) {
+            error_log('[ownswitch] failedFromSummary: ' . $e->getMessage());
+            return $empty;
+        }
+    }
+
+    /**
+     * @return list<array{label:string,count:int,pct:float}>
+     */
+    private function failedReasonsFromSipSummary(TenantScope $scope, string $from, string $to, int $failed): array
+    {
+        if (!$this->tableExists('cdr_summary_day_sip') || $failed <= 0) {
+            return [];
+        }
+        try {
+            [$tenantSql, $tenantParams] = $this->sipSummaryTenant($scope);
+            $st = $this->pdo->prepare(
+                "SELECT s.sip_code AS code, COALESCE(SUM(s.calls),0) AS cnt
+                 FROM cdr_summary_day_sip s
+                 WHERE ({$tenantSql}) AND s.day >= ? AND s.day <= ? AND s.sip_code <> 200
+                 GROUP BY s.sip_code
+                 ORDER BY cnt DESC
+                 LIMIT 6"
+            );
+            $st->execute([...$tenantParams, $from, $to]);
+            $reasons = [];
+            foreach ($st->fetchAll(PDO::FETCH_ASSOC) ?: [] as $row) {
+                $code = (int) ($row['code'] ?? 0);
+                $c = (int) ($row['cnt'] ?? 0);
+                if ($c <= 0) {
+                    continue;
+                }
+                $reasons[] = [
+                    'label' => $this->sipFailLabel($code),
+                    'count' => $c,
+                    'pct' => round(100 * $c / $failed, 1),
+                ];
+            }
+            return $reasons;
+        } catch (\Throwable $e) {
+            error_log('[ownswitch] failedReasonsFromSipSummary: ' . $e->getMessage());
+            return [];
+        }
+    }
+
+    /** @return array{0:string,1:list<mixed>} */
+    private function sipSummaryTenant(TenantScope $scope): array
+    {
+        if ($scope->isGlobal()) {
+            return ['1 = 1', []];
+        }
+        if ($scope->customerId !== null && ($scope->isCustomerRole() || $scope->role === 'reporter')) {
+            return ['s.customer_id = ?', [$scope->customerId]];
+        }
+        if ($scope->resellerId !== null && ($scope->role === 'reseller' || $scope->role === 'reporter')) {
+            return ['s.reseller_id = ?', [$scope->resellerId]];
+        }
+        return ['1 = 0', []];
+    }
+
+    private function sipFailLabel(int $code): string
+    {
+        return match ($code) {
+            486, 600 => 'Busy',
+            480, 408 => 'No answer',
+            487 => 'Cancelled',
+            404, 484 => 'Not found',
+            503 => 'Unavailable',
+            0 => 'Rejected before carrier',
+            default => 'SIP ' . $code,
+        };
     }
 
     /**
@@ -1701,12 +1776,11 @@ final class DashboardMetricsService
      */
     private function planCallStats(array $planIds): array
     {
-        $since60 = gmdate('Y-m-d H:i:s', time() - 3600);
         $buckets = [];
         foreach ($planIds as $id) {
             $buckets[$id] = ['attempts' => 0, 'answered' => 0, 'seconds' => 0];
         }
-        if (!$this->tableExists('cdrs')) {
+        if (!$this->tableExists('cdr_summary_day_trunk')) {
             return $this->finishPlanStats($buckets);
         }
         try {
@@ -1718,54 +1792,30 @@ final class DashboardMetricsService
                     $trunkPlan[(int) $r['carrier_trunk_id']] = (int) $r['routing_plan_id'];
                 }
             }
-            $sipPlan = [];
-            if ($this->tableExists('sip_accounts')) {
-                foreach ($this->pdo->query(
-                    'SELECT id, routing_plan_id FROM sip_accounts WHERE routing_plan_id IS NOT NULL AND routing_plan_id > 0'
-                )->fetchAll(PDO::FETCH_ASSOC) ?: [] as $r) {
-                    $sipPlan[(int) $r['id']] = (int) $r['routing_plan_id'];
-                }
-            }
-            $tariffs = [];
-            if ($this->tableExists('rate_plan_tariffs') && $this->tableExists('customers')) {
-                $tariffs = $this->pdo->query(
-                    "SELECT cu.id AS customer_id, t.prefix, t.routing_plan_id
-                     FROM rate_plan_tariffs t
-                     JOIN customers cu ON cu.rate_plan_id = t.rate_plan_id
-                     WHERE t.status = 'active' AND t.routing_plan_id IS NOT NULL AND t.routing_plan_id > 0"
-                )->fetchAll(PDO::FETCH_ASSOC) ?: [];
-            }
+            $tz = $this->storageTimezone();
+            $today = \Ownswitch\Support\Timezone::today($tz);
             $st = $this->pdo->prepare(
-                'SELECT disposition, duration_actual, carrier_trunk_id, sip_account_id, customer_id, dst_normalized
-                 FROM cdrs WHERE setup_at >= ?'
+                'SELECT trunk_id, COALESCE(SUM(calls),0) AS attempts,
+                        COALESCE(SUM(answered),0) AS answered,
+                        COALESCE(SUM(session_time),0) AS seconds
+                 FROM cdr_summary_day_trunk
+                 WHERE day = ?
+                 GROUP BY trunk_id'
             );
-            $st->execute([$since60]);
+            $st->execute([$today]);
             $onlyPlan = count($planIds) === 1 ? $planIds[0] : 0;
-            foreach ($st->fetchAll(PDO::FETCH_ASSOC) ?: [] as $c) {
-                $plan = 0;
-                $trunk = (int) ($c['carrier_trunk_id'] ?? 0);
-                if ($trunk > 0 && isset($trunkPlan[$trunk])) {
-                    $plan = $trunkPlan[$trunk];
-                }
-                if ($plan <= 0) {
-                    $sip = (int) ($c['sip_account_id'] ?? 0);
-                    $plan = $sipPlan[$sip] ?? 0;
-                }
-                if ($plan <= 0) {
-                    $plan = $this->tariffPlan($tariffs, (int) ($c['customer_id'] ?? 0), (string) ($c['dst_normalized'] ?? ''));
-                }
+            foreach ($st->fetchAll(PDO::FETCH_ASSOC) ?: [] as $row) {
+                $trunk = (int) ($row['trunk_id'] ?? 0);
+                $plan = $trunk > 0 ? ($trunkPlan[$trunk] ?? 0) : 0;
                 if ($plan <= 0) {
                     $plan = $onlyPlan;
                 }
                 if ($plan <= 0 || !isset($buckets[$plan])) {
                     continue;
                 }
-                $buckets[$plan]['attempts']++;
-                $answered = (string) ($c['disposition'] ?? '') === 'ANSWERED' && (int) ($c['duration_actual'] ?? 0) > 0;
-                if ($answered) {
-                    $buckets[$plan]['answered']++;
-                    $buckets[$plan]['seconds'] += (int) $c['duration_actual'];
-                }
+                $buckets[$plan]['attempts'] += (int) ($row['attempts'] ?? 0);
+                $buckets[$plan]['answered'] += (int) ($row['answered'] ?? 0);
+                $buckets[$plan]['seconds'] += (int) ($row['seconds'] ?? 0);
             }
         } catch (\Throwable $e) {
             error_log('[ownswitch] routeHealth stats: ' . $e->getMessage());

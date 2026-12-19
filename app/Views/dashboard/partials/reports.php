@@ -54,7 +54,7 @@ $showRouting = feature_on('dash.admin.routing');
     <?php if ($showFailed): ?>
     <div class="os-widget">
         <div class="os-widget-h">
-            <h2 class="os-widget-title">Failed calls · 24 h</h2>
+            <h2 class="os-widget-title">Failed calls · summaries</h2>
             <span class="small text-muted"><?= e((string) ($failed['pct'] ?? '0')) ?>%</span>
         </div>
         <div class="mb-2">
@@ -68,7 +68,7 @@ $showRouting = feature_on('dash.admin.routing');
             </div>
         <?php endforeach; ?>
         <?php if (empty($failed['reasons'])): ?>
-            <div class="small text-muted">No failed calls in the last 24 hours.</div>
+            <div class="small text-muted">No failed calls in the report summaries for today and yesterday.</div>
         <?php endif; ?>
         <div class="mt-3"><a class="btn btn-outline-secondary btn-sm" href="<?= e(url('/cdrs')) ?>">View call history</a></div>
     </div>

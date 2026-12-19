@@ -36,7 +36,17 @@ $basePath = '/reports/' . $slug;
             <?php endif; ?>
         </p>
     </div>
-    <?php if ($canRollup): ?>
+    <?php if ($canRollup && $slug === 'summary-hour'): ?>
+        <form method="post" action="<?= e(url('/reports/rollup')) ?>" class="d-inline">
+            <?= csrf_field() ?>
+            <input type="hidden" name="hourly_sync" value="1">
+            <input type="hidden" name="back" value="<?= e('/reports/summary-hour') ?>">
+            <button type="submit" class="btn btn-outline-primary btn-sm" data-once
+                    data-confirm="Roll pending calls into report summaries now? Hourly Summary then reads those summaries only.">
+                <i class="bi bi-arrow-repeat me-1"></i>Sync summaries
+            </button>
+        </form>
+    <?php elseif ($canRollup): ?>
         <form method="post" action="<?= e(url('/reports/rollup')) ?>" class="d-inline">
             <?= csrf_field() ?>
             <input type="hidden" name="from" value="<?= e($from) ?>">
@@ -63,7 +73,7 @@ $basePath = '/reports/' . $slug;
 <?php endif; ?>
 
 <?php if ($slug === 'summary-hour'): ?>
-<p class="small text-muted mb-3">Shows the last 2 hours only. Totals refresh when the report cron runs (Settings → System Tools → Cron), not after each call.</p>
+<p class="small text-muted mb-3">Shows the last 2 hours from report summaries only. Reloading this page rolls pending calls into summaries first. Cron also refreshes them (Settings → System Tools → Cron).</p>
 <?php else: ?>
 <form method="get" action="<?= e(url($basePath)) ?>" class="os-report-filters mb-3">
     <?php if ($sort !== ''): ?>
