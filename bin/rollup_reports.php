@@ -14,8 +14,8 @@ declare(strict_types=1);
  *   php bin/rollup_reports.php --from=2026-11-01 --to=2026-12-10 --force
  *   php bin/rollup_reports.php --legacy   (also refresh stats_hourly/daily)
  *
- * Default cron only applies CDRs from the last ~10 minutes that are not yet in
- * report summaries — past days are already locked via ingest / prior ticks.
+ * Default cron applies CDRs not yet in report summaries (window covers the
+ * Settings → Cron interval) and refreshes the last-2-hours Hourly Summary.
  */
 
 if (PHP_SAPI !== 'cli') {
@@ -31,7 +31,7 @@ $o = [
     'force' => false,
     'full' => false,
     'legacy' => false,
-    'recent' => 10,
+    'recent' => 0,
 ];
 foreach (array_slice($argv, 1) as $a) {
     if ($a === '--force') {
@@ -47,7 +47,7 @@ foreach (array_slice($argv, 1) as $a) {
         continue;
     }
     if (preg_match('/^--recent=(\d{1,3})$/', $a, $m)) {
-        $o['recent'] = max(2, min(120, (int) $m[1]));
+        $o['recent'] = max(2, min(1440, (int) $m[1]));
         continue;
     }
     if (preg_match('/^--(from|to)=(\d{4}-\d{2}-\d{2})$/', $a, $m)) {
@@ -73,31 +73,20 @@ $light = !$o['full'] && !$o['force'] && $from === null && $to === null;
 
 try {
     if ($light) {
-        // Overlap the cron interval so a slightly late tick still catches missed rows.
-        $window = max((int) $o['recent'], 10);
+        // Cover the saved cron interval (and any missed ticks) so summaries always catch new CDRs.
+        $window = (int) $o['recent'] > 0 ? (int) $o['recent'] : $svc->cronCatchupWindowMinutes();
         $r = $svc->rollupRecent($window, 5000);
         $applied = (int) ($r['applied'] ?? 0);
         $already = (int) ($r['already'] ?? 0);
         $inWin = (int) ($r['cdrs_in_window'] ?? 0);
-        // applied=0 is normal: CDRs are applied at ingest, so cron often has nothing pending.
-        if ($applied === 0 && $inWin > 0) {
-            echo sprintf(
-                "CDR report summaries: up_to_date already=%d/%d newly_applied=0 tz=%s window=%dm (ingest already synced reports)\n",
-                $already,
-                $inWin,
-                $r['tz'],
-                (int) ($r['window_min'] ?? $window)
-            );
-        } else {
-            echo sprintf(
-                "CDR report summaries: newly_applied=%d already=%d/%d tz=%s window=%dm\n",
-                $applied,
-                $already,
-                $inWin,
-                $r['tz'],
-                (int) ($r['window_min'] ?? $window)
-            );
-        }
+        echo sprintf(
+            "CDR report summaries: newly_applied=%d already=%d/%d tz=%s window=%dm hourly=last_2h\n",
+            $applied,
+            $already,
+            $inWin,
+            $r['tz'],
+            (int) ($r['window_min'] ?? $window)
+        );
     } else {
         $r = $svc->rollup($from, $to, (bool) $o['force']);
         echo sprintf(

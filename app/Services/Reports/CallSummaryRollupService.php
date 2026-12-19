@@ -11,8 +11,8 @@ use PDO;
  * Magnus-style CDR report summaries.
  *
  * Every CDR is applied into cdr_summary_* at most once (cdr_summary_applied).
- * Apply happens on ingest, before CDR delete, and on the scheduled rollup —
- * so deleting CDRs (even seconds after a call) cannot erase report totals.
+ * Apply happens on the scheduled rollup and before CDR delete —
+ * so deleting CDRs cannot erase report totals. Hangup ingest does not write summaries.
  * Open-day cron no longer wipes summaries from live CDRs.
  */
 final class CallSummaryRollupService
@@ -33,7 +33,7 @@ final class CallSummaryRollupService
         $this->ensureAppliedTable();
         $tzName = (new SettingsService($this->pdo))->get('system_timezone', 'UTC') ?: 'UTC';
         $tzName = \Ownswitch\Support\Timezone::normalize((string) $tzName);
-        $windowMinutes = max(2, min(120, $windowMinutes));
+        $windowMinutes = max(2, min(1440, $windowMinutes));
         // Cap per tick: interval is usually 5 min; a small batch is enough for catch-up.
         $limit = max(100, min(20000, $limit));
         $since = gmdate('Y-m-d H:i:s', time() - ($windowMinutes * 60));
@@ -55,7 +55,15 @@ final class CallSummaryRollupService
         } catch (\Throwable) {
         }
 
-        $applied = $this->applyPendingSince($windowMinutes, $limit);
+        $applied = 0;
+        for ($i = 0; $i < 20; $i++) {
+            $n = $this->applyPendingSince($windowMinutes, $limit);
+            $applied += $n;
+            if ($n < $limit) {
+                break;
+            }
+        }
+        $this->refreshHourlyLastTwoHours();
 
         // Lock yesterday so a later force-rebuild / empty CDR set cannot erase frozen totals.
         try {
@@ -149,6 +157,8 @@ final class CallSummaryRollupService
             }
         }
 
+        $this->refreshHourlyLastTwoHours();
+
         $this->setMeta('last_rollup_at', gmdate('Y-m-d H:i:s'));
         $this->setMeta('rollup_tz', $tzName);
 
@@ -160,6 +170,30 @@ final class CallSummaryRollupService
             'applied' => $applied,
             'pending_left' => $pendingLeft,
         ];
+    }
+
+    /**
+     * Window that covers the saved cron interval (plus overlap / missed ticks).
+     */
+    public function cronCatchupWindowMinutes(): int
+    {
+        $interval = 5;
+        try {
+            $interval = (new \Ownswitch\Services\System\SystemToolsService())->savedReportInterval();
+        } catch (\Throwable) {
+            $interval = 5;
+        }
+        $window = max(15, $interval * 2);
+        $last = $this->lastRollupAt();
+        if ($last !== '') {
+            try {
+                $lastTs = (new \DateTimeImmutable($last, new \DateTimeZone('UTC')))->getTimestamp();
+                $ageMin = (int) ceil(max(0, time() - $lastTs) / 60);
+                $window = max($window, $ageMin + 5);
+            } catch (\Throwable) {
+            }
+        }
+        return max(2, min(1440, $window));
     }
 
     /** Last successful rollup timestamp (UTC), or empty. */
@@ -247,7 +281,7 @@ final class CallSummaryRollupService
     public function applyPendingSince(int $windowMinutes = 10, int $limit = 5000): int
     {
         $this->ensureAppliedTable();
-        $windowMinutes = max(2, min(120, $windowMinutes));
+        $windowMinutes = max(2, min(1440, $windowMinutes));
         $limit = max(1, min(50000, $limit));
         $since = gmdate('Y-m-d H:i:s', time() - ($windowMinutes * 60));
         $st = $this->pdo->prepare(
@@ -362,6 +396,7 @@ final class CallSummaryRollupService
             'cdr_summary_day_trunk',
             'cdr_summary_day_destination',
             'cdr_summary_day_sip',
+            'cdr_summary_hour',
             'cdr_summary_applied',
             'stats_hourly',
             'stats_daily',
@@ -639,6 +674,85 @@ final class CallSummaryRollupService
             'INSERT IGNORE INTO cdr_summary_applied (cdr_id, day)
              SELECT id, ? FROM cdrs WHERE setup_at >= ? AND setup_at < ?'
         )->execute([$day, $fromUtc, $toUtc]);
+    }
+
+    /**
+     * Rebuild Hourly Summary rows for the last 2 hours from live CDRs.
+     * Cron-only path: the report page reads cdr_summary_hour, never scans cdrs.
+     */
+    public function refreshHourlyLastTwoHours(): int
+    {
+        $this->ensureHourTable();
+        $tzName = (new SettingsService($this->pdo))->get('system_timezone', 'UTC') ?: 'UTC';
+        $tzName = \Ownswitch\Support\Timezone::normalize((string) $tzName);
+        $offset = \Ownswitch\Support\Timezone::offsetSeconds($tzName);
+        $hourExpr = 'DATE_FORMAT(DATE_ADD(c.setup_at, INTERVAL ' . (int) $offset . ' SECOND), \'%Y-%m-%d %H:00:00\')';
+        $sinceUtc = gmdate('Y-m-d H:i:s', time() - 2 * 3600);
+        try {
+            // Table only ever holds the last 2 hours; rebuild it on each cron tick.
+            $this->pdo->exec('DELETE FROM cdr_summary_hour');
+            $answered = "(c.disposition = 'ANSWERED' AND c.duration_actual > 0)";
+            $sql = "INSERT INTO cdr_summary_hour
+                        (hour_start, customer_id, reseller_id, calls, answered, failed, session_time, sell, buy, profit)
+                    SELECT {$hourExpr} AS hour_start,
+                           COALESCE(c.customer_id, 0),
+                           COALESCE(MAX(c.reseller_id), 0),
+                           COUNT(*),
+                           COALESCE(SUM(CASE WHEN {$answered} THEN 1 ELSE 0 END), 0),
+                           COALESCE(SUM(CASE WHEN {$answered} THEN 0 ELSE 1 END), 0),
+                           COALESCE(SUM(CASE WHEN {$answered} THEN c.duration_actual ELSE 0 END), 0),
+                           COALESCE(SUM(c.customer_charge), 0),
+                           COALESCE(SUM(c.carrier_cost), 0),
+                           COALESCE(SUM(c.gross_margin), 0)
+                    FROM cdrs c
+                    WHERE c.setup_at >= ?
+                    GROUP BY hour_start, COALESCE(c.customer_id, 0)
+                    ON DUPLICATE KEY UPDATE
+                        reseller_id = VALUES(reseller_id),
+                        calls = VALUES(calls),
+                        answered = VALUES(answered),
+                        failed = VALUES(failed),
+                        session_time = VALUES(session_time),
+                        sell = VALUES(sell),
+                        buy = VALUES(buy),
+                        profit = VALUES(profit)";
+            $st = $this->pdo->prepare($sql);
+            $st->execute([$sinceUtc]);
+            return $st->rowCount();
+        } catch (\Throwable $e) {
+            error_log('[ownswitch] hourly summary refresh: ' . $e->getMessage());
+            return 0;
+        }
+    }
+
+    private function ensureHourTable(): void
+    {
+        static $ready = false;
+        if ($ready) {
+            return;
+        }
+        try {
+            $this->pdo->exec(
+                'CREATE TABLE IF NOT EXISTS cdr_summary_hour (
+                    hour_start DATETIME NOT NULL,
+                    customer_id BIGINT UNSIGNED NOT NULL DEFAULT 0,
+                    reseller_id BIGINT UNSIGNED NOT NULL DEFAULT 0,
+                    calls INT UNSIGNED NOT NULL DEFAULT 0,
+                    answered INT UNSIGNED NOT NULL DEFAULT 0,
+                    failed INT UNSIGNED NOT NULL DEFAULT 0,
+                    session_time BIGINT UNSIGNED NOT NULL DEFAULT 0,
+                    sell DECIMAL(18,6) NOT NULL DEFAULT 0,
+                    buy DECIMAL(18,6) NOT NULL DEFAULT 0,
+                    profit DECIMAL(18,6) NOT NULL DEFAULT 0,
+                    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+                    PRIMARY KEY (hour_start, customer_id),
+                    KEY ix_csh_reseller_hour (reseller_id, hour_start)
+                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
+            );
+            $ready = true;
+        } catch (\Throwable $e) {
+            error_log('[ownswitch] cdr_summary_hour ensure: ' . $e->getMessage());
+        }
     }
 
     private function ensureAppliedTable(): void

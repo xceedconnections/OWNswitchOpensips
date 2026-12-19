@@ -181,7 +181,7 @@ if [[ -f "$SRC/deploy/templates/firewall/ownswitch-asr-fw.sh" ]]; then
   chmod 0750 /var/lib/ownswitch/asr-fw 2>/dev/null || true
 fi
 cat >/etc/cron.d/ownswitch-asr-cooldown <<'EOF'
-# Expire ASR cool-downs and remove temporary SIP IP firewall denies.
+# Expire ASR cool-downs; if enabled, score last window_min of CDRs (skip scan when disabled).
 * * * * * root /usr/bin/php /opt/ownswitch/current/bin/asr-cooldown-expire.php >>/var/log/ownswitch/asr-cooldown.log 2>&1
 EOF
 chmod 0644 /etc/cron.d/ownswitch-asr-cooldown

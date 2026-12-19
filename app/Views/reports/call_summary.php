@@ -30,7 +30,7 @@ $basePath = '/reports/' . $slug;
     <div>
         <h1 class="os-page-title"><?= e($title) ?></h1>
         <p class="os-page-sub">
-            <?= e($blurb !== '' ? $blurb : 'Call summary') ?> · stored every 5 min from CDRs (survive CDR purge) · <?= e(tz_label()) ?>
+            <?= e($blurb !== '' ? $blurb : 'Call summary') ?> · updated by report cron (not after every call) · survive CDR purge · <?= e(tz_label()) ?>
             <?php if ($lastRollupAt !== ''): ?>
                 · last sync <?= e(fmt_local($lastRollupAt)) ?>
             <?php endif; ?>
@@ -62,6 +62,9 @@ $basePath = '/reports/' . $slug;
 </nav>
 <?php endif; ?>
 
+<?php if ($slug === 'summary-hour'): ?>
+<p class="small text-muted mb-3">Shows the last 2 hours only. Totals refresh when the report cron runs (Settings → System Tools → Cron), not after each call.</p>
+<?php else: ?>
 <form method="get" action="<?= e(url($basePath)) ?>" class="os-report-filters mb-3">
     <?php if ($sort !== ''): ?>
         <input type="hidden" name="sort" value="<?= e($sort) ?>">
@@ -83,6 +86,7 @@ $basePath = '/reports/' . $slug;
         <div class="col-auto"><button class="btn btn-primary btn-sm" type="submit"><i class="bi bi-play-fill me-1"></i>Run</button></div>
     </div>
 </form>
+<?php endif; ?>
 
 <div class="os-report-hero mb-3">
     <div class="os-report-hero-stat"><span class="lbl">Calls</span><span class="val"><?= e(number_format((int) ($tot['calls'] ?? 0))) ?></span></div>

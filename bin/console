@@ -60,13 +60,17 @@ $ran = 0;
 
 if ($due('report:rollup', $everySec)) {
     try {
-        $r = (new CallSummaryRollupService($pdo))->rollup();
+        $svc = new CallSummaryRollupService($pdo);
+        $window = $svc->cronCatchupWindowMinutes();
+        $r = $svc->rollupRecent($window, 5000);
         echo gmdate('c') . sprintf(
-            " report:rollup wrote=%d skipped=%d tz=%s every=%dm\n",
-            $r['wrote'],
-            $r['skipped_frozen'],
+            " report:rollup applied=%d already=%d/%d tz=%s every=%dm window=%dm\n",
+            (int) ($r['applied'] ?? 0),
+            (int) ($r['already'] ?? 0),
+            (int) ($r['cdrs_in_window'] ?? 0),
             $r['tz'],
-            $intervalMin
+            $intervalMin,
+            $window
         );
         try {
             $utc = new \DateTimeZone('UTC');

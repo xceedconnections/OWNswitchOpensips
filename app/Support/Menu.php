@@ -65,6 +65,7 @@ final class Menu
                 ['CDR', '/cdrs', self::ALL],
                 ['Latest CDR', '/reports/latest-cdr', self::ALL],
                 ['CDR Reconciliation', '/reports/cdr-reconciliation', self::FINANCE],
+                ['Hourly Summary', '/reports/summary-hour', self::ALL],
                 ['Summary per Day', '/reports/summary-day', self::ALL],
                 ['Summary Day User', '/reports/summary-day-user', self::ALL],
                 ['Summary Day Trunk', '/reports/summary-day-trunk', self::STAFF],

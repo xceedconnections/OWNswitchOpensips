@@ -374,8 +374,8 @@ sudo bash /opt/ownswitch-src/deploy/install-disk-clean-helper.sh</pre>
                     </form>
                 </div>
                 <p class="small text-muted mb-3">
-                    Light sync only: applies CDRs from the last ~10 minutes into Summary / PDD / SIP tables.
-                    Past days are already locked — no full re-scan every tick (keeps CPU low on a 5‑min schedule).
+                    Applies new CDRs into Summary / Hourly / PDD / SIP tables on this interval.
+                    Hangup does not update reports — only this cron (or Run now) does.
                 </p>
                 <?php if ($reportJob): ?>
                     <p class="small mb-3">
@@ -634,7 +634,7 @@ sudo bash /opt/ownswitch-src/deploy/install-disk-clean-helper.sh</pre>
         <p class="small text-muted mb-3">
             Clears Summary / PDD / SIP report totals (and legacy stats) so the switch looks like no calls were ever reported.
             <strong>Does not delete CDRs, Call History, recordings, billing ledger, or audit logs.</strong>
-            New calls will fill reports again automatically (on ingest and on the Cron rollup).
+            New calls fill reports again on the next Cron rollup (not after every hangup).
         </p>
         <?php if (($wipeStatus['last_rollup'] ?? '') !== ''): ?>
             <p class="small text-muted mb-2">Last report sync: <span class="os-mono"><?= e(fmt_local((string) $wipeStatus['last_rollup'])) ?></span></p>

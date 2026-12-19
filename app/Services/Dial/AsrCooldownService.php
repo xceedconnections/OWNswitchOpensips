@@ -226,42 +226,97 @@ final class AsrCooldownService
             return true;
         }
 
-        // After enable / unblock / expire: wait a full lookback window, then score only
-        // CDRs from after that start (pre-enable / pre-unblock history must not trip).
-        $userReset = $this->observeResetUnix($user);
+        // ASR is scored by cron from the last window_min of CDRs. Dial only honours an active block.
+        unset($sipAccountId, $routingPlanId, $sourceIp);
+        return false;
+    }
+
+    /**
+     * Cron: if ASR cool-down is off, do not scan CDRs.
+     * If on, score each SIP user from the last window_min minutes of CDRs and trip if needed.
+     *
+     * @return array{enabled:bool,scanned:int,tripped:int,window_min:int}
+     */
+    public function scanRecentCdrs(): array
+    {
+        $cfg = $this->config();
+        if (!$cfg['enabled']) {
+            return ['enabled' => false, 'scanned' => 0, 'tripped' => 0, 'window_min' => (int) $cfg['window_min']];
+        }
+        $window = max(1, (int) $cfg['window_min']);
         $featReset = $this->featureObserveResetUnix();
-        $resetAt = max($userReset, $featReset);
-        if ($resetAt > 0) {
-            $observeUntil = $resetAt + max(1, $cfg['window_min']) * 60;
-            if (time() < $observeUntil) {
-                return false;
-            }
-            if ($userReset > 0 && time() >= ($userReset + max(1, $cfg['window_min']) * 60)) {
-                $this->clearObserve($user);
-            }
+        if ($featReset > 0 && time() < ($featReset + $window * 60)) {
+            return ['enabled' => true, 'scanned' => 0, 'tripped' => 0, 'window_min' => $window];
         }
 
-        if ($cfg['single_trunk_only']) {
-            if ($routingPlanId <= 0) {
-                return false;
-            }
-            $trunks = $this->activeTrunkCount($routingPlanId);
-            if ($trunks !== 1) {
-                return false;
-            }
+        $rows = [];
+        try {
+            $st = $this->pdo->prepare(
+                "SELECT c.sip_account_id,
+                        s.username,
+                        s.routing_plan_id,
+                        COUNT(*) AS attempts,
+                        COALESCE(SUM(CASE WHEN c.disposition = 'ANSWERED' THEN 1 ELSE 0 END), 0) AS answered,
+                        MAX(c.source_ip) AS source_ip
+                 FROM cdrs c
+                 INNER JOIN sip_accounts s ON s.id = c.sip_account_id
+                 WHERE c.setup_at >= (UTC_TIMESTAMP() - INTERVAL ? MINUTE)
+                   AND c.sip_account_id IS NOT NULL
+                 GROUP BY c.sip_account_id, s.username, s.routing_plan_id"
+            );
+            $st->execute([$window]);
+            $rows = $st->fetchAll(PDO::FETCH_ASSOC) ?: [];
+        } catch (\Throwable $e) {
+            error_log('[ownswitch] asr_cooldown scan: ' . $e->getMessage());
+            return ['enabled' => true, 'scanned' => 0, 'tripped' => 0, 'window_min' => $window];
         }
 
-        $stats = $this->windowStats($sipAccountId, $cfg['window_min'], $resetAt > 0 ? $resetAt : null);
-        if ($stats['attempts'] < 1) {
-            return false;
-        }
-        $asr = (int) round(100.0 * $stats['answered'] / $stats['attempts']);
-        if ($asr > $cfg['max_asr_pct']) {
-            return false;
+        $scanned = 0;
+        $tripped = 0;
+        foreach ($rows as $row) {
+            $sipAccountId = (int) ($row['sip_account_id'] ?? 0);
+            $user = strtolower(trim((string) ($row['username'] ?? '')));
+            $rplan = (int) ($row['routing_plan_id'] ?? 0);
+            $attempts = (int) ($row['attempts'] ?? 0);
+            $answered = (int) ($row['answered'] ?? 0);
+            $sourceIp = trim((string) ($row['source_ip'] ?? ''));
+            if ($sipAccountId <= 0 || $user === '' || $attempts < 1) {
+                continue;
+            }
+            $scanned++;
+            if ($this->isBlocked($user)) {
+                continue;
+            }
+            $userReset = $this->observeResetUnix($user);
+            $resetAt = max($userReset, $featReset);
+            if ($resetAt > 0) {
+                if (time() < ($resetAt + $window * 60)) {
+                    continue;
+                }
+                if ($userReset > 0) {
+                    $this->clearObserve($user);
+                }
+                $stats = $this->windowStats($sipAccountId, $window, $resetAt);
+                $attempts = (int) $stats['attempts'];
+                $answered = (int) $stats['answered'];
+                if ($attempts < 1) {
+                    continue;
+                }
+            }
+            if ($cfg['single_trunk_only']) {
+                if ($rplan <= 0 || $this->activeTrunkCount($rplan) !== 1) {
+                    continue;
+                }
+            }
+            $asr = (int) round(100.0 * $answered / $attempts);
+            if ($asr > $cfg['max_asr_pct']) {
+                continue;
+            }
+            $this->trip($user, $sipAccountId, $cfg['block_min'], $asr, $attempts, $rplan, $sourceIp !== '' ? $sourceIp : null);
+            $tripped++;
         }
 
-        $this->trip($user, $sipAccountId, $cfg['block_min'], $asr, $stats['attempts'], $routingPlanId, $sourceIp);
-        return true;
+        return ['enabled' => true, 'scanned' => $scanned, 'tripped' => $tripped, 'window_min' => $window];
     }
 
     public function isBlocked(string $username): bool

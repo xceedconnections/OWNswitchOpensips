@@ -90,6 +90,13 @@ final class CallSummaryService
             'staff_only' => false,
             'blurb' => 'Per month and destination prefix (Magnus Summary Month DID style)',
         ],
+        'summary-hour' => [
+            'title' => 'Hourly Summary',
+            'bucket' => 'hour',
+            'dim' => null,
+            'staff_only' => false,
+            'blurb' => 'Last 2 hours only, updated by the report cron (not after every call)',
+        ],
     ];
 
     public function __construct(private PDO $pdo)
@@ -102,6 +109,9 @@ final class CallSummaryService
     public function run(string $slug, TenantScope $scope, string $from, string $to, string $tz = 'UTC'): array
     {
         $meta = self::REPORTS[$slug] ?? self::REPORTS['summary-day'];
+        if ($slug === 'summary-hour') {
+            return $this->runHourly($scope, $tz);
+        }
         if (($meta['staff_only'] || $meta['dim'] === 'trunk') && !$scope->isGlobal()) {
             if ($meta['dim'] === 'trunk') {
                 $meta['dim'] = 'customer';
@@ -199,6 +209,45 @@ final class CallSummaryService
             'cdr_summary',
             $viewerTz
         );
+    }
+
+    /**
+     * Last 2 hours from cdr_summary_hour (cron-filled). Never scans live CDRs.
+     *
+     * @return array{rows:list<array<string,mixed>>,totals:array<string,mixed>,show_cost:bool,columns:list<string>,meta:array,source:string,timezone:string}
+     */
+    private function runHourly(TenantScope $scope, string $tz): array
+    {
+        $meta = self::REPORTS['summary-hour'];
+        $viewerTz = Timezone::normalize($tz);
+        $storageTz = $this->storageTimezone();
+        $showCost = $scope->isStaff();
+        // Current hour + previous hour = last 2 hourly buckets.
+        $fromHour = (new \DateTimeImmutable('now', new \DateTimeZone($storageTz)))
+            ->modify('-1 hour')
+            ->format('Y-m-d H:00:00');
+        [$tenantSql, $tenantParams] = $this->tenantWhere($scope, 's');
+        $sql = 'SELECT DATE_FORMAT(s.hour_start, \'%Y-%m-%d %H:00\') AS bucket,
+                       COALESCE(SUM(s.calls),0) AS calls,
+                       COALESCE(SUM(s.answered),0) AS answered,
+                       COALESCE(SUM(s.failed),0) AS failed,
+                       COALESCE(SUM(s.session_time),0) AS session_time,
+                       COALESCE(SUM(s.sell),0) AS sell,
+                       COALESCE(SUM(s.buy),0) AS buy,
+                       COALESCE(SUM(s.profit),0) AS profit
+                FROM cdr_summary_hour s
+                WHERE (' . $tenantSql . ') AND s.hour_start >= ?
+                GROUP BY s.hour_start
+                ORDER BY s.hour_start DESC
+                LIMIT 10';
+        try {
+            $st = $this->pdo->prepare($sql);
+            $st->execute([...$tenantParams, $fromHour]);
+            $raw = $st->fetchAll(PDO::FETCH_ASSOC) ?: [];
+        } catch (\Throwable) {
+            $raw = [];
+        }
+        return $this->finalizeRows($raw, $showCost, ['Hour'], $meta, 'cdr_summary_hour', $viewerTz);
     }
 
     /** Timezone used when freezing cdr_summary_* day buckets (system setting). */

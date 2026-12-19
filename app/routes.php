@@ -329,6 +329,7 @@ $router->group('', ['auth', 'tenant', 'features', 'csrf'], function (Router $r) 
         'summary-trunk' => true,
         'summary-destination' => false,
         'summary-month-destination' => false,
+        'summary-hour' => false,
     ];
     foreach ($summaryReports as $slug => $staffOnly) {
         $repRoles = $staffOnly ? $STAFF : $all;
