@@ -814,6 +814,20 @@ final class CdrSearchService
                     $out[$cid] = $cid;
                 }
             }
+            // Failover / SIP-trace legs can carry the same Call-ID; include them so ACC rows are not left behind.
+            try {
+                $leg = $this->pdo->prepare(
+                    "SELECT DISTINCT sip_call_id FROM cdr_attempt_legs WHERE cdr_id IN ({$ph}) AND sip_call_id IS NOT NULL AND sip_call_id != ''"
+                );
+                $leg->execute($ids);
+                foreach ($leg->fetchAll(PDO::FETCH_COLUMN) ?: [] as $cid) {
+                    $cid = trim((string) $cid);
+                    if ($cid !== '') {
+                        $out[$cid] = $cid;
+                    }
+                }
+            } catch (\Throwable) {
+            }
             return array_values($out);
         } catch (\Throwable) {
             return [];
@@ -854,11 +868,13 @@ final class CdrSearchService
                 $ph = implode(',', array_fill(0, count($chunk), '?'));
                 try {
                     $os->prepare("DELETE FROM acc WHERE callid IN ({$ph})")->execute($chunk);
-                } catch (\Throwable) {
+                } catch (\Throwable $e) {
+                    error_log('[ownswitch] CDR delete ACC cleanup: ' . $e->getMessage());
                 }
                 try {
                     $os->prepare("DELETE FROM missed_calls WHERE callid IN ({$ph})")->execute($chunk);
-                } catch (\Throwable) {
+                } catch (\Throwable $e) {
+                    error_log('[ownswitch] CDR delete missed_calls cleanup: ' . $e->getMessage());
                 }
             }
         } catch (\Throwable $e) {
