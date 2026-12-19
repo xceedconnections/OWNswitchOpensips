@@ -301,6 +301,7 @@ final class CallSummaryRollupService
      * - CDRs already in cdr_summary_applied (cron/ingest did them) → skip counting again.
      * - Only CDRs missing from the ledger are applied once into cdr_summary_*.
      * - Then lock those calendar days so totals survive the delete.
+     * - Never subtract from cdr_summary_* when Call History rows are removed.
      *
      * @param list<int> $cdrIds
      * @return array{wrote:int,locked:int,tz:string,applied:int}
@@ -411,7 +412,7 @@ final class CallSummaryRollupService
             }
         }
         try {
-            $this->pdo->exec("DELETE FROM cdr_summary_meta WHERE k LIKE 'locked_day:%' OR k IN ('last_rollup_at','rollup_tz')");
+            $this->pdo->exec("DELETE FROM cdr_summary_meta WHERE k LIKE 'locked_day:%' OR k IN ('last_rollup_at','rollup_tz','hourly_backfill_done')");
         } catch (\Throwable) {
         }
         $this->setMeta('last_wipe_at', gmdate('Y-m-d H:i:s'));
@@ -611,6 +612,32 @@ final class CallSummaryRollupService
              ON DUPLICATE KEY UPDATE calls = calls + 1'
         )->execute([$day, $customerId, $resellerId, $sipCode]);
 
+        // Hourly Summary is incremental too — CDR delete must not rebuild it from leftover rows.
+        try {
+            $this->ensureHourTable();
+            $hourStart = (new \DateTimeImmutable($setup, new \DateTimeZone('UTC')))
+                ->setTimezone($tz)
+                ->format('Y-m-d H:00:00');
+            $this->pdo->prepare(
+                'INSERT INTO cdr_summary_hour
+                    (hour_start, customer_id, reseller_id, calls, answered, failed, session_time, sell, buy, profit)
+                 VALUES (?,?,?,?,?,?,?,?,?,?)
+                 ON DUPLICATE KEY UPDATE
+                    reseller_id = VALUES(reseller_id),
+                    calls = calls + VALUES(calls),
+                    answered = answered + VALUES(answered),
+                    failed = failed + VALUES(failed),
+                    session_time = session_time + VALUES(session_time),
+                    sell = sell + VALUES(sell),
+                    buy = buy + VALUES(buy),
+                    profit = profit + VALUES(profit)'
+            )->execute([
+                $hourStart, $customerId, $resellerId, 1, $answered, 1 - $answered, $session, $sell, $buy, $profit,
+            ]);
+        } catch (\Throwable $e) {
+            error_log('[ownswitch] hourly summary apply: ' . $e->getMessage());
+        }
+
         return true;
     }
 
@@ -677,51 +704,75 @@ final class CallSummaryRollupService
     }
 
     /**
-     * Rebuild Hourly Summary rows for the last 2 hours from live CDRs.
-     * Cron-only path: the report page reads cdr_summary_hour, never scans cdrs.
+     * Keep Hourly Summary for the last 2 hours.
+     * Totals are applied incrementally with each CDR (cron). Never rebuild from leftover live CDRs,
+     * so deleting Call History after the cron cannot shrink the report.
      */
     public function refreshHourlyLastTwoHours(): int
     {
         $this->ensureHourTable();
         $tzName = (new SettingsService($this->pdo))->get('system_timezone', 'UTC') ?: 'UTC';
         $tzName = \Ownswitch\Support\Timezone::normalize((string) $tzName);
-        $offset = \Ownswitch\Support\Timezone::offsetSeconds($tzName);
-        $hourExpr = 'DATE_FORMAT(DATE_ADD(c.setup_at, INTERVAL ' . (int) $offset . ' SECOND), \'%Y-%m-%d %H:00:00\')';
-        $sinceUtc = gmdate('Y-m-d H:i:s', time() - 2 * 3600);
         try {
-            // Table only ever holds the last 2 hours; rebuild it on each cron tick.
-            $this->pdo->exec('DELETE FROM cdr_summary_hour');
-            $answered = "(c.disposition = 'ANSWERED' AND c.duration_actual > 0)";
-            $sql = "INSERT INTO cdr_summary_hour
-                        (hour_start, customer_id, reseller_id, calls, answered, failed, session_time, sell, buy, profit)
-                    SELECT {$hourExpr} AS hour_start,
-                           COALESCE(c.customer_id, 0),
-                           COALESCE(MAX(c.reseller_id), 0),
-                           COUNT(*),
-                           COALESCE(SUM(CASE WHEN {$answered} THEN 1 ELSE 0 END), 0),
-                           COALESCE(SUM(CASE WHEN {$answered} THEN 0 ELSE 1 END), 0),
-                           COALESCE(SUM(CASE WHEN {$answered} THEN c.duration_actual ELSE 0 END), 0),
-                           COALESCE(SUM(c.customer_charge), 0),
-                           COALESCE(SUM(c.carrier_cost), 0),
-                           COALESCE(SUM(c.gross_margin), 0)
-                    FROM cdrs c
-                    WHERE c.setup_at >= ?
-                    GROUP BY hour_start, COALESCE(c.customer_id, 0)
-                    ON DUPLICATE KEY UPDATE
-                        reseller_id = VALUES(reseller_id),
-                        calls = VALUES(calls),
-                        answered = VALUES(answered),
-                        failed = VALUES(failed),
-                        session_time = VALUES(session_time),
-                        sell = VALUES(sell),
-                        buy = VALUES(buy),
-                        profit = VALUES(profit)";
-            $st = $this->pdo->prepare($sql);
-            $st->execute([$sinceUtc]);
-            return $st->rowCount();
+            $fromHour = (new \DateTimeImmutable('now', new \DateTimeZone($tzName)))
+                ->modify('-1 hour')
+                ->format('Y-m-d H:00:00');
+            $this->pdo->prepare('DELETE FROM cdr_summary_hour WHERE hour_start < ?')->execute([$fromHour]);
+            // One-time backfill only when the hour table is empty (fresh deploy). After that, applyRow owns totals.
+            $n = (int) $this->pdo->query('SELECT COUNT(*) FROM cdr_summary_hour')->fetchColumn();
+            if ($n === 0 && $this->meta('hourly_backfill_done') !== '1') {
+                $this->backfillHourlyFromLiveCdrs($tzName);
+                $this->setMeta('hourly_backfill_done', '1');
+            }
+            return 1;
         } catch (\Throwable $e) {
             error_log('[ownswitch] hourly summary refresh: ' . $e->getMessage());
             return 0;
+        }
+    }
+
+    private function backfillHourlyFromLiveCdrs(string $tzName): void
+    {
+        $offset = \Ownswitch\Support\Timezone::offsetSeconds($tzName);
+        $hourExpr = 'DATE_FORMAT(DATE_ADD(c.setup_at, INTERVAL ' . (int) $offset . ' SECOND), \'%Y-%m-%d %H:00:00\')';
+        $sinceUtc = gmdate('Y-m-d H:i:s', time() - 2 * 3600);
+        $answered = "(c.disposition = 'ANSWERED' AND c.duration_actual > 0)";
+        $sql = "INSERT INTO cdr_summary_hour
+                    (hour_start, customer_id, reseller_id, calls, answered, failed, session_time, sell, buy, profit)
+                SELECT {$hourExpr} AS hour_start,
+                       COALESCE(c.customer_id, 0),
+                       COALESCE(MAX(c.reseller_id), 0),
+                       COUNT(*),
+                       COALESCE(SUM(CASE WHEN {$answered} THEN 1 ELSE 0 END), 0),
+                       COALESCE(SUM(CASE WHEN {$answered} THEN 0 ELSE 1 END), 0),
+                       COALESCE(SUM(CASE WHEN {$answered} THEN c.duration_actual ELSE 0 END), 0),
+                       COALESCE(SUM(c.customer_charge), 0),
+                       COALESCE(SUM(c.carrier_cost), 0),
+                       COALESCE(SUM(c.gross_margin), 0)
+                FROM cdrs c
+                WHERE c.setup_at >= ?
+                GROUP BY hour_start, COALESCE(c.customer_id, 0)
+                ON DUPLICATE KEY UPDATE
+                    reseller_id = VALUES(reseller_id),
+                    calls = VALUES(calls),
+                    answered = VALUES(answered),
+                    failed = VALUES(failed),
+                    session_time = VALUES(session_time),
+                    sell = VALUES(sell),
+                    buy = VALUES(buy),
+                    profit = VALUES(profit)";
+        $st = $this->pdo->prepare($sql);
+        $st->execute([$sinceUtc]);
+    }
+
+    private function meta(string $key): string
+    {
+        try {
+            $st = $this->pdo->prepare('SELECT v FROM cdr_summary_meta WHERE k = ? LIMIT 1');
+            $st->execute([$key]);
+            return (string) ($st->fetchColumn() ?: '');
+        } catch (\Throwable) {
+            return '';
         }
     }
 

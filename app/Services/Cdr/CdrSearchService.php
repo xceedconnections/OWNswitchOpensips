@@ -82,7 +82,7 @@ final class CdrSearchService
         }
         if (!empty($f['src']) && is_string($f['src'])) {
             [$srcSql, $srcParams] = NumberSearch::matchClause(
-                [NumberSearch::digitsExpr('c.src')],
+                ['c.src'],
                 $f['src']
             );
             if ($srcSql !== null) {
@@ -94,7 +94,7 @@ final class CdrSearchService
             [$dstSql, $dstParams] = NumberSearch::matchClause(
                 [
                     'c.dst_normalized',
-                    NumberSearch::digitsExpr('c.dst_raw'),
+                    'c.dst_raw',
                 ],
                 $f['dst']
             );
@@ -147,6 +147,24 @@ final class CdrSearchService
             $params[] = (int) $f['min_duration'];
         }
         return [implode(' AND ', $w), $params];
+    }
+
+    /**
+     * Pick a stable index so date-range CDR list / count / delete do not skip-scan a useless customer_id index.
+     *
+     * @param array<string,mixed> $f
+     */
+    private function cdrFrom(array $f): string
+    {
+        $dst = trim((string) ($f['dst'] ?? ''));
+        $src = trim((string) ($f['src'] ?? ''));
+        if ($dst !== '') {
+            return 'cdrs c FORCE INDEX (ix_cdr_dst_time)';
+        }
+        if ($src !== '') {
+            return 'cdrs c FORCE INDEX (ix_cdr_src_time)';
+        }
+        return 'cdrs c FORCE INDEX (ix_cdr_setup_id)';
     }
 
     /**
@@ -205,6 +223,7 @@ final class CdrSearchService
         $page = max(1, $page);
         $perPage = min(500, max(1, $perPage));
         [$where, $params] = $this->where($scope, $filters);
+        $from = $this->cdrFrom($filters);
         $sort = \Ownswitch\Support\Sql::ident($sort, self::SORTABLE, 'setup_at');
         $dir = \Ownswitch\Support\Sql::dir($dir);
 
@@ -213,7 +232,7 @@ final class CdrSearchService
             "SELECT COUNT(*) AS total,
                     COALESCE(SUM(CASE WHEN c.disposition = 'ANSWERED' THEN 1 ELSE 0 END), 0) AS answered,
                     COALESCE(SUM(CASE WHEN c.disposition IN ('FAILED','BUSY','NO_ANSWER','CANCELLED') THEN 1 ELSE 0 END), 0) AS failed
-             FROM cdrs c WHERE {$where}"
+             FROM {$from} WHERE {$where}"
         );
         $cnt->execute($params);
         $agg = $cnt->fetch(PDO::FETCH_ASSOC) ?: [];
@@ -224,7 +243,7 @@ final class CdrSearchService
         $sql = "SELECT c.*, cu.name AS customer_name, ca.name AS carrier_name,
                        COALESCE(NULLIF(t.name, ''), ca.name) AS trunk_name,
                        sa.username AS sip_username
-                FROM cdrs c
+                FROM {$from}
                 LEFT JOIN customers cu ON cu.id = c.customer_id
                 LEFT JOIN carriers ca ON ca.id = c.carrier_id
                 LEFT JOIN carrier_trunks t ON t.id = c.carrier_trunk_id
@@ -289,7 +308,8 @@ final class CdrSearchService
     public function countMatching(TenantScope $scope, array $filters): int
     {
         [$where, $params] = $this->where($scope, $filters);
-        $st = $this->pdo->prepare("SELECT COUNT(*) FROM cdrs c WHERE {$where}");
+        $from = $this->cdrFrom($filters);
+        $st = $this->pdo->prepare("SELECT COUNT(*) FROM {$from} WHERE {$where}");
         $st->execute($params);
         return (int) $st->fetchColumn();
     }
@@ -347,8 +367,9 @@ final class CdrSearchService
         }
 
         [$where, $params] = $this->where($scope, $filters);
+        $from = $this->cdrFrom($filters);
         // No ORDER BY — delete does not need sorted ids and sorting large matches is expensive.
-        $st = $this->pdo->prepare("SELECT c.id FROM cdrs c WHERE {$where} LIMIT " . (int) $batch);
+        $st = $this->pdo->prepare("SELECT c.id FROM {$from} WHERE {$where} LIMIT " . (int) $batch);
         $st->execute($params);
         $chunk = array_map('intval', $st->fetchAll(PDO::FETCH_COLUMN) ?: []);
         if ($chunk === []) {
@@ -634,8 +655,8 @@ final class CdrSearchService
         // Also wipe unlinked legs for the same Call-IDs (failed attempts never attached to a CDR).
         $this->deleteAttemptLegsByCallIds($callIds);
 
-        // Drop apply ledger rows for deleted CDRs so a later --force rebuild cannot double-count,
-        // but do not change existing cdr_summary_* totals (cdr_summary_day / day_* stay intact).
+        // Drop apply ledger rows for deleted CDRs so a later --force rebuild cannot double-count.
+        // Report totals in cdr_summary_* (day / hour / user / trunk / dest / sip) are never decremented.
         try {
             $this->pdo->prepare("DELETE FROM cdr_summary_applied WHERE cdr_id IN ({$ph})")->execute($ids);
         } catch (\Throwable) {
@@ -905,7 +926,8 @@ final class CdrSearchService
             return 0;
         }
         [$where, $params] = $this->where($scope, $filters);
-        $st = $this->pdo->prepare("SELECT c.id FROM cdrs c WHERE {$where} ORDER BY c.id DESC LIMIT " . (int) $max);
+        $from = $this->cdrFrom($filters);
+        $st = $this->pdo->prepare("SELECT c.id FROM {$from} WHERE {$where} ORDER BY c.id DESC LIMIT " . (int) $max);
         $st->execute($params);
         $ids = array_map('intval', $st->fetchAll(PDO::FETCH_COLUMN) ?: []);
         return $this->deleteByIds($scope, $ids);
@@ -924,10 +946,11 @@ final class CdrSearchService
         }
         $write(\Ownswitch\Support\Csv::line($hdr));
         [$where, $params] = $this->where($scope, $filters);
+        $from = $this->cdrFrom($filters);
         $last = PHP_INT_MAX;
         $sent = 0;
         while ($sent < 200000) {
-            $st = $this->pdo->prepare("SELECT c.*, ca.name AS carrier_name FROM cdrs c LEFT JOIN carriers ca ON ca.id = c.carrier_id
+            $st = $this->pdo->prepare("SELECT c.*, ca.name AS carrier_name FROM {$from} LEFT JOIN carriers ca ON ca.id = c.carrier_id
                 WHERE {$where} AND c.id < ? ORDER BY c.id DESC LIMIT 1000");
             $st->execute([...$params, $last]);
             $rows = $st->fetchAll(PDO::FETCH_ASSOC);
