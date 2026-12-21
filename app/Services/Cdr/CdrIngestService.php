@@ -435,9 +435,15 @@ final class CdrIngestService
         if ($key === '' || strlen($key) > 150) {
             $e[] = 'external_cdr_key is required (max 150 chars).';
         }
-        $disp = strtoupper(trim((string) ($raw['disposition'] ?? 'FAILED')));
-        if (!in_array($disp, self::DISPOSITIONS, true)) {
-            $e[] = 'disposition must be one of ' . implode(', ', self::DISPOSITIONS);
+        $dispIn = trim((string) ($raw['disposition'] ?? 'FAILED'));
+        // SIP-user CC/CPS rejects are stored as this label, including the mixed case.
+        if (strcasecmp($dispIn, 'CC-CPS limited') === 0) {
+            $disp = 'CC-CPS limited';
+        } else {
+            $disp = strtoupper($dispIn);
+            if (!in_array($disp, self::DISPOSITIONS, true)) {
+                $e[] = 'disposition must be one of ' . implode(', ', self::DISPOSITIONS) . ', CC-CPS limited';
+            }
         }
         $dstRaw = trim((string) ($raw['dst'] ?? ''));
         $dst = Destination::normalize($dstRaw);

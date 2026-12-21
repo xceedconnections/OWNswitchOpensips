@@ -136,20 +136,17 @@ if ($laterCdr && $periodLabel === '') {
         </div>
     </div>
     <div class="os-cdr-disp-row">
-        <div class="form-label small mb-1" id="disposition-label">Disposition</div>
-        <div class="os-cdr-disp-picks" role="group" aria-labelledby="disposition-label">
+        <label class="form-label small mb-1" for="disposition">Disposition</label>
+        <select class="form-select form-select-sm os-cdr-disp-select" id="disposition" name="disposition[]" multiple size="6"
+                title="Ctrl/Cmd+click or Shift+click to select multiple">
             <?php foreach ($dispositions as $dVal => $dLabel):
                 $optVal = is_int($dVal) ? (string) $dLabel : (string) $dVal;
                 $optLabel = is_int($dVal) ? (string) $dLabel : (string) $dLabel;
-                $pickId = 'disp-' . preg_replace('/[^A-Za-z0-9_-]/', '', $optVal);
                 ?>
-                <label class="os-cdr-disp-pick" for="<?= e($pickId) ?>">
-                    <input type="checkbox" id="<?= e($pickId) ?>" name="disposition[]" value="<?= e($optVal) ?>"<?= in_array($optVal, $selectedDispositions, true) ? ' checked' : '' ?>>
-                    <span><?= e($optLabel) ?></span>
-                </label>
+                <option value="<?= e($optVal) ?>"<?= in_array($optVal, $selectedDispositions, true) ? ' selected' : '' ?>><?= e($optLabel) ?></option>
             <?php endforeach; ?>
-        </div>
-        <div class="form-text small mb-0">Answered is selected by default. Choose more than one result, or clear every box to show every call.</div>
+        </select>
+        <div class="form-text small mb-0">Answered is selected by default. Ctrl/Cmd or Shift to multi-select. Clear the list to show every result.</div>
     </div>
     <div class="row g-3 mt-1">
         <div class="col-12 col-lg-6">
@@ -268,6 +265,8 @@ if ($laterCdr && $periodLabel === '') {
                     : ($blockCode === 'N-B' ? 'No Balance' : ($blockCode === 'R-R' ? 'Reserve Restricted' : ($blockCode === 'SUSP' ? 'Suspended' : $blockCode)));
             } elseif ($why === 'CLI restricted' || stripos($why, 'CLI restricted') !== false) {
                 $resultText = 'CLI restricted';
+            } elseif (stripos($why, 'CC-CPS') !== false || strcasecmp($disp, 'CC-CPS limited') === 0) {
+                $resultText = 'CC-CPS limited';
             } elseif (stripos($why, 'Congestion') !== false) {
                 $resultText = 'Congestion';
             } elseif (stripos($why, 'Account Unavailable') !== false || stripos($why, 'no_customer') !== false) {
@@ -282,10 +281,10 @@ if ($laterCdr && $periodLabel === '') {
                 'BUSY' => 'warning',
                 'NO_ANSWER' => 'info',
                 'CANCELLED' => 'secondary',
-                'Suspended', 'No Balance', 'N-B', 'Reserve Restricted', 'R-R', 'UCAP', 'TCAP', 'U-C', 'T-C', 'CLI restricted', 'Congestion', 'Unrated Destination', 'Account Unavailable' => 'danger',
+                'Suspended', 'No Balance', 'N-B', 'Reserve Restricted', 'R-R', 'UCAP', 'TCAP', 'U-C', 'T-C', 'CLI restricted', 'Congestion', 'CC-CPS limited', 'Unrated Destination', 'Account Unavailable' => 'danger',
                 default => 'danger',
             };
-            $rowCls = $disp === 'ANSWERED' ? 'os-cdr-row--answered' : (in_array($disp, ['FAILED', 'BUSY', 'NO_ANSWER', 'CANCELLED', 'SUSPENDED'], true) ? 'os-cdr-row--failed' : '');
+            $rowCls = $disp === 'ANSWERED' ? 'os-cdr-row--answered' : (in_array($disp, ['FAILED', 'BUSY', 'NO_ANSWER', 'CANCELLED', 'SUSPENDED', 'CC-CPS limited'], true) ? 'os-cdr-row--failed' : '');
             ?>
             <tr class="<?= e($rowCls) ?>">
                 <?php if ($canDelete): ?>

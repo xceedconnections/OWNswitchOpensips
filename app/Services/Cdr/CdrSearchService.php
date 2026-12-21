@@ -37,6 +37,7 @@ final class CdrSearchService
         'TCAP' => 'Trunk CAP',
         'CLI' => 'CLI restricted',
         'CONGESTION' => 'Congestion',
+        'CC-CPS' => 'CC-CPS limited',
         'UNRATED' => 'Unrated Destination',
         'NO_ACCT' => 'Account Unavailable',
     ];
@@ -201,6 +202,10 @@ final class CdrSearchService
                 "({$fr} LIKE ? OR {$fr} = ? OR (c.sip_response = 503 AND {$fr} LIKE ?))",
                 ['%Congestion%', 'Congestion', '%Congestion%'],
             ],
+            'CC-CPS' => [
+                "(c.disposition = ? OR {$fr} LIKE ? OR {$fr} = ?)",
+                ['CC-CPS limited', '%CC-CPS%', 'CC-CPS limited'],
+            ],
             'UNRATED' => [
                 "({$fr} LIKE ? OR {$fr} = ?)",
                 ['%Unrated Destination%', 'Unrated Destination'],
@@ -232,7 +237,7 @@ final class CdrSearchService
         $cnt = $this->pdo->prepare(
             "SELECT COUNT(*) AS total,
                     COALESCE(SUM(CASE WHEN c.disposition = 'ANSWERED' THEN 1 ELSE 0 END), 0) AS answered,
-                    COALESCE(SUM(CASE WHEN c.disposition IN ('FAILED','BUSY','NO_ANSWER','CANCELLED') THEN 1 ELSE 0 END), 0) AS failed
+                    COALESCE(SUM(CASE WHEN c.disposition IN ('FAILED','BUSY','NO_ANSWER','CANCELLED','CC-CPS limited') THEN 1 ELSE 0 END), 0) AS failed
              FROM {$from} WHERE {$where}"
         );
         $cnt->execute($params);
@@ -986,7 +991,11 @@ final class CdrSearchService
                 $block = CapBlockNote::code($why);
                 $dispOut = $block !== null
                     ? CapBlockNote::resultLabel($why)
-                    : (($why === 'CLI restricted' || stripos($why, 'CLI restricted') !== false) ? 'CLI restricted' : (string) ($r['disposition'] ?? ''));
+                    : (($why === 'CLI restricted' || stripos($why, 'CLI restricted') !== false)
+                        ? 'CLI restricted'
+                        : ((stripos($why, 'CC-CPS') !== false || strcasecmp((string) ($r['disposition'] ?? ''), 'CC-CPS limited') === 0)
+                            ? 'CC-CPS limited'
+                            : (string) ($r['disposition'] ?? '')));
                 if ($block !== null) {
                     $sipOut = $block;
                     $sipLabel = $block . ' — ' . $why;

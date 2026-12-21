@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 /**
  * OpenSIPS exec helper: SIP-user concurrent + CPS gate.
- * exit 0 = allow, 1 = deny (Congestion).
+ * exit 0 = allow, 1 = deny (CC-CPS limited).
  *
  *   php bin/dial-sip-limit-check.php <sip_username>
  */

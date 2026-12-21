@@ -37,7 +37,8 @@ $dirLabel = match ((string) ($cdr['direction'] ?? '')) {
 };
 $billed = fmt_duration($cdr['duration_billable_customer'] ?? 0);
 $tz = user_timezone();
-$disp = strtoupper(trim((string) ($cdr['disposition'] ?? '')));
+$dispRaw = trim((string) ($cdr['disposition'] ?? ''));
+$disp = strcasecmp($dispRaw, 'CC-CPS limited') === 0 ? 'CC-CPS limited' : strtoupper($dispRaw);
 $dispTone = $disp === 'ANSWERED' ? 'ok' : ($disp === 'BUSY' || $disp === 'NO_ANSWER' ? 'warn' : ($disp !== '' ? 'bad' : 'muted'));
 $custRate = trim((string) ($cdr['customer_rate'] ?? '-')) . ' / ' . trim((string) ($cdr['customer_rate_inter'] ?? $cdr['customer_rate'] ?? '-'));
 $carrRate = trim((string) ($cdr['carrier_rate'] ?? '-')) . ' / ' . trim((string) ($cdr['carrier_rate_inter'] ?? $cdr['carrier_rate'] ?? '-'));

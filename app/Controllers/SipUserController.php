@@ -368,7 +368,7 @@ final class SipUserController extends CrudController
                 'max' => 10000,
                 'required' => true,
                 'default' => '2',
-                'help' => 'Max concurrent calls enforced by OpenSIPS for this SIP user. -1 = unlimited. Excess INVITEs get 503 Congestion.',
+                'help' => 'Max concurrent calls for this SIP user. -1 = unlimited. Extra INVITEs are rejected and saved as CC-CPS limited.',
                 'section' => 'Routing & media',
             ],
             [
@@ -379,7 +379,7 @@ final class SipUserController extends CrudController
                 'max' => 1000,
                 'required' => true,
                 'default' => '1',
-                'help' => 'Max new calls per second enforced by OpenSIPS. -1 = unlimited. Typical dialer: 10–50. 0 is treated as 1.',
+                'help' => 'Max new calls per second for this SIP user. -1 = unlimited. Typical dialer: 10–50. 0 is treated as 1. Extra INVITEs are saved as CC-CPS limited.',
                 'section' => 'Routing & media',
             ],
             [

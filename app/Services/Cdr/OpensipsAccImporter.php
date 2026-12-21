@@ -337,6 +337,10 @@ final class OpensipsAccImporter
         } elseif ($code === 408 || $code === 480) {
             $disposition = 'NO_ANSWER';
         }
+        if (stripos($reason, 'CC-CPS') !== false) {
+            $disposition = 'CC-CPS limited';
+            $reason = 'CC-CPS limited';
+        }
 
         // Web dialer signals via nginx loopback ($si=127.0.0.1). Prefer portal web_client_ip /
         // ACC src_ip already rewritten by OpenSIPS from X-Ownswitch-Client-IP.

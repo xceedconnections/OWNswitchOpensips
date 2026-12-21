@@ -2800,7 +2800,11 @@ body.os-app > .os-shell > .os-main-top {
   width: 100%;
   min-height: 2rem;
 }
-.os-cdr-disp-row { margin-top: .85rem; }
+.os-cdr-disp-row { margin-top: .85rem; max-width: 22rem; }
+.os-cdr-disp-row .os-cdr-disp-select {
+  width: 100%;
+  min-height: 8.6rem;
+}
 .os-cdr-disp-picks {
   display: flex;
   flex-wrap: wrap;

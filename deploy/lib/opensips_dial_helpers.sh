@@ -79,10 +79,10 @@ if [[ -z "${OPENSIPS_PREPARE_DIAL_ROUTE:-}" ]]; then
 			exit;
 		}
 		if ($var(prep_out) =~ "congestion") {
-			xlog("L_WARN", "SIP Congestion user=$var(prep_user) from=$si\n");
+			xlog("L_WARN", "CC-CPS limited user=$var(prep_user) from=$si\n");
 			$acc_extra(talk) = 0;
-			acc_db_request("503 Congestion", "acc");
-			send_reply(503, "Congestion");
+			acc_db_request("503 CC-CPS limited", "acc");
+			send_reply(503, "CC-CPS limited");
 			exit;
 		}
 		if ($var(prep_out) =~ "asr_cooldown") {
@@ -133,10 +133,10 @@ if [[ -z "${OPENSIPS_PREPARE_DIAL_ROUTE:-}" ]]; then
 			exit;
 		}
 		if ($var(prep_out) =~ "congestion") {
-			xlog("L_WARN", "SIP Congestion user=$var(prep_user) from=$si\n");
+			xlog("L_WARN", "CC-CPS limited user=$var(prep_user) from=$si\n");
 			$acc_extra(talk) = 0;
-			acc_db_request("503 Congestion", "acc");
-			send_reply(503, "Congestion");
+			acc_db_request("503 CC-CPS limited", "acc");
+			send_reply(503, "CC-CPS limited");
 			exit;
 		}
 		if ($var(prep_out) =~ "asr_cooldown") {
@@ -290,10 +290,10 @@ if [[ -z "${OPENSIPS_SIP_LIMIT_ROUTE:-}" ]]; then
 		return;
 	}
 	if (!exec("@@DIAL_SIPLIM_EXEC@@ $var(lim_user)")) {
-		xlog("L_WARN", "SIP Congestion user=$var(lim_user) from=$si (channels/CPS)\n");
+		xlog("L_WARN", "CC-CPS limited user=$var(lim_user) from=$si (channels/CPS)\n");
 		$acc_extra(talk) = 0;
-		acc_db_request("503 Congestion", "acc");
-		send_reply(503, "Congestion");
+		acc_db_request("503 CC-CPS limited", "acc");
+		send_reply(503, "CC-CPS limited");
 		exit;
 	}
 }'

@@ -301,12 +301,179 @@ final class CallLimitService
 
     private function countSipDialogs(string $username): int
     {
+        $username = strtolower(trim($username));
+        if ($username === '') {
+            return 0;
+        }
+        // Live dialogs live in OpenSIPS memory. This install stores dlg vars on the
+        // dialog row and has no dialog_vars table, so a SQL count always returned 0
+        // and concurrent-call limits never fired. Count os_src from MI instead.
+        $live = $this->countSipDialogsMi($username);
+        if ($live !== null) {
+            return $live;
+        }
+        return $this->countSipDialogsDb($username);
+    }
+
+    private function countSipDialogsMi(string $username): ?int
+    {
+        try {
+            // INVITE path must stay short. The shared MI helper waits at least 2s.
+            $reply = $this->miDlgListCtx();
+            if ($reply === null || isset($reply['error'])) {
+                return null;
+            }
+            $dialogs = $this->extractMiDialogs($reply);
+            if ($dialogs === null) {
+                return null;
+            }
+            $n = 0;
+            foreach ($dialogs as $dialog) {
+                if (!is_array($dialog)) {
+                    continue;
+                }
+                $state = (int) ($dialog['state'] ?? $dialog['State'] ?? 0);
+                if ($state === 5) {
+                    continue;
+                }
+                if ($this->dialogSipUser($dialog) === $username) {
+                    $n++;
+                }
+            }
+            return $n;
+        } catch (\Throwable $e) {
+            error_log('[ownswitch] sip dialog MI count: ' . $e->getMessage());
+            return null;
+        }
+    }
+
+    /** @return array<string,mixed>|null */
+    private function miDlgListCtx(): ?array
+    {
+        $cfg = (array) \Ownswitch\App::config('app.integrations.opensips', []);
+        $urls = [];
+        $mi = trim((string) ($cfg['mi_url'] ?? ''));
+        if ($mi !== '') {
+            $urls[] = $mi;
+        }
+        foreach (['http://127.0.0.1:8888/mi', 'http://127.0.0.1:8888/'] as $fallback) {
+            if (!in_array($fallback, $urls, true)) {
+                $urls[] = $fallback;
+            }
+        }
+        $payload = json_encode(['jsonrpc' => '2.0', 'method' => 'dlg_list_ctx', 'id' => 1], JSON_THROW_ON_ERROR);
+        foreach ($urls as $url) {
+            $ctx = stream_context_create(['http' => [
+                'method' => 'POST',
+                'header' => "Content-Type: application/json\r\n",
+                'timeout' => 0.35,
+                'ignore_errors' => true,
+                'content' => $payload,
+            ]]);
+            $raw = @file_get_contents($url, false, $ctx);
+            if (!is_string($raw) || $raw === '') {
+                continue;
+            }
+            $decoded = json_decode($raw, true);
+            if (is_array($decoded)) {
+                return $decoded;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * @param array<string,mixed> $reply
+     * @return list<array<string,mixed>>|null null when the payload is not a dialog list
+     */
+    private function extractMiDialogs(array $reply): ?array
+    {
+        $result = $reply['result'] ?? $reply['Result'] ?? $reply;
+        if ($result === '' || $result === []) {
+            return [];
+        }
+        if (!is_array($result)) {
+            return null;
+        }
+        foreach (['Dialogs', 'dialogs', 'Dialog', 'dialog'] as $key) {
+            if (!array_key_exists($key, $result)) {
+                continue;
+            }
+            $list = $result[$key];
+            if ($list === [] || $list === null) {
+                return [];
+            }
+            if (!is_array($list)) {
+                return null;
+            }
+            if (isset($list['callid']) || isset($list['Call-ID']) || isset($list['state'])) {
+                return [$list];
+            }
+            $out = [];
+            foreach ($list as $row) {
+                if (is_array($row)) {
+                    $out[] = $row;
+                }
+            }
+            return $out;
+        }
+        if (isset($result[0]) && is_array($result[0])) {
+            $out = [];
+            foreach ($result as $row) {
+                if (is_array($row)) {
+                    $out[] = $row;
+                }
+            }
+            return $out;
+        }
+        return null;
+    }
+
+    /** @param array<string,mixed> $dialog */
+    private function dialogSipUser(array $dialog): string
+    {
+        $bags = [];
+        if (isset($dialog['context']) && is_array($dialog['context'])) {
+            $bags[] = $dialog['context'];
+            if (isset($dialog['context']['values']) && is_array($dialog['context']['values'])) {
+                $bags[] = $dialog['context']['values'];
+            }
+        }
+        foreach (['values', 'vals', 'vars'] as $key) {
+            if (isset($dialog[$key]) && is_array($dialog[$key])) {
+                $bags[] = $dialog[$key];
+            }
+        }
+        foreach ($bags as $vals) {
+            if (isset($vals['os_src']) && (is_string($vals['os_src']) || is_numeric($vals['os_src']))) {
+                return strtolower(trim((string) $vals['os_src']));
+            }
+            if (!is_array($vals)) {
+                continue;
+            }
+            foreach ($vals as $row) {
+                if (!is_array($row)) {
+                    continue;
+                }
+                if (isset($row['os_src']) && (is_string($row['os_src']) || is_numeric($row['os_src']))) {
+                    return strtolower(trim((string) $row['os_src']));
+                }
+                $name = (string) ($row['name'] ?? $row['key'] ?? '');
+                if ($name === 'os_src') {
+                    return strtolower(trim((string) ($row['value'] ?? '')));
+                }
+            }
+        }
+        return '';
+    }
+
+    private function countSipDialogsDb(string $username): int
+    {
         $os = $this->opensips();
-        if ($os === null) {
+        if ($os === null || !$this->opensipsHasTable('dialog')) {
             return 0;
         }
         try {
-            // Prefer dialog_vars os_src (set by OpenSIPS resolve_os_src)
             if ($this->opensipsHasTable('dialog_vars')) {
                 $st = $os->prepare(
                     "SELECT COUNT(DISTINCT CONCAT(dialog.hash_entry, ':', dialog.hash_id))
@@ -319,12 +486,16 @@ final class CallLimitService
                 $st->execute([$username]);
                 return max(0, (int) $st->fetchColumn());
             }
-            if ($this->opensipsHasTable('dialog')) {
-                $like = '%sip:' . $username . '@%';
+            $cols = [];
+            foreach ($os->query('SHOW COLUMNS FROM dialog') ?: [] as $col) {
+                $cols[] = (string) ($col['Field'] ?? '');
+            }
+            if (in_array('vars', $cols, true)) {
                 $st = $os->prepare(
-                    'SELECT COUNT(*) FROM dialog WHERE LOWER(caller_uri) LIKE ? OR LOWER(callee_uri) LIKE ?'
+                    "SELECT COUNT(*) FROM dialog
+                     WHERE state < 5 AND LOWER(CAST(vars AS CHAR)) LIKE ?"
                 );
-                $st->execute([$like, $like]);
+                $st->execute(['%os_src%' . $username . '%']);
                 return max(0, (int) $st->fetchColumn());
             }
         } catch (\Throwable) {
