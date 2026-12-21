@@ -5068,6 +5068,13 @@ html[data-theme="dark"] .os-cdr-sec--slate .os-cdr-cell:nth-child(odd) { backgro
   display: inline-block; padding: .12rem .5rem; border-radius: 999px;
   background: rgba(148, 163, 184, .16); color: var(--os-muted); font-size: .75rem; font-weight: 700;
 }
+.os-did-assign-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: .35rem;
+}
+.os-did-assign-actions form { margin: 0; }
 .os-did-pill--ok { background: rgba(22, 163, 74, .14); color: #16a34a; }
 .os-did-pill--warn { background: rgba(217, 119, 6, .16); color: #d97706; }
 .os-did-buy { font-weight: 700; }

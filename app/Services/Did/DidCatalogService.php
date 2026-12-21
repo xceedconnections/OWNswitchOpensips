@@ -721,6 +721,47 @@ final class DidCatalogService
         }
     }
 
+    /**
+     * Drop a DID from the customer. The number returns to inventory for resale.
+     * Rent and setup already charged are not refunded.
+     *
+     * @return array{number:string,did_id:int}
+     */
+    public function release(int $assignmentId, ?int $customerScope): array
+    {
+        $this->pdo->beginTransaction();
+        try {
+            $st = $this->pdo->prepare(
+                'SELECT a.id, a.customer_id, a.did_id, a.status, d.number_e164, d.number_norm
+                 FROM did_assignments a
+                 JOIN dids d ON d.id = a.did_id
+                 WHERE a.id = ? FOR UPDATE'
+            );
+            $st->execute([$assignmentId]);
+            $row = $st->fetch(PDO::FETCH_ASSOC);
+            if (!$row || (string) $row['status'] !== 'active') {
+                throw new \DomainException('DID not found.');
+            }
+            if ($customerScope !== null && (int) $row['customer_id'] !== $customerScope) {
+                throw new \DomainException('DID not found.');
+            }
+            $this->pdo->prepare('DELETE FROM did_assignments WHERE id = ?')->execute([$assignmentId]);
+            $this->pdo->prepare("UPDATE dids SET status = 'available' WHERE id = ?")->execute([(int) $row['did_id']]);
+            $this->pdo->commit();
+        } catch (\Throwable $e) {
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $e;
+        }
+        $this->removeAlias((string) $row['number_norm']);
+        DialSnapshotCache::rebuildQuiet('did-release');
+        return [
+            'number' => (string) $row['number_e164'],
+            'did_id' => (int) $row['did_id'],
+        ];
+    }
+
     private function refreshAllowCalls(int $customerId): void
     {
         try {
@@ -982,6 +1023,19 @@ final class DidCatalogService
                 $fw->remove((string) $row['username']);
             }
         } catch (\Throwable) {
+        }
+    }
+
+    private function removeAlias(string $norm): void
+    {
+        $prov = OpensipsProvisioner::fromConfig();
+        if (!$prov->enabled()) {
+            return;
+        }
+        try {
+            $prov->removeDidAlias($norm);
+        } catch (\Throwable $e) {
+            App::session()->flash('warning', 'DID released, but inbound routing could not be cleared: ' . mb_substr($e->getMessage(), 0, 180));
         }
     }
 

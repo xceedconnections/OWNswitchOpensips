@@ -30,6 +30,7 @@ final class DidController extends CrudController
                 'rows' => (new DidCatalogService($this->db()))->assignmentList($customerId),
                 'isCustomer' => $scope->isCustomerRole(),
                 'canRenew' => $scope->isCustomerRole() || $this->canWrite($r),
+                'canRelease' => $scope->isCustomerRole() || $this->canWrite($r),
             ]);
         }
         if ($this->kind !== 'dids') {
@@ -76,6 +77,32 @@ final class DidController extends CrudController
             $r,
             '/did-assignments',
             'DID ' . $done['number'] . ' renewed. New expiry ' . fmt_local($done['expires_at']) . '.'
+        );
+    }
+
+    public function release(Request $r, array $p = []): Response
+    {
+        if ($this->kind !== 'assignments') {
+            return $this->forbidden();
+        }
+        $scope = $this->scope($r);
+        $customerScope = $scope->isCustomerRole() ? (int) $scope->customerId : null;
+        if ($customerScope === null && !$this->canWrite($r)) {
+            return $this->forbidden();
+        }
+        $id = (int) ($p['id'] ?? 0);
+        try {
+            $done = (new DidCatalogService($this->db()))->release($id, $customerScope);
+        } catch (\DomainException $e) {
+            return $this->redirect($r, '/did-assignments', $e->getMessage(), 'danger');
+        } catch (\Throwable) {
+            return $this->redirect($r, '/did-assignments', 'Could not release this DID.', 'danger');
+        }
+        $this->audit($r, 'did_release', 'did_assignments', $id, null, $done);
+        return $this->redirect(
+            $r,
+            '/did-assignments',
+            'DID ' . $done['number'] . ' released. It is available to buy again.'
         );
     }
 
@@ -352,7 +379,7 @@ final class DidController extends CrudController
             if ($row) {
                 $this->db()->prepare("UPDATE dids SET status = 'assigned' WHERE id = ?")->execute([(int) $row['did_id']]);
                 if ($existing === null) {
-                    $this->chargeSetup((int) $row['did_id'], (int) $row['customer_id'], (int) $this->user($r)['id']);
+                    $this->chargeSetup((int) $row['did_id'], (int) $row['customer_id'], (int) $this->user($r)['id'], $id);
                 }
                 $this->pushAlias((int) $row['did_id']);
             }
@@ -384,7 +411,7 @@ final class DidController extends CrudController
         }
     }
 
-    private function chargeSetup(int $didId, int $customerId, int $actorId): void
+    private function chargeSetup(int $didId, int $customerId, int $actorId, int $assignmentId): void
     {
         $did = $this->db()->prepare('SELECT * FROM dids WHERE id = ?');
         $did->execute([$didId]);
@@ -410,7 +437,7 @@ final class DidController extends CrudController
                     'entry_type' => 'adjustment',
                     'amount' => RatingService::round(bcmul($setup, '-1', 6), 6),
                     'currency' => $currency,
-                    'idempotency_key' => 'did-setup:' . $didId . ':' . $customerId,
+                    'idempotency_key' => 'did-setup:' . $assignmentId,
                     'description' => 'DID setup fee ' . $d['number_e164'],
                     'created_by' => $actorId,
                 ]);
@@ -422,7 +449,7 @@ final class DidController extends CrudController
                     'entry_type' => 'adjustment',
                     'amount' => RatingService::round(bcmul($rent, '-1', 6), 6),
                     'currency' => $currency,
-                    'idempotency_key' => 'did-assign-rent:' . $didId . ':' . $customerId,
+                    'idempotency_key' => 'did-assign-rent:' . $assignmentId,
                     'description' => 'DID rent ' . $days . ' days ' . $d['number_e164'],
                     'created_by' => $actorId,
                 ]);

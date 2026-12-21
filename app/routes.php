@@ -211,6 +211,7 @@ $router->group('', ['auth', 'tenant', 'features', 'csrf'], function (Router $r) 
     $crud($r, '/dids', $didAdmin, $role(Menu::DID_STAFF));
     $didAssign = new DidController('assignments');
     $r->post('/did-assignments/{id}/renew', [$didAssign, 'renew'], [$role(Menu::DID_VIEW)]);
+    $r->post('/did-assignments/{id}/release', [$didAssign, 'release'], [$role(Menu::DID_VIEW)]);
     $crud($r, '/did-assignments', $didAssign, $role(Menu::DID_VIEW));
 
     // Rates

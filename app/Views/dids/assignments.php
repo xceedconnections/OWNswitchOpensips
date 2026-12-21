@@ -3,12 +3,13 @@
  * @var list<array<string,mixed>> $rows
  * @var bool $isCustomer
  * @var bool $canRenew
+ * @var bool $canRelease
  */
 ?>
 <div class="os-page-head">
     <div>
         <h1 class="os-page-title"><?= $isCustomer ? 'My DIDs' : 'DID Assignments' ?></h1>
-        <p class="os-page-sub">Buying date, expiry, and where each number rings. Renewal opens 7 days before expiry and adds the retention days onto the current expiry.</p>
+        <p class="os-page-sub">Buying date, expiry, and where each number rings. Renewal opens 7 days before expiry and adds the retention days onto the current expiry. Release returns the number to inventory. Charges already taken are not refunded.</p>
     </div>
 </div>
 
@@ -59,12 +60,20 @@
                         <td class="os-mono"><?= !empty($row['assigned_at']) ? e(fmt_local((string) $row['assigned_at'])) : '—' ?></td>
                         <td class="os-mono"><?= $expires !== '' ? e(fmt_local($expires)) : '—' ?><?php if ($expired): ?> <span class="os-did-pill os-did-pill--warn">Expired</span><?php endif; ?></td>
                         <td class="text-end">
+                            <div class="os-did-assign-actions">
                             <?php if ($renewOpen): ?>
                                 <form method="post" action="<?= e(url('/did-assignments/' . (int) $row['id'] . '/renew')) ?>">
                                     <?= csrf_field() ?>
                                     <button class="btn btn-primary btn-sm" type="submit">Renew</button>
                                 </form>
                             <?php endif; ?>
+                            <?php if (!empty($canRelease)): ?>
+                                <form method="post" action="<?= e(url('/did-assignments/' . (int) $row['id'] . '/release')) ?>" data-confirm="Release <?= e((string) $row['number_e164']) ?>? Incoming calls will stop and the number can be sold again. Charges already taken are not refunded.">
+                                    <?= csrf_field() ?>
+                                    <button class="btn btn-outline-danger btn-sm" type="submit">Release</button>
+                                </form>
+                            <?php endif; ?>
+                            </div>
                         </td>
                     </tr>
                 <?php endforeach; ?>
