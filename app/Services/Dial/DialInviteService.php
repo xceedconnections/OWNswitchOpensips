@@ -107,7 +107,12 @@ final class DialInviteService
         $reserveBalance = (string) ($acct['reserve_balance'] ?? '0');
         // reserve_balance=0 → same as classic wallet check. Reserve floor only blocks *new*
         // INVITEs; running calls are untouched (CDR settle may still consume into the floor).
-        [$walletBal, $walletRes] = $this->walletParts($customerId);
+        $wallet = $this->walletParts($customerId);
+        if ($wallet === null) {
+            // A dead MySQL link must not be treated as a zero wallet.
+            return ['ok' => false, 'deny' => 'wallet_unavailable', 'fields' => $fields];
+        }
+        [$walletBal, $walletRes] = $wallet;
         $rawAvail = \Ownswitch\Services\Billing\LedgerService::computeAvailable(
             $walletBal,
             $walletRes,
@@ -291,18 +296,23 @@ final class DialInviteService
 
     /**
      * Latest balance/reserved for a customer. Always read from MySQL.
+     * Null means the wallet could not be read. Callers must not treat that as zero.
      *
-     * @return array{0:string,1:string} [balance, reserved]
+     * @return array{0:string,1:string}|null [balance, reserved]
      */
-    private function walletParts(int $customerId): array
+    private function walletParts(int $customerId): ?array
     {
         try {
             $st = $this->pdo->prepare('SELECT balance, reserved FROM balances WHERE customer_id = ? LIMIT 1');
             $st->execute([$customerId]);
-            $row = $st->fetch(PDO::FETCH_ASSOC) ?: ['balance' => '0', 'reserved' => '0'];
+            $row = $st->fetch(PDO::FETCH_ASSOC);
+            if (!is_array($row)) {
+                return ['0', '0'];
+            }
             return [(string) ($row['balance'] ?? '0'), (string) ($row['reserved'] ?? '0')];
-        } catch (\Throwable) {
-            return ['0', '0'];
+        } catch (\Throwable $e) {
+            error_log('[ownswitch] wallet read failed customer=' . $customerId . ': ' . $e->getMessage());
+            return null;
         }
     }
 

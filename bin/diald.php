@@ -112,11 +112,13 @@ function diald_build_handler(): callable
             $dst = (string) ($parts[2] ?? '');
             $srcIp = (string) ($parts[3] ?? '');
             $res = $state->invite->prepare($user, $dst, $srcIp !== '' ? $srcIp : null);
-            // Stale PDO / negative cache often surfaces as no_customer (mapped to Unrated).
-            if (!$res['ok'] && in_array((string) ($res['deny'] ?? ''), ['no_customer', 'no_user'], true)) {
+            // Stale PDO can surface as no_customer, or as a failed wallet read.
+            // A failed wallet read must reconnect and retry. It is not a zero balance.
+            $deny = (string) ($res['deny'] ?? '');
+            if (!$res['ok'] && in_array($deny, ['no_customer', 'no_user', 'wallet_unavailable'], true)) {
                 $acctKey = 'acct:' . strtolower($user);
                 DialHotCache::forget($acctKey);
-                if (!diald_pdo_alive($state->pdo)) {
+                if ($deny === 'wallet_unavailable' || !diald_pdo_alive($state->pdo)) {
                     $rebuild();
                 }
                 $res = $state->invite->prepare($user, $dst, $srcIp !== '' ? $srcIp : null);
