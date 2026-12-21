@@ -39,6 +39,10 @@ final class CdrController extends BaseController
             }
         }
         $dispositions = $this->parseDispositions($r, $postFirst);
+        // First visit shows answered calls. disp=1 means the filter form was submitted with none selected (show all).
+        if ($dispositions === [] && !$this->dispositionShowAll($r, $postFirst)) {
+            $dispositions = ['ANSWERED'];
+        }
         if ($dispositions !== []) {
             $f['dispositions'] = $dispositions;
             // Keep legacy single key for older export/UI links (comma-joined).
@@ -86,6 +90,28 @@ final class CdrController extends BaseController
         return array_values($out);
     }
 
+    private function dispositionShowAll(Request $r, bool $postFirst): bool
+    {
+        $raw = $postFirst ? $r->input('disp', null) : $r->query('disp', null);
+        if ($raw === null || $raw === '') {
+            $raw = $postFirst ? $r->query('disp', null) : $r->input('disp', null);
+        }
+        return is_string($raw) && $raw === '1';
+    }
+
+    /** @param array<string,mixed> $query @param array<string,mixed> $f @return array<string,mixed> */
+    private function withDispositionQuery(array $query, array $f, Request $r): array
+    {
+        if (!empty($f['dispositions']) && is_array($f['dispositions'])) {
+            $query['disposition'] = array_values($f['dispositions']);
+            unset($query['disp']);
+        } elseif ($this->dispositionShowAll($r, false)) {
+            $query['disp'] = '1';
+            unset($query['disposition']);
+        }
+        return $query;
+    }
+
     /**
      * Filters for Delete filtered — must use the posted search snapshot, never widen to all-time.
      *
@@ -131,7 +157,7 @@ final class CdrController extends BaseController
                 $carriers[$c['id']] = $c['name'];
             }
         }
-        $query = $r->query;
+        $query = $this->withDispositionQuery($r->query, $f, $r);
         $query['sort'] = in_array($sort, CdrSearchService::SORTABLE, true) ? $sort : 'setup_at';
         $query['dir'] = strtolower($dir) === 'asc' ? 'asc' : 'desc';
         return $this->view('cdr/search', [
@@ -139,6 +165,7 @@ final class CdrController extends BaseController
             'result' => $res, 'f' => $f, 'customers' => $customers, 'carriers' => $carriers,
             'dispositions' => CdrSearchService::DISPOSITION_FILTERS, 'showCost' => $scope->isStaff(), 'query' => $query,
             'canDelete' => $scope->isStaff() || $scope->isGlobal(),
+            'showSipTrace' => !$scope->isCustomerRole(),
         ]);
     }
 
@@ -149,10 +176,13 @@ final class CdrController extends BaseController
             return $this->notFound('CDR not found');
         }
         $legs = [];
-        try {
-            $legs = $this->loadAttemptLegs($row);
-        } catch (\Throwable) {
-            $legs = [];
+        $showSipTrace = !$this->scope($r)->isCustomerRole();
+        if ($showSipTrace) {
+            try {
+                $legs = $this->loadAttemptLegs($row);
+            } catch (\Throwable) {
+                $legs = [];
+            }
         }
         $webClientIp = '';
         $sipUser = trim((string) ($row['sip_username'] ?? ''));
@@ -277,6 +307,7 @@ final class CdrController extends BaseController
             'title' => 'CDR #' . $row['id'],
             'cdr' => $row,
             'showCost' => $this->scope($r)->isStaff(),
+            'showSipTrace' => $showSipTrace,
             'legs' => $legs,
             'backUrl' => $this->safeCdrBackUrl($r),
             'webClientIp' => $webClientIp,
@@ -411,7 +442,7 @@ final class CdrController extends BaseController
                 $carriers[$c['id']] = $c['name'];
             }
         }
-        $query = $r->query;
+        $query = $this->withDispositionQuery($r->query, $f, $r);
         $query['sort'] = $sort;
         $query['dir'] = $dir;
         $query['page'] = (string) $page;
@@ -427,6 +458,7 @@ final class CdrController extends BaseController
             'canDelete' => false,
             'laterCdr' => true,
             'listBase' => '/reports/latest-cdr',
+            'showSipTrace' => !$scope->isCustomerRole(),
         ]);
     }
 

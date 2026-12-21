@@ -1,5 +1,6 @@
 <?php
-/** @var array $cdr @var bool $showCost @var list<array> $legs @var string|null $backUrl */
+/** @var array $cdr @var bool $showCost @var list<array> $legs @var string|null $backUrl @var bool|null $showSipTrace */
+$showSipTrace = !isset($showSipTrace) || $showSipTrace;
 $legs = $legs ?? [];
 $backUrl = is_string($backUrl ?? null) && $backUrl !== '' ? (string) $backUrl : '/cdrs';
 $code = (int) ($cdr['sip_response'] ?? 0);
@@ -211,7 +212,7 @@ $hangupChip = \Ownswitch\Support\HangupSide::label(isset($cdr['hangup_initiator'
 if ($hangupChip === '—' && !empty($sipTraceView['delay']['hangup'])) {
     $hangupChip = \Ownswitch\Support\HangupSide::label((string) $sipTraceView['delay']['hangup']);
 }
-if ($sipTrace !== '' || $legs !== [] || $showDelayMetrics || $usedCodec || $vendorDial !== '' || $hangupChip !== '—'):
+if ($showSipTrace && ($sipTrace !== '' || $legs !== [] || $showDelayMetrics || $usedCodec || $vendorDial !== '' || $hangupChip !== '—')):
 ?>
 <div class="os-panel os-siptrace col-12 overflow-hidden mt-3" id="sip-trace">
     <div class="os-siptrace-head">

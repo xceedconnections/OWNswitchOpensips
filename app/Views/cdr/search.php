@@ -1,6 +1,7 @@
 <?php
-/** @var array $result @var array $f @var array $customers @var array $carriers @var list<string> $dispositions @var bool $showCost @var array $query @var bool $canDelete @var bool|null $laterCdr @var string|null $listBase */
+/** @var array $result @var array $f @var array $customers @var array $carriers @var list<string> $dispositions @var bool $showCost @var array $query @var bool $canDelete @var bool|null $laterCdr @var string|null $listBase @var bool|null $showSipTrace */
 $canDelete = !empty($canDelete);
+$showSipTrace = !isset($showSipTrace) || $showSipTrace;
 $laterCdr = !empty($laterCdr);
 $listBase = is_string($listBase ?? null) && $listBase !== '' ? (string) $listBase : '/cdrs';
 $staff = !empty($showCost);
@@ -39,6 +40,9 @@ $exportBase['sort'] = $sort;
 $exportBase['dir'] = $dir;
 $csvQs = http_build_query($exportBase);
 $xlsQs = http_build_query($exportBase + ['format' => 'excel']);
+if ($selectedDispositions === [] && (string) ($query['disp'] ?? '') === '1') {
+    $exportBase['disp'] = '1';
+}
 $sortQuery = $exportBase + ['sort' => $sort, 'dir' => $dir];
 $pageNum = max(1, (int) ($query['page'] ?? $result['page'] ?? 1));
 $listReturnParams = array_filter($sortQuery + ['page' => $pageNum > 1 ? (string) $pageNum : null], static fn ($v) => $v !== null && $v !== '');
@@ -94,6 +98,7 @@ if ($laterCdr && $periodLabel === '') {
 <form method="get" action="<?= e(url($listBase)) ?>" class="os-report-filters mb-3">
     <input type="hidden" name="sort" value="<?= e($sort) ?>">
     <input type="hidden" name="dir" value="<?= e($dir) ?>">
+    <input type="hidden" name="disp" value="1">
     <div class="os-report-filters-head">
         <div class="os-form-section-kicker">Filters</div>
         <p class="os-form-section-lead mb-0"><?= $laterCdr
@@ -125,7 +130,7 @@ if ($laterCdr && $periodLabel === '') {
                     <option value="<?= e($optVal) ?>"<?= in_array($optVal, $selectedDispositions, true) ? ' selected' : '' ?>><?= e($optLabel) ?></option>
                 <?php endforeach; ?>
             </select>
-            <div class="form-text small">Ctrl/Cmd or Shift to multi-select · empty = All</div>
+            <div class="form-text small">Answered is selected by default. Ctrl/Cmd or Shift to multi-select. Clear the list to show every result.</div>
         </div>
         <div class="col-6 col-md-2"><label class="form-label small mb-0" for="min_duration">Min duration (s)</label><input class="form-control form-control-sm" id="min_duration" name="min_duration" value="<?= e($f['min_duration'] ?? '') ?>" inputmode="numeric" maxlength="7"></div>
     </div>
@@ -169,6 +174,8 @@ if ($laterCdr && $periodLabel === '') {
     }
     if ($selectedDispositions !== []) {
         $deleteFilterSnapshot['disposition'] = $selectedDispositions;
+    } else {
+        $deleteFilterSnapshot['disp'] = '1';
     }
     ?>
     <form method="post" action="<?= e(url('/cdrs/delete')) ?>" id="cdr-bulk-form"
@@ -203,7 +210,7 @@ if ($laterCdr && $periodLabel === '') {
     <table class="table table-sm table-hover mb-0 os-table os-cdr-table">
         <thead><tr>
             <?php if ($canDelete): ?><th style="width:2rem"><input type="checkbox" id="cdr-check-all" aria-label="Select all"></th><?php endif; ?>
-            <th class="text-center" style="width:3rem" title="SIP trace">Trace</th>
+            <?php if ($showSipTrace): ?><th class="text-center" style="width:3rem" title="SIP trace">Trace</th><?php endif; ?>
             <th><?= sort_link($listBase, $sortQuery, 'setup_at', 'Time (' . user_timezone() . ')', $sort, $dir) ?></th>
             <?php if ($customers): ?><th><?= sort_link($listBase, $sortQuery, 'customer_id', 'Customer', $sort, $dir) ?></th><?php endif; ?>
             <th>SIP</th><?php if ($staff): ?><th>Dir</th><?php endif; ?>
@@ -267,13 +274,15 @@ if ($laterCdr && $periodLabel === '') {
                 <?php if ($canDelete): ?>
                 <td><input type="checkbox" form="cdr-bulk-form" name="ids[]" value="<?= e((string) $c['id']) ?>" class="cdr-row-check"></td>
                 <?php endif; ?>
+                <?php if ($showSipTrace): ?>
                 <td class="text-nowrap text-center">
                     <a href="<?= e($cdrDetailUrl((int) $c['id'])) ?>#sip-trace" class="btn btn-link btn-sm p-0 align-baseline text-decoration-none<?= empty($c['has_sip_trace']) ? ' text-muted' : '' ?>" title="<?= !empty($c['has_sip_trace']) ? 'Open SIP trace' : 'Open CDR detail' ?>" aria-label="SIP trace">
                         <i class="bi bi-diagram-3"></i>
                     </a>
                     <?php if (!empty($c['is_demo'])): ?> <span class="badge text-bg-warning">DEMO</span><?php endif; ?>
                 </td>
-                <td class="os-mono"><?= e(fmt_local((string) $c['setup_at'])) ?></td>
+                <?php endif; ?>
+                <td class="os-mono"><a href="<?= e($cdrDetailUrl((int) $c['id'])) ?>"><?= e(fmt_local((string) $c['setup_at'])) ?></a><?php if (!$showSipTrace && !empty($c['is_demo'])): ?> <span class="badge text-bg-warning">DEMO</span><?php endif; ?></td>
                 <?php if ($customers): ?><td><?= e($c['customer_name'] ?? '—') ?></td><?php endif; ?>
                 <td class="os-mono"><?= e($c['sip_username'] ?? '—') ?></td>
                 <?php if ($staff): ?>
