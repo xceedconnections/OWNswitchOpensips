@@ -149,6 +149,7 @@ final class FeatureVisibilityService
             'menu.customer.later_cdr' => ['Latest CDR', 'customer', '/reports/latest-cdr', 'Customer menu'],
             'menu.customer.reports' => ['Call summaries / reports', 'customer', '/reports/', 'Customer menu'],
             'menu.customer.recordings' => ['Recordings', 'customer', '/recordings', 'Customer menu'],
+            'menu.customer.audit' => ['Audit Log', 'customer', '/audit-logs', 'Customer menu'],
 
             // Customer dashboard widgets
             'dash.customer.balance' => ['Balance / runway cards', 'customer', null, 'Customer dashboard'],
@@ -633,6 +634,7 @@ final class FeatureVisibilityService
                 'menu.reports.cdr' => 'menu.customer.cdr',
                 'menu.reports.later_cdr' => 'menu.customer.later_cdr',
                 'menu.reports.recordings' => 'menu.customer.recordings',
+                'menu.reports.audit' => 'menu.customer.audit',
                 default => $best,
             };
             $meta = self::catalog()[$best] ?? null;

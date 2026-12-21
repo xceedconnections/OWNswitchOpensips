@@ -87,8 +87,18 @@ abstract class BaseController
             }
             return json_encode($a, JSON_UNESCAPED_UNICODE | JSON_PARTIAL_OUTPUT_ON_ERROR) ?: null;
         };
-        $this->db()->prepare('INSERT INTO audit_logs (actor_user_id, action, entity_type, entity_id, before_json, after_json, ip) VALUES (?,?,?,?,?,?,?)')
-            ->execute([$this->user($r)['id'] ?? null, $action, $entity, $id, $strip($before), $strip($after), $r->ip()]);
+        $customerId = null;
+        foreach ([$after, $before] as $bag) {
+            if (is_array($bag) && (int) ($bag['customer_id'] ?? 0) > 0) {
+                $customerId = (int) $bag['customer_id'];
+                break;
+            }
+        }
+        if ($customerId === null && (int) ($this->user($r)['customer_id'] ?? 0) > 0) {
+            $customerId = (int) $this->user($r)['customer_id'];
+        }
+        $this->db()->prepare('INSERT INTO audit_logs (actor_user_id, customer_id, action, entity_type, entity_id, before_json, after_json, ip) VALUES (?,?,?,?,?,?,?,?)')
+            ->execute([$this->user($r)['id'] ?? null, $customerId, $action, $entity, $id, $strip($before), $strip($after), $r->ip()]);
     }
 
     /** Calendar dates in the current user's timezone (Y-m-d). */

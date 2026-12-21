@@ -7,7 +7,7 @@ namespace Ownswitch\Controllers;
 use Ownswitch\Http\Request;
 use Ownswitch\Http\Response;
 
-/** Read-only management audit trail (rates, balances, routes, permissions). */
+/** Read-only audit trail. Staff see the full log; a customer sees only that account. */
 final class AuditLogController extends BaseController
 {
     public function index(Request $r, array $p = []): Response
@@ -30,12 +30,23 @@ final class AuditLogController extends BaseController
         ];
         $orderBy = $sortMap[$sortKey] ?? $sortMap['created_at'];
         $sortKey = array_key_exists($sortKey, $sortMap) ? $sortKey : 'created_at';
+        $scope = $this->scope($r);
+        $customerView = $scope->isCustomerRole();
         $where = ['1=1'];
         $params = [];
+        if ($customerView) {
+            $customerId = (int) $scope->customerId;
+            if ($customerId <= 0) {
+                return $this->forbidden();
+            }
+            $where[] = '(a.customer_id = ? OR a.actor_user_id IN (SELECT id FROM users WHERE customer_id = ?))';
+            $params[] = $customerId;
+            $params[] = $customerId;
+        }
         if ($q !== '') {
-            $where[] = '(a.action LIKE ? OR a.entity_type LIKE ? OR CAST(a.entity_id AS CHAR) LIKE ? OR a.ip LIKE ?)';
+            $where[] = '(a.action LIKE ? OR a.entity_type LIKE ? OR CAST(a.entity_id AS CHAR) LIKE ? OR a.ip LIKE ? OR a.after_json LIKE ? OR u.email LIKE ?)';
             $like = '%' . $q . '%';
-            array_push($params, $like, $like, $like, $like);
+            array_push($params, $like, $like, $like, $like, $like, $like);
         }
         if ($action !== '' && preg_match('/^[a-z0-9_]{1,64}$/i', $action)) {
             $where[] = 'a.action = ?';
@@ -47,7 +58,11 @@ final class AuditLogController extends BaseController
         }
         $sqlWhere = implode(' AND ', $where);
         try {
-            $stc = $this->db()->prepare("SELECT COUNT(*) FROM audit_logs a WHERE {$sqlWhere}");
+            $stc = $this->db()->prepare(
+                "SELECT COUNT(*) FROM audit_logs a
+                 LEFT JOIN users u ON u.id = a.actor_user_id
+                 WHERE {$sqlWhere}"
+            );
             $stc->execute($params);
             $total = (int) $stc->fetchColumn();
             $st = $this->db()->prepare(
@@ -75,6 +90,7 @@ final class AuditLogController extends BaseController
             'action' => $action,
             'entity_type' => $entity,
             'query' => $query,
+            'customerView' => $customerView,
         ]);
     }
 }

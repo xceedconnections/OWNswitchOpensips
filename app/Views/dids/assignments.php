@@ -70,6 +70,7 @@
                             <?php if (!empty($canRelease)): ?>
                                 <form method="post" action="<?= e(url('/did-assignments/' . (int) $row['id'] . '/release')) ?>" data-confirm="Release <?= e((string) $row['number_e164']) ?>? Incoming calls will stop and the number can be sold again. The IP or SIP username stays if another DID still uses it. Charges already taken are not refunded.">
                                     <?= csrf_field() ?>
+                                    <input class="form-control form-control-sm os-did-release-reason" type="text" name="reason" required minlength="3" maxlength="500" placeholder="Reason" aria-label="Release reason for <?= e((string) $row['number_e164']) ?>">
                                     <button class="btn btn-outline-danger btn-sm" type="submit">Release</button>
                                 </form>
                             <?php endif; ?>

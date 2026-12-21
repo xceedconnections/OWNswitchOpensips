@@ -91,8 +91,9 @@ final class DidController extends CrudController
             return $this->forbidden();
         }
         $id = (int) ($p['id'] ?? 0);
+        $reason = is_string($r->input('reason')) ? (string) $r->input('reason') : '';
         try {
-            $done = (new DidCatalogService($this->db()))->release($id, $customerScope);
+            $done = (new DidCatalogService($this->db()))->release($id, $customerScope, $reason);
         } catch (\DomainException $e) {
             return $this->redirect($r, '/did-assignments', $e->getMessage(), 'danger');
         } catch (\Throwable) {

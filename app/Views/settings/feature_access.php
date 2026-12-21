@@ -17,6 +17,7 @@ $pairToUser = [
     'menu.reports.cdr' => 'menu.customer.cdr',
     'menu.reports.later_cdr' => 'menu.customer.later_cdr',
     'menu.reports.recordings' => 'menu.customer.recordings',
+    'menu.reports.audit' => 'menu.customer.audit',
     'menu.reports.summary' => 'menu.customer.reports',
     'dash.admin.kpis' => 'dash.customer.traffic',
     'dash.admin.shortcuts' => 'dash.customer.payments',

@@ -5074,7 +5074,8 @@ html[data-theme="dark"] .os-cdr-sec--slate .os-cdr-cell:nth-child(odd) { backgro
   justify-content: flex-end;
   gap: .35rem;
 }
-.os-did-assign-actions form { margin: 0; }
+.os-did-assign-actions form { margin: 0; display: inline-flex; gap: .35rem; align-items: center; }
+.os-did-release-reason { width: 10.5rem; min-width: 8rem; }
 .os-did-pill--ok { background: rgba(22, 163, 74, .14); color: #16a34a; }
 .os-did-pill--warn { background: rgba(217, 119, 6, .16); color: #d97706; }
 .os-did-buy { font-weight: 700; }

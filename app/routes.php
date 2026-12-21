@@ -400,7 +400,7 @@ $router->group('', ['auth', 'tenant', 'features', 'csrf'], function (Router $r) 
     $r->post('/fraud/scan', [$fraud, 'scan'], [$STAFF]);
     $r->post('/fraud/{id}/ack', [$fraud, 'acknowledge'], [$role(Menu::RESELLER_UP)]);
     $r->post('/fraud/rules/{id}', [$fraud, 'updateRule'], [$STAFF]);
-    $r->get('/audit-logs', [new AuditLogController(), 'index'], [$STAFF]);
+    $r->get('/audit-logs', [new AuditLogController(), 'index'], [$role(['super_admin', 'admin', 'customer_owner', 'customer_tech'])]);
 
     // Settings (includes kill switch, CPS/concurrent caps, failover SIP codes, tax)
     $r->get('/system/status', [new SystemController(), 'status'], [$STAFF]);

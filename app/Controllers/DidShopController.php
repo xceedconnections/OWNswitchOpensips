@@ -135,7 +135,7 @@ final class DidShopController extends BaseController
             $back = $didId > 0 ? '/buy-numbers/confirm/' . $didId : '/buy-numbers';
             return $this->redirect($r, $back, 'Could not buy that number.', 'danger');
         }
-        $this->audit($r, 'did_purchase', 'dids', $didId, null, $bought);
+        $this->audit($r, 'did_purchase', 'dids', $didId, null, $bought + ['customer_id' => (int) $scope->customerId]);
         return $this->redirect(
             $r,
             '/did-connections?setup=' . $bought['assignment_id'],
@@ -194,7 +194,10 @@ final class DidShopController extends BaseController
         } catch (\Throwable) {
             return $this->redirect($r, '/did-connections?setup=' . $assignmentId, 'Could not save this connection.', 'danger');
         }
+        $custSt = $this->db()->prepare('SELECT customer_id FROM did_assignments WHERE id = ? LIMIT 1');
+        $custSt->execute([$assignmentId]);
         $this->audit($r, 'did_connection', 'did_assignments', $assignmentId, null, [
+            'customer_id' => (int) $custSt->fetchColumn(),
             'mode' => $saved['mode'],
             'username' => $saved['username'],
         ]);

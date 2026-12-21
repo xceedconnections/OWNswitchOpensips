@@ -83,7 +83,7 @@ final class Menu
                 ['Financial', '/reports/financial', self::FINANCE],
                 ['Recordings', '/recordings', ['super_admin', 'admin', 'reseller', 'customer_owner']],
                 ['Fraud Alerts', '/fraud', self::RESELLER_UP],
-                ['Audit Log', '/audit-logs', self::STAFF],
+                ['Audit Log', '/audit-logs', ['super_admin', 'admin', 'customer_owner', 'customer_tech']],
             ]],
             ['Routes', [
                 ['My Tariff', '/my-rates', self::CUSTOMER_RATES],

@@ -646,7 +646,7 @@ final class DidCatalogService
     /**
      * Renew from 7 days before expiry. Remaining time stays, and the retention days are added to expiry.
      *
-     * @return array{number:string,charged:string,expires_at:string}
+     * @return array{number:string,charged:string,expires_at:string,customer_id:int}
      */
     public function renew(int $assignmentId, ?int $customerScope, int $actorId): array
     {
@@ -712,6 +712,7 @@ final class DidCatalogService
                 'number' => (string) $row['number_e164'],
                 'charged' => $rent,
                 'expires_at' => $newExpires,
+                'customer_id' => (int) $row['customer_id'],
             ];
         } catch (\Throwable $e) {
             if ($this->pdo->inTransaction()) {
@@ -725,10 +726,17 @@ final class DidCatalogService
      * Drop a DID from the customer. The number returns to inventory for resale.
      * Rent and setup already charged are not refunded.
      *
-     * @return array{number:string,did_id:int}
+     * @return array{number:string,did_id:int,customer_id:int,reason:string,connection_removed:bool}
      */
-    public function release(int $assignmentId, ?int $customerScope): array
+    public function release(int $assignmentId, ?int $customerScope, string $reason): array
     {
+        $reason = trim($reason);
+        if ($reason === '' || mb_strlen($reason) < 3) {
+            throw new \DomainException('Enter a reason for releasing this DID.');
+        }
+        if (mb_strlen($reason) > 500) {
+            throw new \DomainException('Release reason must be 500 characters or fewer.');
+        }
         $this->pdo->beginTransaction();
         try {
             $st = $this->pdo->prepare(
@@ -763,6 +771,8 @@ final class DidCatalogService
         return [
             'number' => (string) $row['number_e164'],
             'did_id' => (int) $row['did_id'],
+            'customer_id' => (int) $row['customer_id'],
+            'reason' => $reason,
             'connection_removed' => $connectionRemoved,
         ];
     }
