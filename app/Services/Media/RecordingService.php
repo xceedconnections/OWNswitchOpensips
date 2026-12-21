@@ -21,6 +21,7 @@ final class RecordingService
         $this->repo = new BaseRepository($pdo, 'recordings',
             ['cdr_id', 'reseller_id', 'customer_id', 'file_path', 'sha256', 'duration_sec', 'size_bytes', 'status', 'retention_until'],
             'owned', ['file_path'], ['id', 'created_at', 'duration_sec']);
+        (new \Ownswitch\Services\Cdr\CdrIdentityService($pdo))->ensureColumns();
     }
 
     public function repo(): BaseRepository
@@ -85,8 +86,8 @@ final class RecordingService
         $params = $tp;
         if ($q !== '') {
             $like = '%' . $q . '%';
-            $where .= ' AND (sa.username LIKE ? OR c.src LIKE ? OR c.dst_normalized LIKE ? OR c.dst_raw LIKE ? OR CAST(r.cdr_id AS CHAR) LIKE ?)';
-            array_push($params, $like, $like, $like, $like, $like);
+            $where .= ' AND (sa.username LIKE ? OR c.sip_username LIKE ? OR c.src LIKE ? OR c.dst_normalized LIKE ? OR c.dst_raw LIKE ? OR CAST(r.cdr_id AS CHAR) LIKE ?)';
+            array_push($params, $like, $like, $like, $like, $like, $like);
         }
         $join = 'FROM recordings r
                 LEFT JOIN cdrs c ON c.id = r.cdr_id
@@ -94,7 +95,7 @@ final class RecordingService
         $cnt = $this->pdo->prepare("SELECT COUNT(*) {$join} WHERE {$where}");
         $cnt->execute($params);
         $total = (int) $cnt->fetchColumn();
-        $sql = "SELECT r.*, c.src, c.dst_normalized, sa.username AS sip_username
+        $sql = "SELECT r.*, c.src, c.dst_normalized, COALESCE(NULLIF(sa.username, ''), NULLIF(c.sip_username, '')) AS sip_username
                 {$join}
                 WHERE {$where}
                 ORDER BY {$orderBy} {$dirSql}, r.id DESC

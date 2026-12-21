@@ -503,6 +503,20 @@ final class CarrierController extends CrudController
         $pdo = $this->db();
         $id = (int) $row['id'];
         try {
+            $identity = new \Ownswitch\Services\Cdr\CdrIdentityService($pdo);
+            if ($this->kind === 'trunk') {
+                $carrierName = null;
+                $carrierId = (int) ($row['carrier_id'] ?? 0);
+                if ($carrierId > 0) {
+                    $cst = $pdo->prepare('SELECT name FROM carriers WHERE id = ? LIMIT 1');
+                    $cst->execute([$carrierId]);
+                    $found = $cst->fetchColumn();
+                    $carrierName = is_string($found) ? $found : null;
+                }
+                $identity->rememberTrunk($id, (string) ($row['name'] ?? ''), $carrierName);
+            } else {
+                $identity->rememberCarrier($id, (string) ($row['name'] ?? ''));
+            }
             if ($this->kind === 'trunk') {
                 // Remove trunk from all trunk groups / routes first (RESTRICT FK).
                 $pdo->prepare('DELETE FROM routing_rules WHERE carrier_trunk_id = ?')->execute([$id]);
@@ -843,11 +857,12 @@ final class CarrierController extends CrudController
 
         $cdrs = [];
         try {
+            (new \Ownswitch\Services\Cdr\CdrIdentityService($pdo))->ensureColumns();
             $sql = "SELECT c.id, c.setup_at, c.src, c.dst_raw, c.dst_normalized, c.disposition,
                            c.duration_billable_carrier, c.duration_actual, c.carrier_cost, c.currency,
                            c.sip_trace, c.carrier_trunk_id, c.sip_account_id,
-                           COALESCE(NULLIF(t.name, ''), '') AS trunk_name,
-                           COALESCE(NULLIF(s.username, ''), '') AS sip_username
+                           COALESCE(NULLIF(t.name, ''), NULLIF(c.trunk_name, ''), '') AS trunk_name,
+                           COALESCE(NULLIF(s.username, ''), NULLIF(c.sip_username, ''), '') AS sip_username
                     FROM cdrs c
                     LEFT JOIN carrier_trunks t ON t.id = c.carrier_trunk_id
                     LEFT JOIN sip_accounts s ON s.id = c.sip_account_id

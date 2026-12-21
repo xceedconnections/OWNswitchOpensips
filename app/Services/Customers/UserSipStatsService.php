@@ -18,6 +18,7 @@ final class UserSipStatsService
 
     public function __construct(private PDO $pdo)
     {
+        (new \Ownswitch\Services\Cdr\CdrIdentityService($pdo))->ensureColumns();
     }
 
     public static function normalizeMinutes(int $minutes): int
@@ -263,7 +264,7 @@ final class UserSipStatsService
                 "SELECT c.id, c.setup_at, c.src, c.dst_normalized, c.dst_raw, c.disposition, c.sip_response,
                         c.failure_reason, c.hangup_cause, c.duration_actual, c.duration_ms,
                         c.plan_prefix, c.source_ip, c.sip_trace, c.carrier_trunk_id,
-                        COALESCE(NULLIF(t.name, ''), '') AS trunk_name
+                        COALESCE(NULLIF(t.name, ''), NULLIF(c.trunk_name, ''), '') AS trunk_name
                  FROM cdrs c
                  LEFT JOIN carrier_trunks t ON t.id = c.carrier_trunk_id
                  WHERE {$w}

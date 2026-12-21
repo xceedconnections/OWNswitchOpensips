@@ -12,8 +12,8 @@ use PDO;
 final class CdrRepository extends BaseRepository
 {
     public const COLUMNS = [
-        'uuid', 'source_system', 'external_cdr_key', 'sip_call_id', 'reseller_id', 'customer_id', 'sip_account_id', 'ip_endpoint_id',
-        'src', 'dst_raw', 'dst_normalized', 'dst_prefix', 'plan_prefix', 'carrier_id', 'carrier_trunk_id', 'routing_rule_id',
+        'uuid', 'source_system', 'external_cdr_key', 'sip_call_id', 'reseller_id', 'customer_id', 'customer_name', 'sip_account_id', 'sip_username', 'ip_endpoint_id',
+        'src', 'dst_raw', 'dst_normalized', 'dst_prefix', 'plan_prefix', 'carrier_id', 'carrier_name', 'carrier_trunk_id', 'trunk_name', 'routing_rule_id',
         'setup_at', 'answer_at', 'end_at', 'duration_actual', 'duration_ms', 'duration_carrier_ms',
         'duration_billable_customer', 'duration_billable_carrier',
         'customer_rate', 'customer_rate_inter', 'carrier_rate', 'carrier_rate_inter',
@@ -35,6 +35,7 @@ final class CdrRepository extends BaseRepository
         $this->ensureIntraInterColumns();
         $this->ensureDurationMsColumns();
         $this->ensureCodecColumn();
+        (new \Ownswitch\Services\Cdr\CdrIdentityService($pdo))->ensureColumns();
     }
 
     private function ensureCodecColumn(): void

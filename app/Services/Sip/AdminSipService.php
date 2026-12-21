@@ -271,6 +271,12 @@ final class AdminSipService
                 error_log('[ownswitch] admin sip deprovision: ' . $e->getMessage());
             }
         }
+        (new \Ownswitch\Services\Cdr\CdrIdentityService($this->db))->rememberSipAccount(
+            $id,
+            (string) ($row['username'] ?? ''),
+            isset($row['customer_id']) ? (int) $row['customer_id'] : null,
+            null
+        );
         $st = $this->db->prepare('DELETE FROM sip_accounts WHERE id = ? AND COALESCE(is_admin_sip, 0) = 1');
         $st->execute([$id]);
         return ['ok' => true];

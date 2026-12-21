@@ -778,8 +778,8 @@ final class DidCatalogService
     }
 
     /**
-     * Remove a DID connection only when no remaining DID still uses it.
-     * A shared IP or SIP username stays while any other DID is pointed at it.
+     * Remove a DID-only connection when no remaining DID still uses it.
+     * A SIP user stays even when a released DID used the same IP or username.
      */
     public function dropUnusedConnectionAfterDidRelease(int $customerId, int $sipAccountId): bool
     {
@@ -810,16 +810,26 @@ final class DidCatalogService
                 if ($this->sipAccountHasDid((int) $account['id'])) {
                     continue;
                 }
+                // SIP users keep their IP. Only a DID connection row is removed.
+                if (!$this->isDidConnectionAccount($account)) {
+                    continue;
+                }
                 $this->terminateSipAccount($account);
                 $removed = true;
             }
             return $removed;
         }
-        if ($this->sipAccountHasDid($sipAccountId)) {
+        if ($this->sipAccountHasDid($sipAccountId) || !$this->isDidConnectionAccount($sip)) {
             return false;
         }
         $this->terminateSipAccount($sip);
         return true;
+    }
+
+    /** @param array<string,mixed> $account */
+    private function isDidConnectionAccount(array $account): bool
+    {
+        return str_starts_with((string) ($account['notes'] ?? ''), 'did-connection:');
     }
 
     /** @param list<string> $hosts */
@@ -862,6 +872,20 @@ final class DidCatalogService
     private function terminateSipAccount(array $account): void
     {
         $id = (int) $account['id'];
+        $customerName = null;
+        $customerId = (int) ($account['customer_id'] ?? 0);
+        if ($customerId > 0) {
+            $cst = $this->pdo->prepare('SELECT name FROM customers WHERE id = ? LIMIT 1');
+            $cst->execute([$customerId]);
+            $found = $cst->fetchColumn();
+            $customerName = is_string($found) ? $found : null;
+        }
+        (new \Ownswitch\Services\Cdr\CdrIdentityService($this->pdo))->rememberSipAccount(
+            $id,
+            (string) ($account['username'] ?? ''),
+            $customerId > 0 ? $customerId : null,
+            $customerName
+        );
         try {
             $this->pdo->prepare('DELETE FROM sip_account_cli_restrictions WHERE sip_account_id = ?')->execute([$id]);
         } catch (\Throwable) {

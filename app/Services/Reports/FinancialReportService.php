@@ -17,6 +17,7 @@ final class FinancialReportService
 
     public function __construct(private PDO $pdo)
     {
+        (new \Ownswitch\Services\Cdr\CdrIdentityService($pdo))->ensureColumns();
     }
 
     /**
@@ -35,8 +36,8 @@ final class FinancialReportService
         $expr = $groups[$groupBy];
         [$tw, $tp] = $scope->where('owned', 'c');
         $name = match ($groupBy) {
-            'customer' => 'COALESCE(cu.name, CONCAT(\'#\', c.customer_id))',
-            'carrier'  => 'COALESCE(ca.name, \'(none)\')',
+            'customer' => 'COALESCE(NULLIF(cu.name, \'\'), NULLIF(c.customer_name, \'\'), CONCAT(\'#\', c.customer_id))',
+            'carrier'  => 'COALESCE(NULLIF(ca.name, \'\'), NULLIF(c.carrier_name, \'\'), \'(none)\')',
             default    => "COALESCE(CAST({$expr} AS CHAR), '-')",
         };
 

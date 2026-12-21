@@ -43,6 +43,7 @@ final class CdrSearchService
 
     public function __construct(private PDO $pdo)
     {
+        (new CdrIdentityService($pdo))->ensureColumns();
     }
 
     /**
@@ -240,9 +241,11 @@ final class CdrSearchService
         $answered = (int) ($agg['answered'] ?? 0);
         $failed = (int) ($agg['failed'] ?? 0);
 
-        $sql = "SELECT c.*, cu.name AS customer_name, ca.name AS carrier_name,
-                       COALESCE(NULLIF(t.name, ''), ca.name) AS trunk_name,
-                       sa.username AS sip_username
+        $sql = "SELECT c.*,
+                       COALESCE(NULLIF(cu.name, ''), NULLIF(c.customer_name, '')) AS customer_name,
+                       COALESCE(NULLIF(ca.name, ''), NULLIF(c.carrier_name, '')) AS carrier_name,
+                       COALESCE(NULLIF(t.name, ''), NULLIF(ca.name, ''), NULLIF(c.trunk_name, ''), NULLIF(c.carrier_name, '')) AS trunk_name,
+                       COALESCE(NULLIF(sa.username, ''), NULLIF(c.sip_username, '')) AS sip_username
                 FROM {$from}
                 LEFT JOIN customers cu ON cu.id = c.customer_id
                 LEFT JOIN carriers ca ON ca.id = c.carrier_id
@@ -405,12 +408,14 @@ final class CdrSearchService
     {
         [$sql, $params] = $scope->where('owned', 'c');
         \Ownswitch\Support\DelayedBye::ensureColumns($this->pdo);
-        $st = $this->pdo->prepare("SELECT c.*, cu.name AS customer_name, ca.name AS carrier_name,
-                       COALESCE(NULLIF(t.name, ''), ca.name) AS trunk_name,
+        $st = $this->pdo->prepare("SELECT c.*,
+                       COALESCE(NULLIF(cu.name, ''), NULLIF(c.customer_name, '')) AS customer_name,
+                       COALESCE(NULLIF(ca.name, ''), NULLIF(c.carrier_name, '')) AS carrier_name,
+                       COALESCE(NULLIF(t.name, ''), NULLIF(ca.name, ''), NULLIF(c.trunk_name, ''), NULLIF(c.carrier_name, '')) AS trunk_name,
                        t.delayed_bye AS trunk_delayed_bye,
                        t.delayed_bye_mcd AS trunk_delayed_bye_mcd,
                        t.delayed_bye_count_buying AS trunk_delayed_bye_count_buying,
-                       sa.username AS sip_username
+                       COALESCE(NULLIF(sa.username, ''), NULLIF(c.sip_username, '')) AS sip_username
             FROM cdrs c
             LEFT JOIN customers cu ON cu.id = c.customer_id
             LEFT JOIN carriers ca ON ca.id = c.carrier_id
@@ -966,7 +971,7 @@ final class CdrSearchService
         $last = PHP_INT_MAX;
         $sent = 0;
         while ($sent < 200000) {
-            $st = $this->pdo->prepare("SELECT c.*, ca.name AS carrier_name FROM {$from} LEFT JOIN carriers ca ON ca.id = c.carrier_id
+            $st = $this->pdo->prepare("SELECT c.*, COALESCE(NULLIF(ca.name, ''), NULLIF(c.carrier_name, '')) AS carrier_name FROM {$from} LEFT JOIN carriers ca ON ca.id = c.carrier_id
                 WHERE {$where} AND c.id < ? ORDER BY c.id DESC LIMIT 1000");
             $st->execute([...$params, $last]);
             $rows = $st->fetchAll(PDO::FETCH_ASSOC);

@@ -239,6 +239,8 @@ final class CdrIngestService
             $recDst = trim((string) ($row['dst_normalized'] ?? $d['dst_normalized'] ?? $row['dst_raw'] ?? $d['dst_raw'] ?? ''));
             $recNote = ['status' => 'yes', 'dst' => $recDst];
         }
+        $row = (new CdrIdentityService($this->pdo))->attach($row);
+
         $row['sip_trace'] = $this->annotateSipTrace(
             isset($row['sip_trace']) ? (string) $row['sip_trace'] : ($d['sip_trace'] ?? null),
             $duration,

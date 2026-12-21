@@ -1007,6 +1007,25 @@ final class SipUserController extends CrudController
         return null;
     }
 
+    protected function beforeDelete(Request $r, array $row): ?string
+    {
+        $customerName = null;
+        $customerId = (int) ($row['customer_id'] ?? 0);
+        if ($customerId > 0) {
+            $st = $this->db()->prepare('SELECT name FROM customers WHERE id = ? LIMIT 1');
+            $st->execute([$customerId]);
+            $found = $st->fetchColumn();
+            $customerName = is_string($found) ? $found : null;
+        }
+        (new \Ownswitch\Services\Cdr\CdrIdentityService($this->db()))->rememberSipAccount(
+            (int) ($row['id'] ?? 0),
+            (string) ($row['username'] ?? ''),
+            $customerId > 0 ? $customerId : null,
+            $customerName
+        );
+        return null;
+    }
+
     protected function afterDelete(Request $r, array $row): void
     {
         $prov = OpensipsProvisioner::fromConfig();

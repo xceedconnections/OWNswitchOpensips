@@ -388,11 +388,12 @@ final class CustomerController extends CrudController
         $cdrs = [];
         $latestTrunkOptions = [];
         try {
+            (new \Ownswitch\Services\Cdr\CdrIdentityService($pdo))->ensureColumns();
             $sql = "SELECT c.id, c.setup_at, c.src, c.dst_raw, c.dst_normalized, c.disposition,
                            c.duration_billable_customer, c.duration_actual, c.sip_response,
                            c.customer_charge, c.currency, c.sip_trace, c.carrier_trunk_id, c.sip_account_id,
-                           COALESCE(NULLIF(t.name, ''), '') AS trunk_name,
-                           COALESCE(NULLIF(s.username, ''), '') AS sip_username
+                           COALESCE(NULLIF(t.name, ''), NULLIF(c.trunk_name, ''), '') AS trunk_name,
+                           COALESCE(NULLIF(s.username, ''), NULLIF(c.sip_username, ''), '') AS sip_username
                     FROM cdrs c
                     LEFT JOIN carrier_trunks t ON t.id = c.carrier_trunk_id
                     LEFT JOIN sip_accounts s ON s.id = c.sip_account_id
@@ -922,6 +923,16 @@ final class CustomerController extends CrudController
             // Preserve CDRs, report rollups, ledger/refill history (do NOT delete or null customer_id).
             // Archive the live balance snapshot, then remove only operational rows.
             $this->archiveCustomerBalance($pdo, $row);
+            $identity = new \Ownswitch\Services\Cdr\CdrIdentityService($pdo);
+            $identity->rememberCustomer($id, (string) ($row['name'] ?? ''));
+            foreach ($sipUsers as $sipUser) {
+                $identity->rememberSipAccount(
+                    (int) ($sipUser['id'] ?? 0),
+                    (string) ($sipUser['username'] ?? ''),
+                    $id,
+                    (string) ($row['name'] ?? '')
+                );
+            }
 
             try {
                 $pdo->prepare('UPDATE vouchers SET used_by_customer_id = NULL WHERE used_by_customer_id = ?')->execute([$id]);

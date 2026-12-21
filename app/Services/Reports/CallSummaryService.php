@@ -101,6 +101,7 @@ final class CallSummaryService
 
     public function __construct(private PDO $pdo)
     {
+        (new \Ownswitch\Services\Cdr\CdrIdentityService($pdo))->ensureColumns();
     }
 
     /**
@@ -299,14 +300,14 @@ final class CallSummaryService
         $joins = '';
         if ($meta['dim'] === 'customer') {
             $joins = ' LEFT JOIN customers cu ON cu.id = c.customer_id';
-            $select[] = "COALESCE(NULLIF(TRIM(cu.name), ''), CONCAT('Customer #', c.customer_id)) AS dim_label";
+            $select[] = "COALESCE(NULLIF(TRIM(cu.name), ''), NULLIF(TRIM(c.customer_name), ''), CONCAT('Customer #', c.customer_id)) AS dim_label";
             $group[] = 'c.customer_id';
             $columns[] = 'User';
             [$tenantSql, $tenantParams] = $this->tenantWhereCdr($scope);
         } elseif ($meta['dim'] === 'trunk') {
             $joins = ' LEFT JOIN carrier_trunks t ON t.id = c.carrier_trunk_id'
                 . ' LEFT JOIN carriers ca ON ca.id = COALESCE(c.carrier_id, t.carrier_id)';
-            $select[] = "COALESCE(NULLIF(TRIM(t.name), ''), NULLIF(TRIM(ca.name), ''), CONCAT('Trunk #', COALESCE(c.carrier_trunk_id,0))) AS dim_label";
+            $select[] = "COALESCE(NULLIF(TRIM(t.name), ''), NULLIF(TRIM(c.trunk_name), ''), NULLIF(TRIM(ca.name), ''), NULLIF(TRIM(c.carrier_name), ''), CONCAT('Trunk #', COALESCE(c.carrier_trunk_id,0))) AS dim_label";
             $group[] = 'COALESCE(c.carrier_trunk_id, 0)';
             $columns[] = 'Trunk';
         } elseif (!$scope->isGlobal()) {

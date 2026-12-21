@@ -104,7 +104,7 @@ final class DidController extends CrudController
             $r,
             '/did-assignments',
             'DID ' . $done['number'] . ' released. It is available to buy again.'
-            . (!empty($done['connection_removed']) ? ' The DID connection was removed because no DID is assigned to it.' : '')
+            . (!empty($done['connection_removed']) ? ' The DID connection was removed. SIP users with that IP were kept.' : '')
         );
     }
 

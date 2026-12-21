@@ -9,7 +9,7 @@
 <div class="os-page-head">
     <div>
         <h1 class="os-page-title"><?= $isCustomer ? 'My DIDs' : 'DID Assignments' ?></h1>
-        <p class="os-page-sub">Buying date, expiry, and where each number rings. Renewal opens 7 days before expiry and adds the retention days onto the current expiry. Release returns the number to inventory. An IP or SIP username stays while another DID still uses it, and is removed when the last DID on that connection is released. Charges already taken are not refunded.</p>
+        <p class="os-page-sub">Buying date, expiry, and where each number rings. Renewal opens 7 days before expiry and adds the retention days onto the current expiry. Release returns the number to inventory. A SIP user stays even if the DID used the same IP. A DID-only IP or SIP username is removed when the last DID on that connection is released. Charges already taken are not refunded.</p>
     </div>
 </div>
 
@@ -68,7 +68,7 @@
                                 </form>
                             <?php endif; ?>
                             <?php if (!empty($canRelease)): ?>
-                                <form method="post" action="<?= e(url('/did-assignments/' . (int) $row['id'] . '/release')) ?>" data-confirm="Release <?= e((string) $row['number_e164']) ?>? Incoming calls will stop and the number can be sold again. The IP or SIP username stays if another DID still uses it. Charges already taken are not refunded.">
+                                <form method="post" action="<?= e(url('/did-assignments/' . (int) $row['id'] . '/release')) ?>" data-confirm="Release <?= e((string) $row['number_e164']) ?>? Incoming calls will stop and the number can be sold again. A SIP user with the same IP stays. Charges already taken are not refunded.">
                                     <?= csrf_field() ?>
                                     <input class="form-control form-control-sm os-did-release-reason" type="text" name="reason" required minlength="3" maxlength="500" placeholder="Reason" aria-label="Release reason for <?= e((string) $row['number_e164']) ?>">
                                     <button class="btn btn-outline-danger btn-sm" type="submit">Release</button>
