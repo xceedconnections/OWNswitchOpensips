@@ -4951,3 +4951,30 @@ html[data-theme="dark"] .os-cdr-sec--blue .os-cdr-cell:nth-child(odd) { backgrou
 html[data-theme="dark"] .os-cdr-sec--amber .os-cdr-cell:nth-child(odd) { background: rgba(217,119,6,.08); }
 html[data-theme="dark"] .os-cdr-sec--green .os-cdr-cell:nth-child(odd) { background: rgba(16,185,129,.08); }
 html[data-theme="dark"] .os-cdr-sec--slate .os-cdr-cell:nth-child(odd) { background: rgba(148,163,184,.08); }
+
+.os-did-admin-card { padding: 1rem 1.1rem 1.15rem; margin-bottom: 1rem; }
+.os-did-filters { display: flex; flex-wrap: wrap; gap: .5rem; margin: 0 0 1rem; }
+.os-did-filters .form-control, .os-did-filters .form-select { max-width: 18rem; }
+.os-did-bulk-bar { display: flex; flex-wrap: wrap; gap: .45rem; align-items: center; }
+.os-did-bulk-bar .form-control, .os-did-bulk-bar .form-select { width: auto; min-width: 7.5rem; }
+.os-did-country-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: .75rem; }
+.os-did-country-card {
+  display: block; padding: .9rem .95rem; border: 1px solid var(--os-line); border-radius: 12px;
+  background: var(--os-card); color: inherit; text-decoration: none; box-shadow: var(--os-shadow);
+}
+.os-did-country-card:hover { border-color: var(--os-teal); color: inherit; }
+.os-did-country-top { display: flex; justify-content: space-between; gap: .5rem; font-weight: 700; }
+.os-did-country-top span, .os-did-country-meta { color: var(--os-muted); font-size: .82rem; font-weight: 600; }
+.os-did-country-price { margin-top: .45rem; font-size: .92rem; }
+.os-did-ready {
+  display: inline-block; margin-top: .55rem; padding: .12rem .45rem; border-radius: 999px;
+  background: rgba(22, 163, 74, .12); color: #15803d; font-size: .75rem; font-weight: 700;
+}
+.os-did-back { display: inline-block; margin-bottom: .35rem; color: var(--os-muted); text-decoration: none; }
+.os-did-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: .75rem; margin-bottom: 1rem; }
+.os-did-kpis > div { background: var(--os-card); border: 1px solid var(--os-line); border-radius: 12px; padding: .8rem 1rem; }
+.os-did-kpis span { display: block; color: var(--os-muted); font-size: .75rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
+.os-did-kpis strong { font-size: 1.35rem; }
+.os-did-mode { display: flex; flex-wrap: wrap; gap: .85rem; margin: .4rem 0 .8rem; }
+.os-did-dash { margin: 0 0 1rem; }
+.os-did-dash-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: .6rem; }

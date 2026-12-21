@@ -133,6 +133,8 @@ if ($user && $isCustomerClosed) {
         '/calls-online' => 'bi-broadcast',
         '/dial-lab' => 'bi-lightning-charge',
         '/ip-endpoints' => 'bi-hdd-network',
+        '/buy-numbers' => 'bi-cart-plus',
+        '/did-connections' => 'bi-diagram-3',
         '/did-providers' => 'bi-building',
         '/dids' => 'bi-telephone-forward',
         '/did-assignments' => 'bi-telephone-inbound',

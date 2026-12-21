@@ -220,6 +220,12 @@ final class DashboardController extends BaseController
             $data['lowBalanceWarn'] = $lowBalanceWarn;
             $data['lowRunway'] = $lowRunway;
             $data['attention'] = $attention;
+            $data['didCountries'] = [];
+            try {
+                $data['didCountries'] = (new \Ownswitch\Services\Did\DidCatalogService($pdo))->shopCountries();
+            } catch (\Throwable) {
+                $data['didCountries'] = [];
+            }
             return $this->view('dashboard/customer', $data);
         }
 

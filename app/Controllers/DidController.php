@@ -9,8 +9,10 @@ use Ownswitch\Http\Request;
 use Ownswitch\Integrations\OpenSIPS\OpensipsProvisioner;
 use Ownswitch\Repositories\BaseRepository;
 use Ownswitch\Repositories\DidRepository;
+use Ownswitch\Http\Response;
 use Ownswitch\Services\Billing\LedgerService;
 use Ownswitch\Services\Billing\RatingService;
+use Ownswitch\Services\Did\DidCatalogService;
 
 /**
  * DID Providers / DID inventory / Assignments (inbound → SIP user via OpenSIPS routing).
@@ -18,6 +20,95 @@ use Ownswitch\Services\Billing\RatingService;
  */
 final class DidController extends CrudController
 {
+    public function index(Request $r, array $p = []): Response
+    {
+        if ($this->kind !== 'dids') {
+            return parent::index($r, $p);
+        }
+        $svc = new DidCatalogService($this->db());
+        $q = is_string($r->query('q')) ? trim((string) $r->query('q')) : '';
+        $country = is_string($r->query('country')) ? trim((string) $r->query('country')) : '';
+        $status = is_string($r->query('status')) ? trim((string) $r->query('status')) : '';
+        $providers = $this->db()->query('SELECT id, name FROM did_providers ORDER BY name LIMIT 500')->fetchAll() ?: [];
+        return $this->view('dids/admin', [
+            'title' => 'DIDs',
+            'rows' => $svc->adminList($q, $country, $status),
+            'countries' => $svc->searchCountries('', 200),
+            'providers' => $providers,
+            'q' => $q,
+            'country' => $country,
+            'status' => $status,
+            'canWrite' => $this->canWrite($r),
+            'pageScripts' => ['js/dids.js'],
+        ]);
+    }
+
+    public function create(Request $r, array $p = []): Response
+    {
+        if ($this->kind === 'dids') {
+            return $this->redirect($r, '/dids');
+        }
+        return parent::create($r, $p);
+    }
+
+    public function countries(Request $r, array $p = []): Response
+    {
+        $q = is_string($r->query('q')) ? trim((string) $r->query('q')) : '';
+        return Response::json(['countries' => (new DidCatalogService($this->db()))->searchCountries($q)]);
+    }
+
+    public function bulkStore(Request $r, array $p = []): Response
+    {
+        if (!$this->canWrite($r) || $this->kind !== 'dids') {
+            return $this->forbidden();
+        }
+        try {
+            $result = (new DidCatalogService($this->db()))->bulkAdd($r->post);
+        } catch (\DomainException $e) {
+            return $this->redirect($r, '/dids', $e->getMessage(), 'danger');
+        } catch (\Throwable $e) {
+            return $this->redirect($r, '/dids', 'Could not add those DIDs.', 'danger');
+        }
+        $this->audit($r, 'did_bulk_add', 'dids', null, null, $result);
+        $msg = $result['added'] . ' DID' . ($result['added'] === 1 ? '' : 's') . ' added.';
+        if ($result['skipped'] > 0) {
+            $msg .= ' ' . $result['skipped'] . ' already existed.';
+        }
+        return $this->redirect($r, '/dids', $msg, $result['added'] > 0 ? 'success' : 'warning');
+    }
+
+    public function bulkUpdate(Request $r, array $p = []): Response
+    {
+        if (!$this->canWrite($r) || $this->kind !== 'dids') {
+            return $this->forbidden();
+        }
+        $ids = is_array($r->post['ids'] ?? null) ? $r->post['ids'] : [];
+        try {
+            $n = (new DidCatalogService($this->db()))->bulkUpdate($ids, $r->post);
+        } catch (\DomainException $e) {
+            return $this->redirect($r, '/dids', $e->getMessage(), 'danger');
+        } catch (\Throwable) {
+            return $this->redirect($r, '/dids', 'Could not update those DIDs.', 'danger');
+        }
+        $this->audit($r, 'did_bulk_update', 'dids', null, null, ['updated' => $n]);
+        return $this->redirect($r, '/dids', $n . ' DID' . ($n === 1 ? '' : 's') . ' updated. Assigned numbers were left unchanged.');
+    }
+
+    public function bulkDestroy(Request $r, array $p = []): Response
+    {
+        if (!$this->canWrite($r) || $this->kind !== 'dids') {
+            return $this->forbidden();
+        }
+        $ids = is_array($r->post['ids'] ?? null) ? $r->post['ids'] : [];
+        try {
+            $n = (new DidCatalogService($this->db()))->bulkDelete($ids);
+        } catch (\DomainException $e) {
+            return $this->redirect($r, '/dids', $e->getMessage(), 'danger');
+        }
+        $this->audit($r, 'did_bulk_delete', 'dids', null, null, ['deleted' => $n]);
+        return $this->redirect($r, '/dids', $n . ' DID' . ($n === 1 ? '' : 's') . ' deleted.');
+    }
+
     public function __construct(private string $kind = 'dids')
     {
         $this->base = match ($kind) {
@@ -54,6 +145,14 @@ final class DidController extends CrudController
         };
     }
 
+    protected function formExtra(Request $r, ?array $existing): array
+    {
+        if ($this->kind === 'dids') {
+            return ['pageScripts' => ['js/dids.js']];
+        }
+        return [];
+    }
+
     protected function filterColumns(): array
     {
         return match ($this->kind) {
@@ -86,10 +185,13 @@ final class DidController extends CrudController
             return [
                 ['name' => 'did_provider_id', 'label' => 'DID Provider', 'type' => 'select', 'options' => $provs, 'list' => true],
                 ['name' => 'number_e164', 'label' => 'Number', 'required' => true, 'max' => 32, 'list' => true, 'help' => 'E.164 or digits (e.g. 442071234567)'],
-                ['name' => 'country', 'label' => 'Country', 'max' => 64, 'list' => true],
-                ['name' => 'setup_fee', 'label' => 'Setup fee', 'type' => 'number', 'required' => true, 'default' => '0'],
-                ['name' => 'monthly_fee', 'label' => 'Monthly fee', 'type' => 'number', 'required' => true, 'default' => '0', 'list' => true],
-                ['name' => 'per_minute', 'label' => 'Inbound per minute', 'type' => 'number', 'required' => true, 'default' => '0', 'help' => 'Charged on inbound answered CDRs when set'],
+                ['name' => 'country', 'label' => 'Country', 'max' => 64, 'list' => true, 'help' => 'Type a saved country, or enter a new one to create the country.'],
+                ['name' => 'buy_setup', 'label' => 'Buy setup', 'type' => 'number', 'required' => true, 'default' => '0'],
+                ['name' => 'buy_monthly', 'label' => 'Buy monthly', 'type' => 'number', 'required' => true, 'default' => '0'],
+                ['name' => 'buy_per_minute', 'label' => 'Buy per minute', 'type' => 'number', 'required' => true, 'default' => '0'],
+                ['name' => 'setup_fee', 'label' => 'Sell setup', 'type' => 'number', 'required' => true, 'default' => '0'],
+                ['name' => 'monthly_fee', 'label' => 'Sell monthly', 'type' => 'number', 'required' => true, 'default' => '0', 'list' => true],
+                ['name' => 'per_minute', 'label' => 'Sell per minute', 'type' => 'number', 'required' => true, 'default' => '0', 'help' => 'Customer price. Charged on inbound answered calls when set'],
                 ['name' => 'currency', 'label' => 'Currency', 'max' => 3, 'required' => true, 'default' => 'USD'],
                 ['name' => 'status', 'label' => 'Status', 'type' => 'select', 'required' => true, 'list' => true, 'default' => 'available', 'options' => [
                     'available' => 'Available',
@@ -139,8 +241,20 @@ final class DidController extends CrudController
             }
             $data['number_e164'] = $num;
             $data['number_norm'] = $norm;
-            foreach (['setup_fee', 'monthly_fee', 'per_minute'] as $k) {
-                RatingService::assertDecimal((string) ($data[$k] ?? '0'), $k);
+            foreach (['setup_fee', 'monthly_fee', 'per_minute', 'buy_setup', 'buy_monthly', 'buy_per_minute'] as $k) {
+                if (!isset($data[$k]) || (string) $data[$k] === '') {
+                    $data[$k] = '0';
+                }
+                RatingService::assertDecimal((string) $data[$k], $k);
+            }
+            $countryName = trim((string) ($data['country'] ?? ''));
+            if ($countryName !== '') {
+                $country = (new DidCatalogService($this->db()))->rememberCountry($countryName);
+                $data['country'] = $country['name'];
+                $data['country_id'] = $country['id'];
+            } else {
+                $data['country'] = null;
+                $data['country_id'] = null;
             }
         }
         if ($this->kind === 'assignments') {
@@ -178,6 +292,14 @@ final class DidController extends CrudController
         if ($this->kind === 'dids' && $existing !== null) {
             // re-push alias if assigned
             $this->pushAlias($id);
+        }
+        return null;
+    }
+
+    protected function beforeDelete(Request $r, array $row): ?string
+    {
+        if ($this->kind === 'dids' && (string) ($row['status'] ?? '') === 'assigned') {
+            return 'Assigned DIDs cannot be deleted. Release the number first.';
         }
         return null;
     }

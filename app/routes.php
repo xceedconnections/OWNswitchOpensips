@@ -57,6 +57,7 @@ use Ownswitch\Controllers\TariffController;
 use Ownswitch\Controllers\CallsOnlineController;
 use Ownswitch\Controllers\DialLabController;
 use Ownswitch\Controllers\DidController;
+use Ownswitch\Controllers\DidShopController;
 use Ownswitch\Controllers\DiskCleanController;
 use Ownswitch\Controllers\DocsController;
 use Ownswitch\Controllers\PrefixImportController;
@@ -192,8 +193,21 @@ $router->group('', ['auth', 'tenant', 'features', 'csrf'], function (Router $r) 
     $r->get('/my-rates/export', [MyRatesController::class, 'export'], [$role(Menu::CUSTOMER_RATES)]);
 
     // DIDs (inbound)
+    $didAdmin = new DidController('dids');
+    $didShop = new DidShopController();
+    $DID_SHOP = $role(['super_admin', 'admin', 'reseller', 'customer_owner', 'customer_tech']);
+    $DID_CONNECT = $role(Menu::SIP_USERS);
+    $r->get('/dids/countries', [$didAdmin, 'countries'], [$role(Menu::DID_STAFF)]);
+    $r->post('/dids/bulk-add', [$didAdmin, 'bulkStore'], [$role(Menu::DID_STAFF)]);
+    $r->post('/dids/bulk-update', [$didAdmin, 'bulkUpdate'], [$role(Menu::DID_STAFF)]);
+    $r->post('/dids/bulk-delete', [$didAdmin, 'bulkDestroy'], [$role(Menu::DID_STAFF)]);
+    $r->get('/buy-numbers', [$didShop, 'countries'], [$DID_SHOP]);
+    $r->get('/buy-numbers/{id}', [$didShop, 'numbers'], [$DID_SHOP]);
+    $r->post('/buy-numbers/buy', [$didShop, 'buy'], [$role(Menu::CUSTOMER)]);
+    $r->get('/did-connections', [$didShop, 'connections'], [$DID_CONNECT]);
+    $r->post('/did-connections/{id}', [$didShop, 'saveConnection'], [$DID_CONNECT]);
     $crud($r, '/did-providers', new DidController('providers'), $role(Menu::DID_STAFF));
-    $crud($r, '/dids', new DidController('dids'), $role(Menu::DID_STAFF));
+    $crud($r, '/dids', $didAdmin, $role(Menu::DID_STAFF));
     $crud($r, '/did-assignments', new DidController('assignments'), $role(Menu::DID_VIEW));
 
     // Rates

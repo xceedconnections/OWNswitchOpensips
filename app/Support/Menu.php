@@ -35,6 +35,8 @@ final class Menu
                 ['Calls Online', '/calls-online', self::SIP_USERS],
                 ['Dial Lab', '/dial-lab', self::STAFF],
                 ['IP Endpoints', '/ip-endpoints', self::SIP_USERS],
+                ['Buy Numbers', '/buy-numbers', self::CUSTOMER],
+                ['Did Connections', '/did-connections', self::SIP_USERS],
             ]],
             ['DIDs', [
                 ['DID Providers', '/did-providers', self::DID_STAFF],

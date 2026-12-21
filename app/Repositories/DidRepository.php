@@ -18,7 +18,7 @@ final class DidRepository extends BaseRepository
         return new self(
             $pdo,
             'dids',
-            ['did_provider_id', 'number_e164', 'number_norm', 'country', 'status', 'setup_fee', 'monthly_fee', 'per_minute', 'currency', 'notes'],
+            ['did_provider_id', 'number_e164', 'number_norm', 'country', 'country_id', 'status', 'setup_fee', 'monthly_fee', 'per_minute', 'buy_setup', 'buy_monthly', 'buy_per_minute', 'currency', 'notes'],
             'none',
             ['number_e164', 'number_norm', 'country'],
             ['id', 'number_norm', 'status', 'monthly_fee']
