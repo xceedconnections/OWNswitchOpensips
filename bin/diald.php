@@ -74,9 +74,9 @@ function diald_pdo_alive(\PDO $pdo): bool
 }
 
 /**
- * @return callable(string): array{0:string,1:int}
+ * @return array{0:callable(string): array{0:string,1:int},1:callable(bool=): void}
  */
-function diald_build_handler(): callable
+function diald_build_handler(): array
 {
     // Mutable worker state so we can rebuild PDO after MySQL gone-away.
     $state = new \stdClass();
@@ -98,8 +98,29 @@ function diald_build_handler(): callable
         );
     };
     $rebuild();
+    $state->dbOkAt = time();
 
-    return static function (string $line) use ($state, $rebuild): array {
+    // Ping keeps the idle link inside MySQL wait_timeout. A dead link is replaced
+    // before the next dial command uses it.
+    $ensureDb = static function (bool $force = false) use ($state, $rebuild): void {
+        if (!$force && (time() - (int) ($state->dbOkAt ?? 0)) < 5) {
+            return;
+        }
+        if (isset($state->pdo) && $state->pdo instanceof \PDO && diald_pdo_alive($state->pdo)) {
+            $state->dbOkAt = time();
+            return;
+        }
+        try {
+            $rebuild();
+            $state->dbOkAt = time();
+            fwrite(STDERR, "diald mysql reconnected\n");
+        } catch (\Throwable $e) {
+            fwrite(STDERR, 'diald mysql reconnect failed: ' . substr($e->getMessage(), 0, 160) . "\n");
+        }
+    };
+
+    $handle = static function (string $line) use ($state, $rebuild, $ensureDb): array {
+        $ensureDb();
         $line = trim($line);
         if ($line === '' || str_starts_with($line, 'PING')) {
             return ['PONG', 1];
@@ -367,6 +388,8 @@ function diald_build_handler(): callable
 
         return ['ERR unknown_cmd', 0];
     };
+
+    return [$handle, $ensureDb];
 }
 
 $running = true;
@@ -375,12 +398,18 @@ if (function_exists('pcntl_async_signals')) {
 }
 
 $workerMain = static function ($server) use (&$running): void {
-    $handle = diald_build_handler();
+    [$handle, $ensureDb] = diald_build_handler();
+    $lastPing = time();
     while ($running) {
         $read = [$server];
         $write = null;
         $except = null;
         $n = @stream_select($read, $write, $except, 1);
+        // MySQL wait_timeout on this server is hours. A 60s ping keeps the link open while idle.
+        if ((time() - $lastPing) >= 60) {
+            $ensureDb(true);
+            $lastPing = time();
+        }
         if ($n === false || $n === 0) {
             continue;
         }
