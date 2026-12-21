@@ -2198,6 +2198,9 @@
                             if (opt.value) { appliedDispositions.push(String(opt.value)); }
                         });
                     }
+                    filterForm.querySelectorAll('input[name="disposition[]"]:checked').forEach(function (box) {
+                        if (box.value) { appliedDispositions.push(String(box.value)); }
+                    });
                 }
             }
             filterKeys.forEach(function (k) {

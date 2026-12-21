@@ -105,34 +105,51 @@ if ($laterCdr && $periodLabel === '') {
             ? 'Same filters as Call history. Leave dates blank to show the most recent 100 CDRs.'
             : 'Paste one number per line. Formats like <span class="os-mono">+1…</span>, <span class="os-mono">0…</span>, or partial prefixes all match.' ?></p>
     </div>
-    <div class="row g-2 align-items-end">
-        <div class="col-6 col-md-2"><label class="form-label small mb-0" for="from">From</label><input type="date" class="form-control form-control-sm" id="from" name="from" value="<?= e($f['from'] ?? '') ?>"></div>
-        <div class="col-6 col-md-2"><label class="form-label small mb-0" for="to">To</label><input type="date" class="form-control form-control-sm" id="to" name="to" value="<?= e($f['to'] ?? '') ?>"></div>
+    <div class="os-cdr-filter-grid">
+        <div>
+            <label class="form-label small mb-1" for="from">From</label>
+            <input type="date" class="form-control form-control-sm" id="from" name="from" value="<?= e($f['from'] ?? '') ?>">
+        </div>
+        <div>
+            <label class="form-label small mb-1" for="to">To</label>
+            <input type="date" class="form-control form-control-sm" id="to" name="to" value="<?= e($f['to'] ?? '') ?>">
+        </div>
         <?php if ($customers): ?>
-            <div class="col-6 col-md-3"><label class="form-label small mb-0" for="customer_id">Customer</label>
+            <div>
+                <label class="form-label small mb-1" for="customer_id">Customer</label>
                 <select class="form-select form-select-sm" id="customer_id" name="customer_id"><option value="">All</option>
                     <?php foreach ($customers as $id => $n): ?><option value="<?= e($id) ?>"<?= (string) ($f['customer_id'] ?? '') === (string) $id ? ' selected' : '' ?>><?= e($n) ?></option><?php endforeach; ?>
-                </select></div>
+                </select>
+            </div>
         <?php endif; ?>
         <?php if ($carriers): ?>
-            <div class="col-6 col-md-2"><label class="form-label small mb-0" for="carrier_id">Carrier</label>
+            <div>
+                <label class="form-label small mb-1" for="carrier_id">Carrier</label>
                 <select class="form-select form-select-sm" id="carrier_id" name="carrier_id"><option value="">All</option>
                     <?php foreach ($carriers as $id => $n): ?><option value="<?= e($id) ?>"<?= (string) ($f['carrier_id'] ?? '') === (string) $id ? ' selected' : '' ?>><?= e($n) ?></option><?php endforeach; ?>
-                </select></div>
+                </select>
+            </div>
         <?php endif; ?>
-        <div class="col-6 col-md-3"><label class="form-label small mb-0" for="disposition">Disposition</label>
-            <select class="form-select form-select-sm" id="disposition" name="disposition[]" multiple size="6"
-                    title="Ctrl/Cmd+click or Shift+click to select multiple">
-                <?php foreach ($dispositions as $dVal => $dLabel):
-                    $optVal = is_int($dVal) ? (string) $dLabel : (string) $dVal;
-                    $optLabel = is_int($dVal) ? (string) $dLabel : (string) $dLabel;
-                    ?>
-                    <option value="<?= e($optVal) ?>"<?= in_array($optVal, $selectedDispositions, true) ? ' selected' : '' ?>><?= e($optLabel) ?></option>
-                <?php endforeach; ?>
-            </select>
-            <div class="form-text small">Answered is selected by default. Ctrl/Cmd or Shift to multi-select. Clear the list to show every result.</div>
+        <div>
+            <label class="form-label small mb-1" for="min_duration">Min duration (s)</label>
+            <input class="form-control form-control-sm" id="min_duration" name="min_duration" value="<?= e($f['min_duration'] ?? '') ?>" inputmode="numeric" maxlength="7">
         </div>
-        <div class="col-6 col-md-2"><label class="form-label small mb-0" for="min_duration">Min duration (s)</label><input class="form-control form-control-sm" id="min_duration" name="min_duration" value="<?= e($f['min_duration'] ?? '') ?>" inputmode="numeric" maxlength="7"></div>
+    </div>
+    <div class="os-cdr-disp-row">
+        <div class="form-label small mb-1" id="disposition-label">Disposition</div>
+        <div class="os-cdr-disp-picks" role="group" aria-labelledby="disposition-label">
+            <?php foreach ($dispositions as $dVal => $dLabel):
+                $optVal = is_int($dVal) ? (string) $dLabel : (string) $dVal;
+                $optLabel = is_int($dVal) ? (string) $dLabel : (string) $dLabel;
+                $pickId = 'disp-' . preg_replace('/[^A-Za-z0-9_-]/', '', $optVal);
+                ?>
+                <label class="os-cdr-disp-pick" for="<?= e($pickId) ?>">
+                    <input type="checkbox" id="<?= e($pickId) ?>" name="disposition[]" value="<?= e($optVal) ?>"<?= in_array($optVal, $selectedDispositions, true) ? ' checked' : '' ?>>
+                    <span><?= e($optLabel) ?></span>
+                </label>
+            <?php endforeach; ?>
+        </div>
+        <div class="form-text small mb-0">Answered is selected by default. Choose more than one result, or clear every box to show every call.</div>
     </div>
     <div class="row g-3 mt-1">
         <div class="col-12 col-lg-6">
@@ -147,11 +164,11 @@ if ($laterCdr && $periodLabel === '') {
                 <label class="form-label mb-1" for="dst">Dialed number(s)</label>
                 <textarea class="form-control" id="dst" name="dst" rows="8" maxlength="8000" placeholder="02138007447&#10;12138007447&#10;1213800"><?= e($dstLines) ?></textarea>
                 <p class="os-report-number-hint mb-0">One dialed number per line</p>
-                <div class="mt-2">
-                    <button class="btn btn-primary btn-sm" type="submit"><i class="bi bi-funnel me-1"></i>Search</button>
-                </div>
             </div>
         </div>
+    </div>
+    <div class="os-cdr-filter-actions">
+        <button class="btn btn-primary btn-sm" type="submit"><i class="bi bi-funnel me-1"></i>Search</button>
     </div>
 </form>
 
