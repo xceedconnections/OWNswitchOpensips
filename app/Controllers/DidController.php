@@ -103,6 +103,7 @@ final class DidController extends CrudController
             $r,
             '/did-assignments',
             'DID ' . $done['number'] . ' released. It is available to buy again.'
+            . (!empty($done['connection_removed']) ? ' The DID connection was removed because no DID is assigned to it.' : '')
         );
     }
 
@@ -405,6 +406,10 @@ final class DidController extends CrudController
         if ($this->kind === 'assignments') {
             $this->db()->prepare("UPDATE dids SET status = 'available' WHERE id = ?")->execute([(int) $row['did_id']]);
             $this->removeAlias((int) $row['did_id']);
+            (new DidCatalogService($this->db()))->dropUnusedConnectionAfterDidRelease(
+                (int) ($row['customer_id'] ?? 0),
+                (int) ($row['sip_account_id'] ?? 0)
+            );
         }
         if ($this->kind === 'dids') {
             $this->removeAlias((int) $row['id']);

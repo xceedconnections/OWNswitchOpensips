@@ -732,7 +732,7 @@ final class DidCatalogService
         $this->pdo->beginTransaction();
         try {
             $st = $this->pdo->prepare(
-                'SELECT a.id, a.customer_id, a.did_id, a.status, d.number_e164, d.number_norm
+                'SELECT a.id, a.customer_id, a.did_id, a.sip_account_id, a.status, d.number_e164, d.number_norm
                  FROM did_assignments a
                  JOIN dids d ON d.id = a.did_id
                  WHERE a.id = ? FOR UPDATE'
@@ -755,11 +755,125 @@ final class DidCatalogService
             throw $e;
         }
         $this->removeAlias((string) $row['number_norm']);
+        $connectionRemoved = $this->dropUnusedConnectionAfterDidRelease(
+            (int) $row['customer_id'],
+            (int) ($row['sip_account_id'] ?? 0)
+        );
         DialSnapshotCache::rebuildQuiet('did-release');
         return [
             'number' => (string) $row['number_e164'],
             'did_id' => (int) $row['did_id'],
+            'connection_removed' => $connectionRemoved,
         ];
+    }
+
+    /**
+     * Remove a DID connection only when no remaining DID still uses it.
+     * A shared IP or SIP username stays while any other DID is pointed at it.
+     */
+    public function dropUnusedConnectionAfterDidRelease(int $customerId, int $sipAccountId): bool
+    {
+        if ($customerId <= 0 || $sipAccountId <= 0) {
+            return false;
+        }
+        $st = $this->pdo->prepare('SELECT * FROM sip_accounts WHERE id = ? AND customer_id = ? LIMIT 1');
+        $st->execute([$sipAccountId, $customerId]);
+        $sip = $st->fetch(PDO::FETCH_ASSOC);
+        if (!$sip || (int) ($sip['is_admin_sip'] ?? 0) === 1) {
+            return false;
+        }
+        $mode = strtolower((string) ($sip['connection_mode'] ?? 'dynamic'));
+        if ($mode === 'ip') {
+            $hosts = SipHosts::parse((string) ($sip['sip_host'] ?? ''));
+            if ($hosts === []) {
+                return false;
+            }
+            if ($this->customerIpStillAssigned($customerId, $hosts)) {
+                return false;
+            }
+            $removed = false;
+            foreach ($this->customerIpAccounts($customerId) as $account) {
+                $accountHosts = SipHosts::parse((string) ($account['sip_host'] ?? ''));
+                if ($accountHosts === [] || array_intersect($hosts, $accountHosts) === []) {
+                    continue;
+                }
+                if ($this->sipAccountHasDid((int) $account['id'])) {
+                    continue;
+                }
+                $this->terminateSipAccount($account);
+                $removed = true;
+            }
+            return $removed;
+        }
+        if ($this->sipAccountHasDid($sipAccountId)) {
+            return false;
+        }
+        $this->terminateSipAccount($sip);
+        return true;
+    }
+
+    /** @param list<string> $hosts */
+    private function customerIpStillAssigned(int $customerId, array $hosts): bool
+    {
+        foreach ($this->customerIpAccounts($customerId) as $account) {
+            if (!$this->sipAccountHasDid((int) $account['id'])) {
+                continue;
+            }
+            $accountHosts = SipHosts::parse((string) ($account['sip_host'] ?? ''));
+            if (array_intersect($hosts, $accountHosts) !== []) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** @return list<array<string,mixed>> */
+    private function customerIpAccounts(int $customerId): array
+    {
+        $st = $this->pdo->prepare(
+            "SELECT * FROM sip_accounts
+             WHERE customer_id = ? AND LOWER(IFNULL(connection_mode, '')) = 'ip'
+               AND COALESCE(is_admin_sip, 0) = 0"
+        );
+        $st->execute([$customerId]);
+        return $st->fetchAll(PDO::FETCH_ASSOC) ?: [];
+    }
+
+    private function sipAccountHasDid(int $sipAccountId): bool
+    {
+        $st = $this->pdo->prepare(
+            "SELECT id FROM did_assignments WHERE sip_account_id = ? AND status = 'active' LIMIT 1"
+        );
+        $st->execute([$sipAccountId]);
+        return $st->fetchColumn() !== false;
+    }
+
+    /** @param array<string,mixed> $account */
+    private function terminateSipAccount(array $account): void
+    {
+        $id = (int) $account['id'];
+        try {
+            $this->pdo->prepare('DELETE FROM sip_account_cli_restrictions WHERE sip_account_id = ?')->execute([$id]);
+        } catch (\Throwable) {
+        }
+        $this->pdo->prepare('DELETE FROM sip_accounts WHERE id = ? AND customer_id = ?')->execute([
+            $id,
+            (int) $account['customer_id'],
+        ]);
+        $prov = OpensipsProvisioner::fromConfig();
+        if ($prov->enabled()) {
+            try {
+                $prov->removeSubscriber((string) $account['username'], (string) $account['domain']);
+                $prov->removeSipPeerProfile((string) $account['username']);
+                $prov->reloadAddresses();
+            } catch (\Throwable $e) {
+                App::session()->flash('warning', 'DID connection removed locally, but OpenSIPS cleanup failed: ' . mb_substr($e->getMessage(), 0, 180));
+            }
+        }
+        try {
+            (new SipPeerFirewallService())->remove((string) $account['username']);
+        } catch (\Throwable) {
+        }
     }
 
     private function refreshAllowCalls(int $customerId): void
