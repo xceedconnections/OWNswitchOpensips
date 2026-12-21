@@ -202,6 +202,7 @@ $router->group('', ['auth', 'tenant', 'features', 'csrf'], function (Router $r) 
     $r->post('/dids/bulk-update', [$didAdmin, 'bulkUpdate'], [$role(Menu::DID_STAFF)]);
     $r->post('/dids/bulk-delete', [$didAdmin, 'bulkDestroy'], [$role(Menu::DID_STAFF)]);
     $r->get('/buy-numbers', [$didShop, 'countries'], [$DID_SHOP]);
+    $r->get('/buy-numbers/confirm/{id}', [$didShop, 'confirm'], [$role(Menu::CUSTOMER)]);
     $r->get('/buy-numbers/{id}', [$didShop, 'numbers'], [$DID_SHOP]);
     $r->post('/buy-numbers/buy', [$didShop, 'buy'], [$role(Menu::CUSTOMER)]);
     $r->get('/did-connections', [$didShop, 'connections'], [$DID_CONNECT]);

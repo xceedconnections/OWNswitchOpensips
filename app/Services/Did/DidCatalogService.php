@@ -104,6 +104,7 @@ final class DidCatalogService
         if ($currency === '') {
             $currency = 'USD';
         }
+        $attrs = $this->shopAttrs($input);
         $numbers = $this->parseNumbers((string) ($input['numbers'] ?? ''));
         if ($numbers === []) {
             throw new \DomainException('Paste at least one DID number.');
@@ -113,9 +114,9 @@ final class DidCatalogService
         $errors = [];
         $exists = $this->pdo->prepare('SELECT id FROM dids WHERE number_norm = ? LIMIT 1');
         $ins = $this->pdo->prepare(
-            'INSERT INTO dids (did_provider_id, number_e164, number_norm, country, country_id, status,
+            'INSERT INTO dids (did_provider_id, number_e164, number_norm, country, country_id, number_type, capability, kyc_required, status,
                 setup_fee, monthly_fee, per_minute, buy_setup, buy_monthly, buy_per_minute, currency, notes)
-             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)'
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)'
         );
         foreach ($numbers as $num) {
             $exists->execute([$num['norm']]);
@@ -130,6 +131,9 @@ final class DidCatalogService
                     $num['norm'],
                     $country['name'],
                     $country['id'],
+                    $attrs['number_type'],
+                    $attrs['capability'],
+                    $attrs['kyc_required'],
                     'available',
                     $prices['setup_fee'],
                     $prices['monthly_fee'],
@@ -180,6 +184,26 @@ final class DidCatalogService
             RatingService::assertDecimal($val, $field);
             $sets[] = $field . ' = ?';
             $args[] = $val;
+        }
+        if (array_key_exists('number_type', $input) && trim((string) $input['number_type']) !== '') {
+            $type = strtolower(trim((string) $input['number_type']));
+            if (!in_array($type, ['local', 'tollfree'], true)) {
+                throw new \DomainException('Type must be Local / DID or Toll-free.');
+            }
+            $sets[] = 'number_type = ?';
+            $args[] = $type;
+        }
+        if (array_key_exists('capability', $input) && trim((string) $input['capability']) !== '') {
+            $cap = strtolower(trim((string) $input['capability']));
+            if (!in_array($cap, ['calls', 'texts', 'both'], true)) {
+                throw new \DomainException('Choose calls only, texting only, or calls and texting.');
+            }
+            $sets[] = 'capability = ?';
+            $args[] = $cap;
+        }
+        if (array_key_exists('kyc_required', $input) && (string) $input['kyc_required'] !== '') {
+            $sets[] = 'kyc_required = ?';
+            $args[] = ((string) $input['kyc_required'] === '1') ? 1 : 0;
         }
         $status = trim((string) ($input['status'] ?? ''));
         if ($status !== '') {
@@ -267,22 +291,43 @@ final class DidCatalogService
     }
 
     /** @return list<array<string,mixed>> */
-    public function shopNumbers(int $countryId, string $q): array
+    public function shopNumbers(int $countryId, string $q, bool $textOnly = false): array
     {
-        $sql = "SELECT id, number_e164, country, setup_fee, monthly_fee, per_minute, currency
+        $sql = "SELECT id, number_e164, country, number_type, capability, kyc_required, setup_fee, monthly_fee, per_minute, currency
                 FROM dids
                 WHERE country_id = ? AND status = 'available'";
         $args = [$countryId];
         if ($q !== '') {
-            $sql .= ' AND (number_e164 LIKE ? OR number_norm LIKE ?)';
-            $like = '%' . preg_replace('/\D+/', '', $q) . '%';
-            $args[] = $like;
-            $args[] = $like;
+            $digits = preg_replace('/\D+/', '', $q) ?? '';
+            if ($digits !== '') {
+                $sql .= ' AND (number_e164 LIKE ? OR number_norm LIKE ? OR country LIKE ?)';
+                $like = '%' . $digits . '%';
+                $args[] = $like;
+                $args[] = $like;
+                $args[] = '%' . $q . '%';
+            } else {
+                $sql .= ' AND country LIKE ?';
+                $args[] = '%' . $q . '%';
+            }
+        }
+        if ($textOnly) {
+            $sql .= " AND capability IN ('texts','both')";
         }
         $sql .= ' ORDER BY number_norm LIMIT 500';
         $st = $this->pdo->prepare($sql);
         $st->execute($args);
         return $st->fetchAll(PDO::FETCH_ASSOC) ?: [];
+    }
+
+    public function shopDid(int $id): ?array
+    {
+        $st = $this->pdo->prepare(
+            "SELECT id, number_e164, country, country_id, number_type, capability, kyc_required, setup_fee, monthly_fee, per_minute, currency, status
+             FROM dids WHERE id = ? LIMIT 1"
+        );
+        $st->execute([$id]);
+        $row = $st->fetch(PDO::FETCH_ASSOC);
+        return $row === false ? null : $row;
     }
 
     public function countryById(int $id): ?array
@@ -294,7 +339,8 @@ final class DidCatalogService
     }
 
     /**
-     * Buy one available DID for a customer. Charges sell setup + first month from the wallet.
+     * Buy one available DID for a customer. Charges only the sell setup fee now.
+     * Monthly rent is scheduled on the assignment and is not taken at purchase.
      *
      * @return array{assignment_id:int,number:string,charged:string}
      */
@@ -314,7 +360,7 @@ final class DidCatalogService
             if (!$did || (string) $did['status'] !== 'available') {
                 throw new \DomainException('That number is no longer available.');
             }
-            $charge = bcadd((string) $did['setup_fee'], (string) $did['monthly_fee'], 6);
+            $charge = (string) $did['setup_fee'];
             $ledger = new LedgerService($this->pdo);
             $available = $ledger->availableCredit(
                 $customerId,
@@ -347,7 +393,7 @@ final class DidCatalogService
                     'amount' => RatingService::round(bcmul($charge, '-1', 6), 6),
                     'currency' => (string) ($did['currency'] ?: $cust['currency']),
                     'idempotency_key' => 'did-buy:' . $assignmentId,
-                    'description' => 'DID purchase ' . $did['number_e164'],
+                    'description' => 'DID setup ' . $did['number_e164'],
                     'created_by' => $actorId,
                 ]);
             }
@@ -363,6 +409,80 @@ final class DidCatalogService
             }
             throw $e;
         }
+    }
+
+    /**
+     * Charge monthly DID rent when next_billing_at is today or earlier.
+     * A number with too little balance stays due and is retried on the next run.
+     *
+     * @return array{charged:int,skipped:int}
+     */
+    public function chargeDueMonthly(): array
+    {
+        $today = gmdate('Y-m-d');
+        $rows = $this->pdo->query(
+            "SELECT a.id, a.customer_id, a.next_billing_at, d.number_e164, d.monthly_fee, d.currency,
+                    c.reseller_id, c.billing_mode, c.credit_limit, c.status AS customer_status, c.currency AS customer_currency
+             FROM did_assignments a
+             JOIN dids d ON d.id = a.did_id
+             JOIN customers c ON c.id = a.customer_id
+             WHERE a.status = 'active' AND a.next_billing_at IS NOT NULL AND a.next_billing_at <= " . $this->pdo->quote($today) . "
+             ORDER BY a.id
+             LIMIT 500"
+        )->fetchAll(PDO::FETCH_ASSOC) ?: [];
+        $charged = 0;
+        $skipped = 0;
+        $ledger = new LedgerService($this->pdo);
+        foreach ($rows as $row) {
+            $due = (string) $row['next_billing_at'];
+            $fee = (string) $row['monthly_fee'];
+            if ((string) $row['customer_status'] !== 'active') {
+                $skipped++;
+                continue;
+            }
+            $this->pdo->beginTransaction();
+            try {
+                $lock = $this->pdo->prepare('SELECT id, next_billing_at, status FROM did_assignments WHERE id = ? FOR UPDATE');
+                $lock->execute([(int) $row['id']]);
+                $current = $lock->fetch(PDO::FETCH_ASSOC);
+                if (!$current || (string) $current['status'] !== 'active' || (string) $current['next_billing_at'] !== $due) {
+                    $this->pdo->rollBack();
+                    continue;
+                }
+                if (bccomp($fee, '0', 6) > 0) {
+                    $available = $ledger->availableCredit(
+                        (int) $row['customer_id'],
+                        (string) $row['billing_mode'],
+                        (string) $row['credit_limit']
+                    );
+                    if (bccomp($available, $fee, 6) < 0) {
+                        $this->pdo->rollBack();
+                        $skipped++;
+                        continue;
+                    }
+                    $ledger->post([
+                        'customer_id' => (int) $row['customer_id'],
+                        'reseller_id' => $row['reseller_id'] !== null ? (int) $row['reseller_id'] : null,
+                        'entry_type' => 'adjustment',
+                        'amount' => RatingService::round(bcmul($fee, '-1', 6), 6),
+                        'currency' => (string) ($row['currency'] ?: $row['customer_currency'] ?: 'USD'),
+                        'idempotency_key' => 'did-month:' . (int) $row['id'] . ':' . $due,
+                        'description' => 'DID monthly ' . $row['number_e164'],
+                    ]);
+                }
+                $next = gmdate('Y-m-d', strtotime($due . ' +1 month'));
+                $this->pdo->prepare('UPDATE did_assignments SET next_billing_at = ? WHERE id = ?')
+                    ->execute([$next, (int) $row['id']]);
+                $this->pdo->commit();
+                $charged++;
+            } catch (\Throwable $e) {
+                if ($this->pdo->inTransaction()) {
+                    $this->pdo->rollBack();
+                }
+                $skipped++;
+            }
+        }
+        return ['charged' => $charged, 'skipped' => $skipped];
     }
 
     /**
@@ -389,7 +509,7 @@ final class DidCatalogService
         $mode = (string) ($input['mode'] ?? '');
         $customerId = (int) $row['customer_id'];
         $plain = null;
-        if ($mode === 'existing') {
+        if ($mode === 'existing' || $mode === 'existing_ip') {
             $sipId = (int) ($input['sip_account_id'] ?? 0);
             $sip = $this->sipForCustomer($sipId, $customerId);
             if ($sip === null) {
@@ -402,14 +522,15 @@ final class DidCatalogService
         } else {
             throw new \DomainException('Choose IP redirect or SIP registration.');
         }
+        $isIp = $mode === 'ip' || strtolower((string) ($sip['connection_mode'] ?? '')) === 'ip';
         $this->pdo->prepare(
             "UPDATE did_assignments
              SET sip_account_id = ?, dest_type = ?, destination = ?, status = 'active'
              WHERE id = ?"
         )->execute([
             (int) $sip['id'],
-            $mode === 'ip' ? 'ip' : 'sip_user',
-            (string) $sip['username'],
+            $isIp ? 'ip' : 'sip_user',
+            $isIp ? (string) ($sip['sip_host'] ?? $sip['username']) : (string) $sip['username'],
             $assignmentId,
         ]);
         $this->pushAlias((string) $row['number_norm'], (string) $sip['username'], (string) $sip['domain']);
@@ -444,20 +565,45 @@ final class DidCatalogService
         return $st->fetchAll(PDO::FETCH_ASSOC) ?: [];
     }
 
-    /** @return list<array{id:int,username:string}> */
+    /** @return list<array{id:int,username:string,mode:string,host:string,port:string}> */
     public function sipChoices(int $customerId): array
     {
         $st = $this->pdo->prepare(
-            "SELECT id, username FROM sip_accounts
+            "SELECT id, username, connection_mode, sip_host, sip_port FROM sip_accounts
              WHERE customer_id = ? AND status = 'active' AND COALESCE(is_admin_sip, 0) = 0
              ORDER BY username LIMIT 500"
         );
         $st->execute([$customerId]);
         $out = [];
         foreach ($st->fetchAll(PDO::FETCH_ASSOC) ?: [] as $row) {
-            $out[] = ['id' => (int) $row['id'], 'username' => (string) $row['username']];
+            $mode = strtolower((string) ($row['connection_mode'] ?? 'dynamic')) === 'ip' ? 'ip' : 'register';
+            $out[] = [
+                'id' => (int) $row['id'],
+                'username' => (string) $row['username'],
+                'mode' => $mode,
+                'host' => (string) ($row['sip_host'] ?? ''),
+                'port' => (string) ($row['sip_port'] ?? '5060'),
+            ];
         }
         return $out;
+    }
+
+    /** @param array<string,mixed> $input @return array{number_type:string,capability:string,kyc_required:int} */
+    private function shopAttrs(array $input): array
+    {
+        $type = strtolower(trim((string) ($input['number_type'] ?? 'local')));
+        if (!in_array($type, ['local', 'tollfree'], true)) {
+            throw new \DomainException('Type must be Local / DID or Toll-free.');
+        }
+        $cap = strtolower(trim((string) ($input['capability'] ?? 'calls')));
+        if (!in_array($cap, ['calls', 'texts', 'both'], true)) {
+            throw new \DomainException('Choose calls only, texting only, or calls and texting.');
+        }
+        return [
+            'number_type' => $type,
+            'capability' => $cap,
+            'kyc_required' => ((string) ($input['kyc_required'] ?? '0') === '1') ? 1 : 0,
+        ];
     }
 
     /** @return array<string,string> */

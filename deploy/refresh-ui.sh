@@ -225,6 +225,15 @@ cat >/etc/cron.d/ownswitch-sip-firewall <<'EOF'
 EOF
 chmod 0644 /etc/cron.d/ownswitch-sip-firewall
 
+# DID monthly rent. Setup is charged at purchase; this takes the monthly fee on next_billing_at.
+cat >/etc/cron.d/ownswitch-did-monthly <<'EOF'
+# Charge due DID monthly rent from the customer balance.
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+15 2 * * * ownswitch env OWNSWITCH_ENV_FILE=/etc/ownswitch/ownswitch.env /usr/bin/php /opt/ownswitch/current/bin/did_monthly.php >>/var/log/ownswitch/did-monthly.log 2>&1
+EOF
+chmod 0644 /etc/cron.d/ownswitch-did-monthly
+
 # Magnus-style CDR report summaries — interval from System Tools → Cron (default 5 min).
 # Prefer helper so a previously saved INTERVAL_MIN is preserved across Update.
 if [[ -x /usr/local/sbin/ownswitch-system-tools ]]; then

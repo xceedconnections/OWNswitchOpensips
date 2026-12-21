@@ -140,30 +140,6 @@ if ($lastCdrAt) {
     <div class="alert alert-danger">Your login is not linked to a customer account. Contact support.</div>
 <?php else: ?>
 
-<?php $didCountries = is_array($didCountries ?? null) ? $didCountries : []; ?>
-<?php if ($didCountries !== []): ?>
-<section class="os-did-dash">
-    <div class="os-page-head">
-        <div>
-            <h2 class="h5 mb-1">Buy a number</h2>
-            <p class="os-page-sub mb-0">Countries with numbers available now.</p>
-        </div>
-        <a class="btn btn-outline-primary btn-sm" href="<?= e(url('/buy-numbers')) ?>">See all countries</a>
-    </div>
-    <div class="os-did-dash-grid">
-        <?php foreach (array_slice($didCountries, 0, 8) as $c): ?>
-            <a class="os-did-country-card" href="<?= e(url('/buy-numbers/' . (int) $c['id'])) ?>">
-                <div class="os-did-country-top">
-                    <strong><?= e((string) $c['name']) ?></strong>
-                    <?php if (!empty($c['dial_code'])): ?><span>+<?= e((string) $c['dial_code']) ?></span><?php endif; ?>
-                </div>
-                <div class="os-did-country-price">From <?= e(fmt_money((string) $c['from_monthly'], 2)) ?> USD a month</div>
-            </a>
-        <?php endforeach; ?>
-    </div>
-</section>
-<?php endif; ?>
-
 <div class="mc-head">
     <div class="mc-head-left">
         <h1 class="mc-title"><?= e($name) ?> <span class="mc-title-sep">/</span> MISSION CONTROL</h1>

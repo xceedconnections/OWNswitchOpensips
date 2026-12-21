@@ -46,14 +46,50 @@
 
     var modeInputs = document.querySelectorAll('[data-did-mode]');
     var syncMode = function () {
-        var mode = 'ip';
+        var mode = 'register';
         modeInputs.forEach(function (el) {
             if (el.checked) { mode = el.value; }
         });
         document.querySelectorAll('[data-did-panel]').forEach(function (panel) {
-            panel.hidden = panel.getAttribute('data-did-panel') !== mode;
+            var on = panel.getAttribute('data-did-panel') === mode;
+            panel.hidden = !on;
+            panel.querySelectorAll('input, select').forEach(function (field) {
+                field.disabled = !on;
+            });
         });
     };
     modeInputs.forEach(function (el) { el.addEventListener('change', syncMode); });
     if (modeInputs.length) { syncMode(); }
+
+    var textOnly = document.querySelector('.os-did-text-only input');
+    if (textOnly) {
+        textOnly.addEventListener('change', function () {
+            textOnly.form.submit();
+        });
+    }
+
+    var table = document.querySelector('[data-did-shop-table]');
+    var toggles = document.querySelectorAll('[data-did-col-toggle]');
+    if (table && toggles.length) {
+        var key = 'osDidShopCols';
+        var saved = {};
+        try { saved = JSON.parse(localStorage.getItem(key) || '{}') || {}; } catch (e) { saved = {}; }
+        var apply = function () {
+            toggles.forEach(function (box) {
+                var col = box.getAttribute('data-did-col-toggle');
+                var on = box.checked;
+                table.querySelectorAll('[data-did-col="' + col + '"]').forEach(function (cell) {
+                    cell.hidden = !on;
+                });
+                saved[col] = on;
+            });
+            try { localStorage.setItem(key, JSON.stringify(saved)); } catch (e) {}
+        };
+        toggles.forEach(function (box) {
+            var col = box.getAttribute('data-did-col-toggle');
+            if (saved[col] === false) { box.checked = false; }
+            box.addEventListener('change', apply);
+        });
+        apply();
+    }
 })();

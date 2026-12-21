@@ -186,6 +186,19 @@ final class DidController extends CrudController
                 ['name' => 'did_provider_id', 'label' => 'DID Provider', 'type' => 'select', 'options' => $provs, 'list' => true],
                 ['name' => 'number_e164', 'label' => 'Number', 'required' => true, 'max' => 32, 'list' => true, 'help' => 'E.164 or digits (e.g. 442071234567)'],
                 ['name' => 'country', 'label' => 'Country', 'max' => 64, 'list' => true, 'help' => 'Type a saved country, or enter a new one to create the country.'],
+                ['name' => 'number_type', 'label' => 'Type', 'type' => 'select', 'required' => true, 'default' => 'local', 'list' => true, 'options' => [
+                    'local' => 'Local / DID',
+                    'tollfree' => 'Toll-free',
+                ]],
+                ['name' => 'capability', 'label' => 'Calls / texting', 'type' => 'select', 'required' => true, 'default' => 'calls', 'list' => true, 'options' => [
+                    'calls' => 'Calls only',
+                    'texts' => 'Texting only',
+                    'both' => 'Calls and texting',
+                ]],
+                ['name' => 'kyc_required', 'label' => 'KYC', 'type' => 'select', 'required' => true, 'default' => '0', 'list' => true, 'options' => [
+                    '0' => 'Not required',
+                    '1' => 'Required',
+                ]],
                 ['name' => 'buy_setup', 'label' => 'Buy setup', 'type' => 'number', 'required' => true, 'default' => '0'],
                 ['name' => 'buy_monthly', 'label' => 'Buy monthly', 'type' => 'number', 'required' => true, 'default' => '0'],
                 ['name' => 'buy_per_minute', 'label' => 'Buy per minute', 'type' => 'number', 'required' => true, 'default' => '0'],
@@ -247,6 +260,14 @@ final class DidController extends CrudController
                 }
                 RatingService::assertDecimal((string) $data[$k], $k);
             }
+            $type = strtolower(trim((string) ($data['number_type'] ?? 'local')));
+            $cap = strtolower(trim((string) ($data['capability'] ?? 'calls')));
+            if (!in_array($type, ['local', 'tollfree'], true) || !in_array($cap, ['calls', 'texts', 'both'], true)) {
+                throw new \DomainException('Choose a valid DID type and calling option.');
+            }
+            $data['number_type'] = $type;
+            $data['capability'] = $cap;
+            $data['kyc_required'] = ((string) ($data['kyc_required'] ?? '0') === '1') ? 1 : 0;
             $countryName = trim((string) ($data['country'] ?? ''));
             if ($countryName !== '') {
                 $country = (new DidCatalogService($this->db()))->rememberCountry($countryName);

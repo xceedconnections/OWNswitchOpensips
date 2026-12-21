@@ -47,6 +47,28 @@ $money = static function (mixed $v, int $scale = 4): string {
             <label class="form-label" for="did_currency">Currency</label>
             <input class="form-control" id="did_currency" name="currency" value="USD" maxlength="3">
         </div>
+        <div class="col-md-3">
+            <label class="form-label" for="did_type">Type</label>
+            <select class="form-select" id="did_type" name="number_type" required>
+                <option value="local">Local / DID</option>
+                <option value="tollfree">Toll-free</option>
+            </select>
+        </div>
+        <div class="col-md-3">
+            <label class="form-label" for="did_cap">Calls / texting</label>
+            <select class="form-select" id="did_cap" name="capability" required>
+                <option value="calls">Calls only</option>
+                <option value="both">Calls and texting</option>
+                <option value="texts">Texting only</option>
+            </select>
+        </div>
+        <div class="col-md-3">
+            <label class="form-label" for="did_kyc">KYC</label>
+            <select class="form-select" id="did_kyc" name="kyc_required" required>
+                <option value="0">Not required</option>
+                <option value="1">Required</option>
+            </select>
+        </div>
         <div class="col-md-2"><label class="form-label" for="buy_setup">Buy setup</label><input class="form-control" id="buy_setup" name="buy_setup" value="0" inputmode="decimal"></div>
         <div class="col-md-2"><label class="form-label" for="buy_monthly">Buy monthly</label><input class="form-control" id="buy_monthly" name="buy_monthly" value="0" inputmode="decimal"></div>
         <div class="col-md-2"><label class="form-label" for="buy_minute">Buy per minute</label><input class="form-control" id="buy_minute" name="buy_per_minute" value="0" inputmode="decimal"></div>
@@ -91,6 +113,22 @@ $money = static function (mixed $v, int $scale = 4): string {
         <input class="form-control" name="setup_fee" placeholder="Sell setup" inputmode="decimal">
         <input class="form-control" name="buy_per_minute" placeholder="Buy / min" inputmode="decimal">
         <input class="form-control" name="per_minute" placeholder="Sell / min" inputmode="decimal">
+        <select class="form-select" name="number_type">
+            <option value="">Type</option>
+            <option value="local">Local / DID</option>
+            <option value="tollfree">Toll-free</option>
+        </select>
+        <select class="form-select" name="capability">
+            <option value="">Calls / texting</option>
+            <option value="calls">Calls only</option>
+            <option value="both">Calls and texting</option>
+            <option value="texts">Texting only</option>
+        </select>
+        <select class="form-select" name="kyc_required">
+            <option value="">KYC</option>
+            <option value="0">Not required</option>
+            <option value="1">Required</option>
+        </select>
         <select class="form-select" name="status">
             <option value="">Status</option>
             <option value="available">Available</option>
@@ -113,6 +151,9 @@ $money = static function (mixed $v, int $scale = 4): string {
                         <?php if ($canWrite): ?><th><input type="checkbox" data-did-check-all aria-label="Select all"></th><?php endif; ?>
                         <th>Number</th>
                         <th>Country</th>
+                        <th>Type</th>
+                        <th>Calls / texting</th>
+                        <th>KYC</th>
                         <th>Provider</th>
                         <th>Buy setup</th>
                         <th>Buy monthly</th>
@@ -132,6 +173,12 @@ $money = static function (mixed $v, int $scale = 4): string {
                         <?php endif; ?>
                         <td class="os-mono"><?= e((string) $row['number_e164']) ?></td>
                         <td><?= e((string) ($row['country'] ?: '—')) ?></td>
+                        <td><?= ((string) ($row['number_type'] ?? 'local')) === 'tollfree' ? 'Toll-free' : 'Local / DID' ?></td>
+                        <td><?php
+                            $cap = (string) ($row['capability'] ?? 'calls');
+                            echo e($cap === 'both' ? 'Calls and texting' : ($cap === 'texts' ? 'Texting only' : 'Calls only'));
+                        ?></td>
+                        <td><?= ((int) ($row['kyc_required'] ?? 0) === 1) ? 'Required' : 'Not required' ?></td>
                         <td><?= e((string) ($row['provider_name'] ?: '—')) ?></td>
                         <td><?= e($money($row['buy_setup'] ?? 0)) ?></td>
                         <td><?= e($money($row['buy_monthly'] ?? 0)) ?></td>

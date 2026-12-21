@@ -6,7 +6,7 @@
 ?>
 <div class="os-page-head">
     <div>
-        <h1 class="os-page-title">Buy Number</h1>
+        <h1 class="os-page-title">Buy Numbers</h1>
         <p class="os-page-sub">Pick a country to see its numbers and prices.</p>
     </div>
     <?php if ($balance !== null): ?>

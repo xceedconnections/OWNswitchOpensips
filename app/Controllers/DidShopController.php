@@ -34,7 +34,7 @@ final class DidShopController extends BaseController
             $balance = (new LedgerService($this->db()))->balance((int) $scope->customerId);
         }
         return $this->view('dids/shop', [
-            'title' => 'Buy Number',
+            'title' => 'Buy Numbers',
             'countries' => $countries,
             'q' => $q,
             'balance' => $balance,
@@ -50,18 +50,61 @@ final class DidShopController extends BaseController
             return $this->notFound();
         }
         $q = is_string($r->query('q')) ? trim((string) $r->query('q')) : '';
+        $textOnly = (string) $r->query('text', '') === '1';
         $scope = $this->scope($r);
         $balance = null;
         if ($scope->isCustomerRole() && $scope->customerId) {
             $balance = (new LedgerService($this->db()))->balance((int) $scope->customerId);
         }
+        $numbers = $svc->shopNumbers((int) $country['id'], $q, $textOnly);
+        $all = $svc->shopNumbers((int) $country['id'], '', false);
+        $textCount = 0;
+        foreach ($all as $row) {
+            if (in_array((string) ($row['capability'] ?? ''), ['texts', 'both'], true)) {
+                $textCount++;
+            }
+        }
         return $this->view('dids/shop_numbers', [
             'title' => (string) $country['name'] . ' numbers',
             'country' => $country,
-            'numbers' => $svc->shopNumbers((int) $country['id'], $q),
+            'numbers' => $numbers,
             'q' => $q,
+            'textOnly' => $textOnly,
+            'availableCount' => count($all),
+            'textCount' => $textCount,
             'balance' => $balance,
             'canBuy' => $scope->isCustomerRole(),
+            'pageScripts' => ['js/dids.js'],
+        ]);
+    }
+
+    public function confirm(Request $r, array $p = []): Response
+    {
+        $scope = $this->scope($r);
+        if (!$scope->isCustomerRole() || !$scope->customerId) {
+            return $this->forbidden();
+        }
+        $did = (new DidCatalogService($this->db()))->shopDid((int) ($p['id'] ?? 0));
+        if ($did === null || (string) $did['status'] !== 'available') {
+            return $this->redirect($r, '/buy-numbers', 'That number is no longer available.', 'danger');
+        }
+        $ledger = new LedgerService($this->db());
+        $balance = $ledger->balance((int) $scope->customerId);
+        $cust = $this->db()->prepare('SELECT billing_mode, credit_limit FROM customers WHERE id = ? LIMIT 1');
+        $cust->execute([(int) $scope->customerId]);
+        $row = $cust->fetch() ?: [];
+        $available = $ledger->availableCredit(
+            (int) $scope->customerId,
+            (string) ($row['billing_mode'] ?? 'prepaid'),
+            (string) ($row['credit_limit'] ?? '0')
+        );
+        $setup = (string) $did['setup_fee'];
+        return $this->view('dids/buy_confirm', [
+            'title' => 'Buy number',
+            'did' => $did,
+            'balance' => $balance,
+            'canPay' => bccomp($available, $setup, 6) >= 0 || bccomp($setup, '0', 6) <= 0,
+            'nextBill' => gmdate('M j, Y', strtotime('+1 month')),
         ]);
     }
 
@@ -79,15 +122,17 @@ final class DidShopController extends BaseController
                 (int) ($this->user($r)['id'] ?? 0)
             );
         } catch (\DomainException $e) {
-            return $this->redirect($r, '/buy-numbers', $e->getMessage(), 'danger');
+            $back = $didId > 0 ? '/buy-numbers/confirm/' . $didId : '/buy-numbers';
+            return $this->redirect($r, $back, $e->getMessage(), 'danger');
         } catch (\Throwable $e) {
-            return $this->redirect($r, '/buy-numbers', 'Could not buy that number.', 'danger');
+            $back = $didId > 0 ? '/buy-numbers/confirm/' . $didId : '/buy-numbers';
+            return $this->redirect($r, $back, 'Could not buy that number.', 'danger');
         }
         $this->audit($r, 'did_purchase', 'dids', $didId, null, $bought);
         return $this->redirect(
             $r,
             '/did-connections?setup=' . $bought['assignment_id'],
-            'Number ' . $bought['number'] . ' purchased. Choose IP redirect or SIP registration.'
+            'Number ' . $bought['number'] . ' purchased. Choose where incoming calls should go.'
         );
     }
 
@@ -133,7 +178,9 @@ final class DidShopController extends BaseController
                 'port' => (string) ($r->post['port'] ?? '5060'),
                 'username' => (string) ($r->post['username'] ?? ''),
                 'password' => (string) ($r->post['password'] ?? ''),
-                'sip_account_id' => (int) ($r->post['sip_account_id'] ?? 0),
+                'sip_account_id' => ((string) ($r->post['mode'] ?? '')) === 'existing_ip'
+                    ? (int) ($r->post['sip_ip_id'] ?? 0)
+                    : (int) ($r->post['sip_account_id'] ?? 0),
             ]);
         } catch (\DomainException $e) {
             return $this->redirect($r, '/did-connections?setup=' . $assignmentId, $e->getMessage(), 'danger');
