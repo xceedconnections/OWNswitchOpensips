@@ -98,13 +98,20 @@ final class DidShopController extends BaseController
             (string) ($row['billing_mode'] ?? 'prepaid'),
             (string) ($row['credit_limit'] ?? '0')
         );
-        $setup = (string) $did['setup_fee'];
+        $svc = new DidCatalogService($this->db());
+        $days = $svc->retentionDays($did['retention_days'] ?? 30);
+        $rent = $svc->retentionRent((string) $did['monthly_fee'], $days);
+        $total = $svc->purchaseTotal($did);
+        $boughtAt = gmdate('Y-m-d H:i:s');
         return $this->view('dids/buy_confirm', [
             'title' => 'Buy number',
             'did' => $did,
             'balance' => $balance,
-            'canPay' => bccomp($available, $setup, 6) >= 0 || bccomp($setup, '0', 6) <= 0,
-            'nextBill' => gmdate('M j, Y', strtotime('+1 month')),
+            'canPay' => bccomp($available, $total, 6) >= 0 || bccomp($total, '0', 6) <= 0,
+            'retentionDays' => $days,
+            'rent' => $rent,
+            'total' => $total,
+            'expiresAt' => gmdate('Y-m-d H:i:s', strtotime($boughtAt . ' +' . $days . ' days')),
         ]);
     }
 

@@ -22,6 +22,16 @@ final class DidController extends CrudController
 {
     public function index(Request $r, array $p = []): Response
     {
+        if ($this->kind === 'assignments') {
+            $scope = $this->scope($r);
+            $customerId = $scope->isCustomerRole() ? (int) $scope->customerId : null;
+            return $this->view('dids/assignments', [
+                'title' => $scope->isCustomerRole() ? 'My DIDs' : 'DID Assignments',
+                'rows' => (new DidCatalogService($this->db()))->assignmentList($customerId),
+                'isCustomer' => $scope->isCustomerRole(),
+                'canRenew' => $scope->isCustomerRole() || $this->canWrite($r),
+            ]);
+        }
         if ($this->kind !== 'dids') {
             return parent::index($r, $p);
         }
@@ -41,6 +51,32 @@ final class DidController extends CrudController
             'canWrite' => $this->canWrite($r),
             'pageScripts' => ['js/dids.js'],
         ]);
+    }
+
+    public function renew(Request $r, array $p = []): Response
+    {
+        if ($this->kind !== 'assignments') {
+            return $this->forbidden();
+        }
+        $scope = $this->scope($r);
+        $customerScope = $scope->isCustomerRole() ? (int) $scope->customerId : null;
+        if ($customerScope === null && !$this->canWrite($r)) {
+            return $this->forbidden();
+        }
+        $id = (int) ($p['id'] ?? 0);
+        try {
+            $done = (new DidCatalogService($this->db()))->renew($id, $customerScope, (int) ($this->user($r)['id'] ?? 0));
+        } catch (\DomainException $e) {
+            return $this->redirect($r, '/did-assignments', $e->getMessage(), 'danger');
+        } catch (\Throwable) {
+            return $this->redirect($r, '/did-assignments', 'Could not renew this DID.', 'danger');
+        }
+        $this->audit($r, 'did_renew', 'did_assignments', $id, null, $done);
+        return $this->redirect(
+            $r,
+            '/did-assignments',
+            'DID ' . $done['number'] . ' renewed. New expiry ' . fmt_local($done['expires_at']) . '.'
+        );
     }
 
     public function create(Request $r, array $p = []): Response
@@ -199,6 +235,7 @@ final class DidController extends CrudController
                     '0' => 'Not required',
                     '1' => 'Required',
                 ]],
+                ['name' => 'retention_days', 'label' => 'DID retention (days)', 'type' => 'number', 'required' => true, 'default' => '30', 'list' => true, 'help' => '90 days charges 3 months of rent. Setup is charged once.'],
                 ['name' => 'buy_setup', 'label' => 'Buy setup', 'type' => 'number', 'required' => true, 'default' => '0'],
                 ['name' => 'buy_monthly', 'label' => 'Buy monthly', 'type' => 'number', 'required' => true, 'default' => '0'],
                 ['name' => 'buy_per_minute', 'label' => 'Buy per minute', 'type' => 'number', 'required' => true, 'default' => '0'],
@@ -230,7 +267,8 @@ final class DidController extends CrudController
             ['name' => 'customer_id', 'label' => 'User', 'type' => 'select', 'required' => true, 'options' => $customers, 'list' => true],
             ['name' => 'sip_account_id', 'label' => 'Route to SIP user', 'type' => 'select', 'required' => true, 'options' => $sips, 'list' => true, 'help' => 'Inbound INVITE bridges to this registered OpenSIPS user'],
             ['name' => 'dest_type', 'label' => 'Call flow', 'type' => 'select', 'required' => true, 'default' => 'sip_user', 'options' => [
-                'sip_user' => 'SIP User (registered endpoint)',
+                'sip_user' => 'SIP username',
+                'ip' => 'IP connection',
             ], 'list' => true],
             $status,
         ];
@@ -268,6 +306,7 @@ final class DidController extends CrudController
             $data['number_type'] = $type;
             $data['capability'] = $cap;
             $data['kyc_required'] = ((string) ($data['kyc_required'] ?? '0') === '1') ? 1 : 0;
+            $data['retention_days'] = (new DidCatalogService($this->db()))->retentionDays($data['retention_days'] ?? 30);
             $countryName = trim((string) ($data['country'] ?? ''));
             if ($countryName !== '') {
                 $country = (new DidCatalogService($this->db()))->rememberCountry($countryName);
@@ -281,17 +320,26 @@ final class DidController extends CrudController
         if ($this->kind === 'assignments') {
             $sipId = (int) ($data['sip_account_id'] ?? 0);
             $custId = (int) ($data['customer_id'] ?? 0);
-            $st = $this->db()->prepare('SELECT id, username, customer_id FROM sip_accounts WHERE id = ?');
+            $st = $this->db()->prepare('SELECT id, username, customer_id, connection_mode, sip_host FROM sip_accounts WHERE id = ?');
             $st->execute([$sipId]);
             $sip = $st->fetch(\PDO::FETCH_ASSOC);
             if (!$sip || (int) $sip['customer_id'] !== $custId) {
                 throw new \DomainException('SIP user must belong to the selected User.');
             }
-            $data['destination'] = (string) $sip['username'];
-            $data['dest_type'] = 'sip_user';
+            $isIp = strtolower((string) ($sip['connection_mode'] ?? '')) === 'ip';
+            $data['destination'] = $isIp ? (string) ($sip['sip_host'] ?: $sip['username']) : (string) $sip['username'];
+            $data['dest_type'] = $isIp ? 'ip' : 'sip_user';
             if ($existing === null) {
-                $data['assigned_at'] = gmdate('Y-m-d H:i:s');
-                $data['next_billing_at'] = gmdate('Y-m-d', strtotime('+1 month'));
+                $this->assertCanChargeAssignment((int) ($data['did_id'] ?? 0), $custId);
+                $boughtAt = gmdate('Y-m-d H:i:s');
+                $days = 30;
+                $dst = $this->db()->prepare('SELECT retention_days FROM dids WHERE id = ? LIMIT 1');
+                $dst->execute([(int) ($data['did_id'] ?? 0)]);
+                $days = (new DidCatalogService($this->db()))->retentionDays($dst->fetchColumn() ?: 30);
+                $expires = gmdate('Y-m-d H:i:s', strtotime($boughtAt . ' +' . $days . ' days'));
+                $data['assigned_at'] = $boughtAt;
+                $data['expires_at'] = $expires;
+                $data['next_billing_at'] = substr($expires, 0, 10);
             }
         }
         return $data;
@@ -308,7 +356,7 @@ final class DidController extends CrudController
                 }
                 $this->pushAlias((int) $row['did_id']);
             }
-            return 'DID assigned. Inbound to this number rings the SIP user.';
+            return 'DID assigned. Inbound calls follow the selected connection.';
         }
         if ($this->kind === 'dids' && $existing !== null) {
             // re-push alias if assigned
@@ -347,23 +395,65 @@ final class DidController extends CrudController
         if (!$d || !$c) {
             return;
         }
-        $fee = (string) $d['setup_fee'];
-        if (bccomp($fee, '0', 6) <= 0) {
+        $svc = new DidCatalogService($this->db());
+        $days = $svc->retentionDays($d['retention_days'] ?? 30);
+        $setup = (string) $d['setup_fee'];
+        $rent = $svc->retentionRent((string) $d['monthly_fee'], $days);
+        $ledger = new LedgerService($this->db());
+        $currency = (string) ($d['currency'] ?: $c['currency']);
+        $resellerId = $c['reseller_id'] !== null ? (int) $c['reseller_id'] : null;
+        try {
+            if (bccomp($setup, '0', 6) > 0) {
+                $ledger->post([
+                    'customer_id' => $customerId,
+                    'reseller_id' => $resellerId,
+                    'entry_type' => 'adjustment',
+                    'amount' => RatingService::round(bcmul($setup, '-1', 6), 6),
+                    'currency' => $currency,
+                    'idempotency_key' => 'did-setup:' . $didId . ':' . $customerId,
+                    'description' => 'DID setup fee ' . $d['number_e164'],
+                    'created_by' => $actorId,
+                ]);
+            }
+            if (bccomp($rent, '0', 6) > 0) {
+                $ledger->post([
+                    'customer_id' => $customerId,
+                    'reseller_id' => $resellerId,
+                    'entry_type' => 'adjustment',
+                    'amount' => RatingService::round(bcmul($rent, '-1', 6), 6),
+                    'currency' => $currency,
+                    'idempotency_key' => 'did-assign-rent:' . $didId . ':' . $customerId,
+                    'description' => 'DID rent ' . $days . ' days ' . $d['number_e164'],
+                    'created_by' => $actorId,
+                ]);
+            }
+        } catch (\Throwable $e) {
+            App::session()->flash('warning', 'DID assigned but the setup or rent charge failed: ' . $e->getMessage());
+        }
+    }
+
+    private function assertCanChargeAssignment(int $didId, int $customerId): void
+    {
+        $did = $this->db()->prepare('SELECT setup_fee, monthly_fee, retention_days FROM dids WHERE id = ? LIMIT 1');
+        $did->execute([$didId]);
+        $d = $did->fetch(\PDO::FETCH_ASSOC);
+        $cust = $this->db()->prepare('SELECT billing_mode, credit_limit, status FROM customers WHERE id = ? LIMIT 1');
+        $cust->execute([$customerId]);
+        $c = $cust->fetch(\PDO::FETCH_ASSOC);
+        if (!$d || !$c || (string) $c['status'] !== 'active') {
+            throw new \DomainException('This user cannot receive a DID.');
+        }
+        $total = (new DidCatalogService($this->db()))->purchaseTotal($d);
+        if (bccomp($total, '0', 6) <= 0) {
             return;
         }
-        try {
-            (new LedgerService($this->db()))->post([
-                'customer_id' => $customerId,
-                'reseller_id' => $c['reseller_id'] !== null ? (int) $c['reseller_id'] : null,
-                'entry_type' => 'adjustment',
-                'amount' => RatingService::round(bcmul($fee, '-1', 6), 6),
-                'currency' => (string) ($d['currency'] ?: $c['currency']),
-                'idempotency_key' => 'did-setup:' . $didId . ':' . $customerId,
-                'description' => 'DID setup fee ' . $d['number_e164'],
-                'created_by' => $actorId,
-            ]);
-        } catch (\Throwable $e) {
-            App::session()->flash('warning', 'DID assigned but setup fee ledger failed: ' . $e->getMessage());
+        $available = (new LedgerService($this->db()))->availableCredit(
+            $customerId,
+            (string) $c['billing_mode'],
+            (string) $c['credit_limit']
+        );
+        if (bccomp($available, $total, 6) < 0) {
+            throw new \DomainException('Not enough balance to assign this DID. Setup is charged once, plus rent for the retention days.');
         }
     }
 

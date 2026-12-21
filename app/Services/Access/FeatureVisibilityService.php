@@ -67,7 +67,7 @@ final class FeatureVisibilityService
             'menu.dids.buy_numbers' => ['Buy Numbers', 'admin', '/buy-numbers', 'DIDs'],
             'menu.dids.providers' => ['DID Providers', 'admin', '/did-providers', 'DIDs'],
             'menu.dids.dids' => ['DIDs', 'admin', '/dids', 'DIDs'],
-            'menu.dids.assignments' => ['My DIDs', 'admin', '/did-assignments', 'DIDs'],
+            'menu.dids.assignments' => ['DID Assignments', 'admin', '/did-assignments', 'DIDs'],
             'menu.billing.refills' => ['Refills', 'admin', '/billing/refill', 'Billing'],
             'menu.billing.payments' => ['Payments', 'admin', '/payments', 'Billing'],
             'menu.billing.vouchers' => ['Vouchers', 'admin', '/vouchers', 'Billing'],

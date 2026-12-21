@@ -75,6 +75,7 @@ $money = static function (mixed $v, int $scale = 4): string {
         <div class="col-md-2"><label class="form-label" for="sell_setup">Sell setup</label><input class="form-control" id="sell_setup" name="setup_fee" value="0" inputmode="decimal"></div>
         <div class="col-md-2"><label class="form-label" for="sell_monthly">Sell monthly</label><input class="form-control" id="sell_monthly" name="monthly_fee" value="0" inputmode="decimal"></div>
         <div class="col-md-2"><label class="form-label" for="sell_minute">Sell per minute</label><input class="form-control" id="sell_minute" name="per_minute" value="0" inputmode="decimal"></div>
+        <div class="col-md-2"><label class="form-label" for="did_retention">DID retention (days)</label><input class="form-control" id="did_retention" name="retention_days" value="30" inputmode="numeric" required></div>
         <div class="col-12">
             <label class="form-label" for="did_numbers">Numbers</label>
             <textarea class="form-control os-mono" id="did_numbers" name="numbers" rows="4" required placeholder="One number per line"></textarea>
@@ -113,6 +114,7 @@ $money = static function (mixed $v, int $scale = 4): string {
         <input class="form-control" name="setup_fee" placeholder="Sell setup" inputmode="decimal">
         <input class="form-control" name="buy_per_minute" placeholder="Buy / min" inputmode="decimal">
         <input class="form-control" name="per_minute" placeholder="Sell / min" inputmode="decimal">
+        <input class="form-control" name="retention_days" placeholder="Retention days" inputmode="numeric">
         <select class="form-select" name="number_type">
             <option value="">Type</option>
             <option value="local">Local / DID</option>
@@ -161,6 +163,7 @@ $money = static function (mixed $v, int $scale = 4): string {
                         <th>Sell setup</th>
                         <th>Sell monthly</th>
                         <th>Sell / min</th>
+                        <th>Retention</th>
                         <th>Status</th>
                         <th></th>
                     </tr>
@@ -186,6 +189,7 @@ $money = static function (mixed $v, int $scale = 4): string {
                         <td><?= e($money($row['setup_fee'] ?? 0)) ?></td>
                         <td><?= e($money($row['monthly_fee'] ?? 0)) ?></td>
                         <td><?= e($money($row['per_minute'] ?? 0, 6)) ?></td>
+                        <td><?= (int) ($row['retention_days'] ?? 30) ?> days</td>
                         <td><?= e((string) $row['status']) ?></td>
                         <td><a href="<?= e(url('/dids/' . (int) $row['id'] . '/edit')) ?>">Edit</a></td>
                     </tr>

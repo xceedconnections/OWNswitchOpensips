@@ -1,0 +1,75 @@
+<?php
+/**
+ * @var list<array<string,mixed>> $rows
+ * @var bool $isCustomer
+ * @var bool $canRenew
+ */
+?>
+<div class="os-page-head">
+    <div>
+        <h1 class="os-page-title"><?= $isCustomer ? 'My DIDs' : 'DID Assignments' ?></h1>
+        <p class="os-page-sub">Buying date, expiry, and where each number rings. Renewal opens 7 days before expiry and adds the retention days onto the current expiry.</p>
+    </div>
+</div>
+
+<div class="os-table-wrap os-list-card">
+    <?php if ($rows === []): ?>
+        <div class="os-empty"><div class="os-empty-title">No DIDs yet</div></div>
+    <?php else: ?>
+        <div class="table-responsive">
+            <table class="table table-sm align-middle mb-0">
+                <thead>
+                    <tr>
+                        <th>Number</th>
+                        <th>Country</th>
+                        <?php if (!$isCustomer): ?><th>User</th><?php endif; ?>
+                        <th>Connection</th>
+                        <th>Destination</th>
+                        <th>Bought</th>
+                        <th>Expires</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody>
+                <?php foreach ($rows as $row): ?>
+                    <?php
+                    $mode = (string) ($row['connection_mode'] ?? '');
+                    $label = 'Not connected';
+                    $dest = '—';
+                    if (!empty($row['sip_account_id'])) {
+                        if ($mode === 'ip' || (string) ($row['dest_type'] ?? '') === 'ip') {
+                            $label = 'IP connection';
+                            $host = (string) ($row['sip_host'] ?: $row['destination'] ?: '—');
+                            $dest = $host . ':' . (string) ($row['sip_port'] ?? '5060');
+                        } else {
+                            $label = 'SIP username';
+                            $dest = (string) ($row['username'] ?: $row['destination'] ?: '—');
+                        }
+                    }
+                    $expires = (string) ($row['expires_at'] ?? '');
+                    $expired = $expires !== '' && strtotime($expires . ' UTC') < time();
+                    $renewOpen = $canRenew && \Ownswitch\Services\Did\DidCatalogService::canRenew($expires !== '' ? $expires : null);
+                    ?>
+                    <tr>
+                        <td class="os-mono"><?= e((string) $row['number_e164']) ?></td>
+                        <td><?= e((string) ($row['country'] ?: '—')) ?></td>
+                        <?php if (!$isCustomer): ?><td><?= e((string) $row['customer_name']) ?></td><?php endif; ?>
+                        <td><?= e($label) ?></td>
+                        <td class="os-mono"><?= e($dest) ?></td>
+                        <td class="os-mono"><?= !empty($row['assigned_at']) ? e(fmt_local((string) $row['assigned_at'])) : '—' ?></td>
+                        <td class="os-mono"><?= $expires !== '' ? e(fmt_local($expires)) : '—' ?><?php if ($expired): ?> <span class="os-did-pill os-did-pill--warn">Expired</span><?php endif; ?></td>
+                        <td class="text-end">
+                            <?php if ($renewOpen): ?>
+                                <form method="post" action="<?= e(url('/did-assignments/' . (int) $row['id'] . '/renew')) ?>">
+                                    <?= csrf_field() ?>
+                                    <button class="btn btn-primary btn-sm" type="submit">Renew</button>
+                                </form>
+                            <?php endif; ?>
+                        </td>
+                    </tr>
+                <?php endforeach; ?>
+                </tbody>
+            </table>
+        </div>
+    <?php endif; ?>
+</div>

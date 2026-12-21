@@ -138,6 +138,9 @@ final class Menu
                 if ($features !== null && !$features->menuPathVisible($user, $p, $role)) {
                     continue;
                 }
+                if ($p === '/did-assignments' && !in_array($role, self::CUSTOMER, true)) {
+                    $l = 'DID Assignments';
+                }
                 $visible[] = ['label' => $l, 'path' => $p];
             }
             if ($visible) {

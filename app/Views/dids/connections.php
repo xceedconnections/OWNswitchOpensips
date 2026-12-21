@@ -104,6 +104,8 @@ if ($setup !== null && !empty($setup['sip_account_id'])) {
                         <?php if (!$isCustomer): ?><th>User</th><?php endif; ?>
                         <th>Connection</th>
                         <th>Destination</th>
+                        <th>Bought</th>
+                        <th>Expires</th>
                         <th></th>
                     </tr>
                 </thead>
@@ -129,6 +131,8 @@ if ($setup !== null && !empty($setup['sip_account_id'])) {
                         <?php if (!$isCustomer): ?><td><?= e((string) $row['customer_name']) ?></td><?php endif; ?>
                         <td><?= e($label) ?></td>
                         <td class="os-mono"><?= e($dest) ?></td>
+                        <td class="os-mono"><?= !empty($row['assigned_at']) ? e(fmt_local((string) $row['assigned_at'])) : '—' ?></td>
+                        <td class="os-mono"><?= !empty($row['expires_at']) ? e(fmt_local((string) $row['expires_at'])) : '—' ?></td>
                         <td><a href="<?= e(url('/did-connections?setup=' . (int) $row['id'])) ?>">Change</a></td>
                     </tr>
                 <?php endforeach; ?>

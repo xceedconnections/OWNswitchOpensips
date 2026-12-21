@@ -209,7 +209,9 @@ $router->group('', ['auth', 'tenant', 'features', 'csrf'], function (Router $r) 
     $r->post('/did-connections/{id}', [$didShop, 'saveConnection'], [$DID_CONNECT]);
     $crud($r, '/did-providers', new DidController('providers'), $role(Menu::DID_STAFF));
     $crud($r, '/dids', $didAdmin, $role(Menu::DID_STAFF));
-    $crud($r, '/did-assignments', new DidController('assignments'), $role(Menu::DID_VIEW));
+    $didAssign = new DidController('assignments');
+    $r->post('/did-assignments/{id}/renew', [$didAssign, 'renew'], [$role(Menu::DID_VIEW)]);
+    $crud($r, '/did-assignments', $didAssign, $role(Menu::DID_VIEW));
 
     // Rates
     $crud($r, '/rate-plans', new RatePlanController(), $STAFF);

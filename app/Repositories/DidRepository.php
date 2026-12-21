@@ -18,7 +18,7 @@ final class DidRepository extends BaseRepository
         return new self(
             $pdo,
             'dids',
-            ['did_provider_id', 'number_e164', 'number_norm', 'country', 'country_id', 'number_type', 'capability', 'kyc_required', 'status', 'setup_fee', 'monthly_fee', 'per_minute', 'buy_setup', 'buy_monthly', 'buy_per_minute', 'currency', 'notes'],
+            ['did_provider_id', 'number_e164', 'number_norm', 'country', 'country_id', 'number_type', 'capability', 'kyc_required', 'retention_days', 'status', 'setup_fee', 'monthly_fee', 'per_minute', 'buy_setup', 'buy_monthly', 'buy_per_minute', 'currency', 'notes'],
             'none',
             ['number_e164', 'number_norm', 'country'],
             ['id', 'number_norm', 'status', 'monthly_fee']
@@ -30,7 +30,7 @@ final class DidRepository extends BaseRepository
         return new self(
             $pdo,
             'did_assignments',
-            ['did_id', 'reseller_id', 'customer_id', 'sip_account_id', 'dest_type', 'destination', 'status', 'assigned_at', 'next_billing_at'],
+            ['did_id', 'reseller_id', 'customer_id', 'sip_account_id', 'dest_type', 'destination', 'status', 'assigned_at', 'next_billing_at', 'expires_at'],
             'owned',
             ['destination'],
             ['id', 'did_id', 'customer_id', 'status']

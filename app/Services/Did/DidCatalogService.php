@@ -105,6 +105,7 @@ final class DidCatalogService
             $currency = 'USD';
         }
         $attrs = $this->shopAttrs($input);
+        $retention = $this->retentionDays($input['retention_days'] ?? 30);
         $numbers = $this->parseNumbers((string) ($input['numbers'] ?? ''));
         if ($numbers === []) {
             throw new \DomainException('Paste at least one DID number.');
@@ -114,9 +115,9 @@ final class DidCatalogService
         $errors = [];
         $exists = $this->pdo->prepare('SELECT id FROM dids WHERE number_norm = ? LIMIT 1');
         $ins = $this->pdo->prepare(
-            'INSERT INTO dids (did_provider_id, number_e164, number_norm, country, country_id, number_type, capability, kyc_required, status,
+            'INSERT INTO dids (did_provider_id, number_e164, number_norm, country, country_id, number_type, capability, kyc_required, retention_days, status,
                 setup_fee, monthly_fee, per_minute, buy_setup, buy_monthly, buy_per_minute, currency, notes)
-             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)'
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)'
         );
         foreach ($numbers as $num) {
             $exists->execute([$num['norm']]);
@@ -134,6 +135,7 @@ final class DidCatalogService
                     $attrs['number_type'],
                     $attrs['capability'],
                     $attrs['kyc_required'],
+                    $retention,
                     'available',
                     $prices['setup_fee'],
                     $prices['monthly_fee'],
@@ -204,6 +206,10 @@ final class DidCatalogService
         if (array_key_exists('kyc_required', $input) && (string) $input['kyc_required'] !== '') {
             $sets[] = 'kyc_required = ?';
             $args[] = ((string) $input['kyc_required'] === '1') ? 1 : 0;
+        }
+        if (array_key_exists('retention_days', $input) && trim((string) $input['retention_days']) !== '') {
+            $sets[] = 'retention_days = ?';
+            $args[] = $this->retentionDays($input['retention_days']);
         }
         $status = trim((string) ($input['status'] ?? ''));
         if ($status !== '') {
@@ -293,7 +299,7 @@ final class DidCatalogService
     /** @return list<array<string,mixed>> */
     public function shopNumbers(int $countryId, string $q, bool $textOnly = false): array
     {
-        $sql = "SELECT id, number_e164, country, number_type, capability, kyc_required, setup_fee, monthly_fee, per_minute, currency
+        $sql = "SELECT id, number_e164, country, number_type, capability, kyc_required, retention_days, setup_fee, monthly_fee, per_minute, currency
                 FROM dids
                 WHERE country_id = ? AND status = 'available'";
         $args = [$countryId];
@@ -322,7 +328,7 @@ final class DidCatalogService
     public function shopDid(int $id): ?array
     {
         $st = $this->pdo->prepare(
-            "SELECT id, number_e164, country, country_id, number_type, capability, kyc_required, setup_fee, monthly_fee, per_minute, currency, status
+            "SELECT id, number_e164, country, country_id, number_type, capability, kyc_required, retention_days, setup_fee, monthly_fee, per_minute, currency, status
              FROM dids WHERE id = ? LIMIT 1"
         );
         $st->execute([$id]);
@@ -339,8 +345,7 @@ final class DidCatalogService
     }
 
     /**
-     * Buy one available DID for a customer. Charges only the sell setup fee now.
-     * Monthly rent is scheduled on the assignment and is not taken at purchase.
+     * Buy one available DID. Charges setup once plus rent for the retention window.
      *
      * @return array{assignment_id:int,number:string,charged:string}
      */
@@ -360,7 +365,10 @@ final class DidCatalogService
             if (!$did || (string) $did['status'] !== 'available') {
                 throw new \DomainException('That number is no longer available.');
             }
-            $charge = (string) $did['setup_fee'];
+            $setup = (string) $did['setup_fee'];
+            $days = $this->retentionDays($did['retention_days'] ?? 30);
+            $rent = $this->retentionRent((string) $did['monthly_fee'], $days);
+            $charge = bcadd($setup, $rent, 6);
             $ledger = new LedgerService($this->pdo);
             $available = $ledger->availableCredit(
                 $customerId,
@@ -370,9 +378,11 @@ final class DidCatalogService
             if (bccomp($charge, '0', 6) > 0 && bccomp($available, $charge, 6) < 0) {
                 throw new \DomainException('Not enough balance to buy this number. Add funds and try again.');
             }
+            $boughtAt = gmdate('Y-m-d H:i:s');
+            $expiresAt = gmdate('Y-m-d H:i:s', strtotime($boughtAt . ' +' . $days . ' days'));
             $this->pdo->prepare(
-                "INSERT INTO did_assignments (did_id, reseller_id, customer_id, sip_account_id, dest_type, destination, status, assigned_at, next_billing_at)
-                 VALUES (?,?,?,?,?,?, 'active', ?, ?)"
+                "INSERT INTO did_assignments (did_id, reseller_id, customer_id, sip_account_id, dest_type, destination, status, assigned_at, next_billing_at, expires_at)
+                 VALUES (?,?,?,?,?,?, 'active', ?, ?, ?)"
             )->execute([
                 $didId,
                 $cust['reseller_id'] !== null ? (int) $cust['reseller_id'] : null,
@@ -380,24 +390,40 @@ final class DidCatalogService
                 null,
                 'pending',
                 null,
-                gmdate('Y-m-d H:i:s'),
-                gmdate('Y-m-d', strtotime('+1 month')),
+                $boughtAt,
+                substr($expiresAt, 0, 10),
+                $expiresAt,
             ]);
             $assignmentId = (int) $this->pdo->lastInsertId();
             $this->pdo->prepare("UPDATE dids SET status = 'assigned' WHERE id = ?")->execute([$didId]);
-            if (bccomp($charge, '0', 6) > 0) {
+            $currency = (string) ($did['currency'] ?: $cust['currency']);
+            $resellerId = $cust['reseller_id'] !== null ? (int) $cust['reseller_id'] : null;
+            if (bccomp($setup, '0', 6) > 0) {
                 $ledger->post([
                     'customer_id' => $customerId,
-                    'reseller_id' => $cust['reseller_id'] !== null ? (int) $cust['reseller_id'] : null,
+                    'reseller_id' => $resellerId,
                     'entry_type' => 'adjustment',
-                    'amount' => RatingService::round(bcmul($charge, '-1', 6), 6),
-                    'currency' => (string) ($did['currency'] ?: $cust['currency']),
+                    'amount' => RatingService::round(bcmul($setup, '-1', 6), 6),
+                    'currency' => $currency,
                     'idempotency_key' => 'did-buy:' . $assignmentId,
                     'description' => 'DID setup ' . $did['number_e164'],
                     'created_by' => $actorId,
                 ]);
             }
+            if (bccomp($rent, '0', 6) > 0) {
+                $ledger->post([
+                    'customer_id' => $customerId,
+                    'reseller_id' => $resellerId,
+                    'entry_type' => 'adjustment',
+                    'amount' => RatingService::round(bcmul($rent, '-1', 6), 6),
+                    'currency' => $currency,
+                    'idempotency_key' => 'did-rent:' . $assignmentId,
+                    'description' => 'DID rent ' . $days . ' days ' . $did['number_e164'],
+                    'created_by' => $actorId,
+                ]);
+            }
             $this->pdo->commit();
+            $this->refreshAllowCalls($customerId);
             return [
                 'assignment_id' => $assignmentId,
                 'number' => (string) $did['number_e164'],
@@ -426,7 +452,7 @@ final class DidCatalogService
              FROM did_assignments a
              JOIN dids d ON d.id = a.did_id
              JOIN customers c ON c.id = a.customer_id
-             WHERE a.status = 'active' AND a.next_billing_at IS NOT NULL AND a.next_billing_at <= " . $this->pdo->quote($today) . "
+             WHERE a.status = 'active' AND a.expires_at IS NULL AND a.next_billing_at IS NOT NULL AND a.next_billing_at <= " . $this->pdo->quote($today) . "
              ORDER BY a.id
              LIMIT 500"
         )->fetchAll(PDO::FETCH_ASSOC) ?: [];
@@ -547,7 +573,8 @@ final class DidCatalogService
     public function connections(?int $customerId): array
     {
         $sql = "SELECT a.id, a.customer_id, a.dest_type, a.destination, a.status, a.sip_account_id,
-                       d.number_e164, d.country, c.name AS customer_name,
+                       a.assigned_at, a.expires_at, d.number_e164, d.country, d.retention_days, d.monthly_fee, d.setup_fee,
+                       c.name AS customer_name,
                        s.username, s.connection_mode, s.sip_host, s.sip_port, s.domain
                 FROM did_assignments a
                 JOIN dids d ON d.id = a.did_id
@@ -586,6 +613,131 @@ final class DidCatalogService
             ];
         }
         return $out;
+    }
+
+    public function retentionDays(mixed $raw): int
+    {
+        $days = (int) $raw;
+        if ($days < 1 || $days > 3650) {
+            throw new \DomainException('DID retention must be between 1 and 3650 days.');
+        }
+        return $days;
+    }
+
+    /** Rent for a retention window. 30 days equals one monthly fee. */
+    public function retentionRent(string $monthly, int $days): string
+    {
+        $days = $this->retentionDays($days);
+        return RatingService::round(bcmul($monthly, bcdiv((string) $days, '30', 8), 8), 6);
+    }
+
+    public function purchaseTotal(array $did): string
+    {
+        $days = $this->retentionDays($did['retention_days'] ?? 30);
+        return bcadd((string) ($did['setup_fee'] ?? '0'), $this->retentionRent((string) ($did['monthly_fee'] ?? '0'), $days), 6);
+    }
+
+    /** @return list<array<string,mixed>> */
+    public function assignmentList(?int $customerId): array
+    {
+        return $this->connections($customerId);
+    }
+
+    /**
+     * Renew from 7 days before expiry. Remaining time stays, and the retention days are added to expiry.
+     *
+     * @return array{number:string,charged:string,expires_at:string}
+     */
+    public function renew(int $assignmentId, ?int $customerScope, int $actorId): array
+    {
+        $this->pdo->beginTransaction();
+        try {
+            $st = $this->pdo->prepare(
+                'SELECT a.*, d.number_e164, d.retention_days, d.monthly_fee, d.currency, c.reseller_id, c.billing_mode, c.credit_limit, c.status AS customer_status, c.currency AS customer_currency
+                 FROM did_assignments a
+                 JOIN dids d ON d.id = a.did_id
+                 JOIN customers c ON c.id = a.customer_id
+                 WHERE a.id = ? FOR UPDATE'
+            );
+            $st->execute([$assignmentId]);
+            $row = $st->fetch(PDO::FETCH_ASSOC);
+            if (!$row || (string) $row['status'] !== 'active') {
+                throw new \DomainException('DID not found.');
+            }
+            if ($customerScope !== null && (int) $row['customer_id'] !== $customerScope) {
+                throw new \DomainException('DID not found.');
+            }
+            if ((string) $row['customer_status'] !== 'active') {
+                throw new \DomainException('This account cannot renew a number.');
+            }
+            $expires = trim((string) ($row['expires_at'] ?? ''));
+            if ($expires === '') {
+                throw new \DomainException('This DID has no expiry date yet.');
+            }
+            $expiresTs = strtotime($expires . ' UTC');
+            $openTs = $expiresTs - (7 * 86400);
+            if (time() < $openTs) {
+                throw new \DomainException('Renewal opens 7 days before expiry.');
+            }
+            $days = $this->retentionDays($row['retention_days'] ?? 30);
+            $rent = $this->retentionRent((string) $row['monthly_fee'], $days);
+            $ledger = new LedgerService($this->pdo);
+            if (bccomp($rent, '0', 6) > 0) {
+                $available = $ledger->availableCredit(
+                    (int) $row['customer_id'],
+                    (string) $row['billing_mode'],
+                    (string) $row['credit_limit']
+                );
+                if (bccomp($available, $rent, 6) < 0) {
+                    throw new \DomainException('Not enough balance to renew this number. Add funds and try again.');
+                }
+                $ledger->post([
+                    'customer_id' => (int) $row['customer_id'],
+                    'reseller_id' => $row['reseller_id'] !== null ? (int) $row['reseller_id'] : null,
+                    'entry_type' => 'adjustment',
+                    'amount' => RatingService::round(bcmul($rent, '-1', 6), 6),
+                    'currency' => (string) ($row['currency'] ?: $row['customer_currency'] ?: 'USD'),
+                    'idempotency_key' => 'did-renew:' . $assignmentId . ':' . $expires,
+                    'description' => 'DID renewal ' . $days . ' days ' . $row['number_e164'],
+                    'created_by' => $actorId,
+                ]);
+            }
+            $base = $expiresTs > time() ? $expiresTs : time();
+            $newExpires = gmdate('Y-m-d H:i:s', $base + ($days * 86400));
+            $this->pdo->prepare('UPDATE did_assignments SET expires_at = ?, next_billing_at = ? WHERE id = ?')
+                ->execute([$newExpires, substr($newExpires, 0, 10), $assignmentId]);
+            $this->pdo->commit();
+            $this->refreshAllowCalls((int) $row['customer_id']);
+            return [
+                'number' => (string) $row['number_e164'],
+                'charged' => $rent,
+                'expires_at' => $newExpires,
+            ];
+        } catch (\Throwable $e) {
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $e;
+        }
+    }
+
+    private function refreshAllowCalls(int $customerId): void
+    {
+        try {
+            OpensipsProvisioner::fromConfig()->refreshAllowCallsForCustomer($customerId);
+        } catch (\Throwable $e) {
+            error_log('[ownswitch] allow_calls after DID billing: ' . $e->getMessage());
+        }
+    }
+
+    public static function canRenew(?string $expiresAt): bool
+    {
+        $expires = trim((string) $expiresAt);
+        if ($expires === '') {
+            return false;
+        }
+        $expiresTs = strtotime($expires . ' UTC');
+        return $expiresTs !== false && time() >= ($expiresTs - (7 * 86400));
     }
 
     /** @param array<string,mixed> $input @return array{number_type:string,capability:string,kyc_required:int} */
