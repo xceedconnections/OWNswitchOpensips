@@ -146,7 +146,6 @@ if ($laterCdr && $periodLabel === '') {
                 <option value="<?= e($optVal) ?>"<?= in_array($optVal, $selectedDispositions, true) ? ' selected' : '' ?>><?= e($optLabel) ?></option>
             <?php endforeach; ?>
         </select>
-        <div class="form-text small mb-0">Answered is selected by default. Ctrl/Cmd or Shift to multi-select. Clear the list to show every result.</div>
     </div>
     <div class="row g-3 mt-1">
         <div class="col-12 col-lg-6">
