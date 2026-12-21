@@ -344,9 +344,43 @@ if ($user && $isCustomerClosed) {
                     </li>
                 </ul>
             </div>
+            <form method="post" action="<?= e(url('/logout')) ?>" class="os-logout-form">
+                <?= csrf_field() ?>
+                <button type="submit" class="os-logout-btn" title="Log out" aria-label="Log out">
+                    <i class="bi bi-box-arrow-right" aria-hidden="true"></i>
+                </button>
+            </form>
         </div>
     </div>
 </header>
+<?php
+$tabPath = $activeMenuPath ?: $currentPath;
+$tabLabel = (string) $title;
+$tabIcon = 'bi-window';
+if ($tabPath === '/') {
+    $tabLabel = 'Dashboard';
+    $tabIcon = 'bi-speedometer2';
+} else {
+    foreach ($menu as $section) {
+        foreach ($section['items'] as $item) {
+            if ((string) ($item['path'] ?? '') === $tabPath) {
+                $tabLabel = (string) ($item['label'] ?? $tabLabel);
+                break 2;
+            }
+        }
+    }
+    $tabIcon = $subIcons[$tabPath] ?? 'bi-window';
+}
+?>
+<nav class="os-open-tabs" id="osOpenTabs" aria-label="Open menus"
+     data-user="<?= e((string) ($user['id'] ?? '0')) ?>"
+     data-path="<?= e($tabPath) ?>"
+     data-title="<?= e($tabLabel) ?>"
+     data-icon="<?= e($tabIcon) ?>"
+     data-href="<?= e(url($tabPath !== '' ? $tabPath : '/')) ?>"
+     data-home="<?= e(url('/')) ?>">
+    <div class="os-open-tabs-row" data-os-open-tabs-row></div>
+</nav>
 
 <main class="os-main-top">
     <?php if (!empty($killSwitch)): ?>
