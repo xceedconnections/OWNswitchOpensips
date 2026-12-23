@@ -29,8 +29,8 @@ final class DidController extends CrudController
                 'title' => $scope->isCustomerRole() ? 'My DIDs' : 'DID Assignments',
                 'rows' => (new DidCatalogService($this->db()))->assignmentList($customerId),
                 'isCustomer' => $scope->isCustomerRole(),
-                'canRenew' => $scope->isCustomerRole() || $this->canWrite($r),
-                'canRelease' => $scope->isCustomerRole() || $this->canWrite($r),
+                'canRenew' => $this->canAction($r, 'edit'),
+                'canRelease' => $this->canAction($r, 'delete'),
             ]);
         }
         if ($this->kind !== 'dids') {

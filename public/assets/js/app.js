@@ -3031,4 +3031,32 @@
         };
         render();
     })();
+
+    (function () {
+        var body = document.body;
+        if (!body || !body.classList.contains('os-app')) return;
+        var hide = function (sel) {
+            document.querySelectorAll(sel).forEach(function (el) {
+                el.hidden = true;
+                el.setAttribute('aria-hidden', 'true');
+            });
+        };
+        if (body.getAttribute('data-perm-add') === '0') {
+            hide('a[href*="/create"]');
+        }
+        if (body.getAttribute('data-perm-delete') === '0') {
+            hide('form[action*="/delete"], form[action*="/release"], form[action*="/wipe-reports"]');
+            hide('button[aria-label="Delete"], .btn-outline-danger .bi-trash');
+        }
+        if (body.getAttribute('data-perm-edit') === '0') {
+            document.querySelectorAll('form[method="post"]').forEach(function (form) {
+                var action = form.getAttribute('action') || '';
+                if (/\/(delete|release|create)(\/|$|\?)/.test(action) || action.indexOf('/logout') !== -1) return;
+                if (action.indexOf('/settings/admin-access') !== -1) return;
+                form.querySelectorAll('button[type="submit"], input[type="submit"]').forEach(function (btn) {
+                    btn.hidden = true;
+                });
+            });
+        }
+    })();
 })();

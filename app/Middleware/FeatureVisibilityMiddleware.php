@@ -29,8 +29,8 @@ final class FeatureVisibilityMiddleware implements MiddlewareInterface
         $user = $request->attr('user');
         $user = is_array($user) ? $user : null;
         $path = (string) ($request->path ?? '/');
-        if (!$this->features->pathAllowed($user, $path, $request->query)) {
-            $body = '403 Forbidden — this page is disabled for your account.';
+        if (!$this->features->requestAllowed($user, $request->method, $path, $request->query)) {
+            $body = '403 Forbidden — this page or action is disabled for your account.';
             return $request->wantsJson()
                 ? Response::json(['error' => 'feature_disabled'], 403)
                 : new Response($body, 403, ['Content-Type' => 'text/plain; charset=UTF-8']);

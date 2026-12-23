@@ -114,7 +114,26 @@ if ($user && $isCustomerClosed) {
     $bodyExtra .= ' os-account-closed';
 }
 ?>
-<body class="os-body<?= $user ? ' os-app' : ' os-auth-body' ?><?= e($bodyExtra) ?>">
+<?php
+$permView = $permAdd = $permEdit = $permDelete = '1';
+if ($user) {
+    try {
+        $permSvc = new \Ownswitch\Services\Access\FeatureVisibilityService(\Ownswitch\App::db());
+        $permReq = \Ownswitch\App::request();
+        $permPath = $permReq ? (string) $permReq->path : '/';
+        $permQuery = $permReq ? $permReq->query : [];
+        $permKey = $permSvc->pageKeyForPath($permPath, is_array($permQuery) ? $permQuery : []);
+        if (is_string($permKey) && $permKey !== '') {
+            $permView = $permSvc->can($user, $permKey, 'view') ? '1' : '0';
+            $permAdd = $permSvc->can($user, $permKey, 'add') ? '1' : '0';
+            $permEdit = $permSvc->can($user, $permKey, 'edit') ? '1' : '0';
+            $permDelete = $permSvc->can($user, $permKey, 'delete') ? '1' : '0';
+        }
+    } catch (\Throwable) {
+    }
+}
+?>
+<body class="os-body<?= $user ? ' os-app' : ' os-auth-body' ?><?= e($bodyExtra) ?>" data-perm-view="<?= e($permView) ?>" data-perm-add="<?= e($permAdd) ?>" data-perm-edit="<?= e($permEdit) ?>" data-perm-delete="<?= e($permDelete) ?>">
 <?php if ($user):
     $sideIcons = [
         'Clients' => 'bi-people',

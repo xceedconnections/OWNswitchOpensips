@@ -8,7 +8,7 @@ use Ownswitch\Http\Request;
 use Ownswitch\Http\Response;
 use Ownswitch\Services\Access\FeatureVisibilityService;
 
-/** Vendor-only Access matrix: allow/disallow menus for the admin group and user group. */
+/** Vendor-only Access matrix: View / Add / Edit / Delete for the admin group and the user group. */
 final class FeatureAccessController extends BaseController
 {
     public function edit(Request $r, array $p = []): Response
@@ -19,27 +19,14 @@ final class FeatureAccessController extends BaseController
         }
         $svc = new FeatureVisibilityService($this->db());
         $svc->ensureSchemaAndVendor();
-        $flags = $svc->flags();
-        $groups = [];
-        foreach (FeatureVisibilityService::catalog() as $key => $meta) {
-            [$label, $audience, $path, $group] = $meta;
-            $parent = $meta[4] ?? null;
-            $groups[$group][] = [
-                'key' => $key,
-                'label' => $label,
-                'audience' => $audience,
-                'path' => $path,
-                'parent' => is_string($parent) && $parent !== '' ? $parent : null,
-                'enabled' => !empty($flags[$key]),
-            ];
-        }
         $tab = (string) $r->query('tab', 'admin');
         if (!in_array($tab, ['admin', 'user'], true)) {
             $tab = 'admin';
         }
         return $this->view('settings/feature_access', [
             'title' => 'Access',
-            'groups' => $groups,
+            'pages' => FeatureVisibilityService::pages(),
+            'matrix' => $svc->permissionMatrix(),
             'vendorName' => FeatureVisibilityService::VENDOR_USERNAME,
             'activeTab' => $tab,
         ]);
@@ -52,28 +39,29 @@ final class FeatureAccessController extends BaseController
             return $this->forbidden();
         }
         $svc = new FeatureVisibilityService($this->db());
-        $raw = $r->input('features', []);
-        $map = [];
-        if (is_array($raw)) {
-            foreach ($raw as $k => $v) {
-                if (is_string($k)) {
-                    $map[$k] = !empty($v) ? 1 : 0;
-                }
+        $raw = $r->input('perm', []);
+        $matrix = ['admin' => [], 'customer' => []];
+        foreach (['admin' => 'admin', 'user' => 'customer'] as $tab => $audience) {
+            $posted = is_array($raw) && isset($raw[$tab]) && is_array($raw[$tab]) ? $raw[$tab] : [];
+            foreach (FeatureVisibilityService::pages() as $page) {
+                $key = $page['key'];
+                $row = isset($posted[$key]) && is_array($posted[$key]) ? $posted[$key] : [];
+                $view = !empty($row['view']);
+                $matrix[$audience][$key] = [
+                    'view' => $view ? 1 : 0,
+                    'add' => $view && !empty($row['add']) ? 1 : 0,
+                    'edit' => $view && !empty($row['edit']) ? 1 : 0,
+                    'delete' => $view && !empty($row['delete']) ? 1 : 0,
+                ];
             }
         }
-        // Unchecked checkboxes are absent — treat missing catalog keys as disabled.
-        foreach (array_keys(FeatureVisibilityService::catalog()) as $key) {
-            if (!array_key_exists($key, $map)) {
-                $map[$key] = 0;
-            }
-        }
-        $svc->save($map, isset($user['id']) ? (int) $user['id'] : null);
-        $this->audit($r, 'admin_access_update', 'feature_visibility', null, null, ['count' => count($map)]);
+        $svc->savePermissions($matrix, isset($user['id']) ? (int) $user['id'] : null);
+        $this->audit($r, 'admin_access_update', 'feature_permissions', null, null, ['pages' => count(FeatureVisibilityService::pages())]);
         $tab = (string) $r->input('active_tab', 'admin');
         if (!in_array($tab, ['admin', 'user'], true)) {
             $tab = 'admin';
         }
         $qs = $tab === 'admin' ? '' : ('?tab=' . rawurlencode($tab));
-        return $this->redirect($r, '/settings/admin-access' . $qs, 'Access visibility saved.', 'success');
+        return $this->redirect($r, '/settings/admin-access' . $qs, 'Access permissions saved.', 'success');
     }
 }

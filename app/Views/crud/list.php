@@ -2,6 +2,9 @@
 /**
  * @var string $title @var string $base @var string $singular @var string $plural
  * @var list<array<string,mixed>> $fields @var array $result @var string $q @var array $filters @var bool $canWrite @var string $emptyHint @var array $query
+$canAdd = $canAdd ?? $canWrite;
+$canEdit = $canEdit ?? $canWrite;
+$canDelete = $canDelete ?? $canWrite;
  * @var string $sort @var string $dir
  */
 $cols = array_values(array_filter($fields, static fn ($f) => !empty($f['list'])));
@@ -286,7 +289,7 @@ $listTone = match ($base) {
                 <?= e((string) $link['label']) ?>
             </a>
         <?php endforeach; ?>
-        <?php if ($canWrite): ?>
+        <?php if ($canAdd): ?>
             <a class="btn btn-primary btn-sm" href="<?= e(url($base . '/create')) ?>"><i class="bi bi-plus-lg me-1"></i>New <?= e(strtolower($singular)) ?></a>
         <?php endif; ?>
     </div>
@@ -300,7 +303,7 @@ $listTone = match ($base) {
 $bulkDelete = !empty($bulkDelete);
 $bulkRateUpdate = !empty($bulkRateUpdate);
 $bulkPrefixUpdate = !empty($bulkPrefixUpdate);
-$showBulk = ($bulkDelete || $bulkRateUpdate || $bulkPrefixUpdate) && $canWrite;
+$showBulk = ($bulkDelete && $canDelete) || (($bulkRateUpdate || $bulkPrefixUpdate) && $canEdit);
 $ownerFilter = $ownerFilter ?? null;
 ?>
 <form method="get" class="os-toolbar os-list-toolbar row g-2 align-items-end" action="<?= e(url($base)) ?>" id="os-list-filters">
@@ -343,7 +346,7 @@ $ownerFilter = $ownerFilter ?? null;
             <div class="os-list-empty-icon" aria-hidden="true"><i class="bi bi-<?= e($listIcon) ?>"></i></div>
             <div class="os-empty-title">No <?= e(strtolower($plural)) ?> found</div>
             <div><?= e($q !== '' || $filters ? 'Nothing matches the current filters.' : $emptyHint) ?></div>
-            <?php if ($canWrite && $q === '' && !$filters): ?>
+            <?php if ($canAdd && $q === '' && !$filters): ?>
                 <a class="btn btn-primary btn-sm mt-3" href="<?= e(url($base . '/create')) ?>">Create the first <?= e(strtolower($singular)) ?></a>
             <?php endif; ?>
         </div>
@@ -481,9 +484,9 @@ $ownerFilter = $ownerFilter ?? null;
                                     </a>
                                 <?php endif; ?>
                                 <a class="btn btn-outline-secondary btn-sm" href="<?= e(url($base . '/' . (int) $row['id'] . '/edit')) ?>">
-                                    <i class="bi bi-<?= $canWrite ? 'pencil' : 'eye' ?>"></i> <?= $canWrite ? 'Edit' : 'View' ?>
+                                    <i class="bi bi-<?= $canEdit ? 'pencil' : 'eye' ?>"></i> <?= $canEdit ? 'Edit' : 'View' ?>
                                 </a>
-                                <?php if ($canWrite): ?>
+                                <?php if ($canDelete): ?>
                                     <form method="post" action="<?= e(url($base . '/' . (int) $row['id'] . '/delete')) ?>" data-confirm="Delete this <?= e(strtolower($singular)) ?>? This cannot be undone.">
                                         <?= csrf_field() ?>
                                         <button type="submit" class="btn btn-outline-danger btn-sm" aria-label="Delete"><i class="bi bi-trash"></i></button>

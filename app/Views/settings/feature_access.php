@@ -1,72 +1,19 @@
 <?php
 /**
- * @var array<string, list<array{key:string,label:string,audience:string,path:?string,parent:?string,enabled:bool}>> $groups
+ * @var list<array{key:string,label:string,path:?string,group:string,parent:?string}> $pages
+ * @var array<string, array<string, array{view:bool,add:bool,edit:bool,delete:bool}>> $matrix
  * @var string $vendorName
  * @var string $activeTab
  */
 $activeTab = in_array(($activeTab ?? 'admin'), ['admin', 'user'], true) ? $activeTab : 'admin';
+$pages = is_array($pages ?? null) ? $pages : [];
+$matrix = is_array($matrix ?? null) ? $matrix : [];
 
-/** @var array<string, string> admin feature key => customer feature key for shared paths */
-$pairToUser = [
-    'menu.clients.sip_users' => 'menu.customer.sip_users',
-    'menu.clients.web_dialer' => 'menu.customer.web_dialer',
-    'menu.clients.calls_online' => 'menu.customer.calls_online',
-    'menu.clients.ip_endpoints' => 'menu.customer.ip_endpoints',
-    'menu.dids.assignments' => 'menu.customer.dids',
-    'menu.billing.payments' => 'menu.customer.payments',
-    'menu.reports.cdr' => 'menu.customer.cdr',
-    'menu.reports.later_cdr' => 'menu.customer.later_cdr',
-    'menu.reports.recordings' => 'menu.customer.recordings',
-    'menu.reports.audit' => 'menu.customer.audit',
-    'menu.reports.summary' => 'menu.customer.reports',
-    'dash.admin.kpis' => 'dash.customer.traffic',
-    'dash.admin.shortcuts' => 'dash.customer.payments',
-];
-$pairToAdmin = array_flip($pairToUser);
-
-/** Flatten catalog into one menu row list (every option once), with adminKey + userKey. */
-$byKey = [];
-foreach ($groups as $group => $items) {
-    foreach ($items as $it) {
-        $byKey[$it['key']] = $it + ['group' => (string) $group];
-    }
+$grouped = [];
+foreach ($pages as $page) {
+    $grouped[(string) ($page['group'] ?? 'Pages')][] = $page;
 }
-
-$unified = [];
-$seen = [];
-foreach ($byKey as $key => $it) {
-    $audience = (string) ($it['audience'] ?? '');
-    if ($audience === 'customer') {
-        if (isset($pairToAdmin[$key])) {
-            continue; // folded into the admin partner row
-        }
-        $adminKey = null;
-        $userKey = $key;
-        $rowId = 'user:' . $key;
-    } else {
-        $adminKey = $key;
-        $userKey = $pairToUser[$key] ?? null;
-        $rowId = 'admin:' . $key;
-    }
-    if (isset($seen[$rowId])) {
-        continue;
-    }
-    $seen[$rowId] = true;
-    $userMeta = ($userKey !== null && isset($byKey[$userKey])) ? $byKey[$userKey] : null;
-    $parent = $it['parent'] ?? null;
-    $unified[(string) $it['group']][] = [
-        'label' => (string) $it['label'],
-        'path' => $it['path'] ?? ($userMeta['path'] ?? null),
-        'parent' => is_string($parent) && $parent !== '' ? $parent : null,
-        'adminKey' => $adminKey,
-        'userKey' => $userKey,
-        'adminEnabled' => $adminKey !== null ? !empty($byKey[$adminKey]['enabled']) : false,
-        'userEnabled' => $userKey !== null && isset($byKey[$userKey]) ? !empty($byKey[$userKey]['enabled']) : false,
-    ];
-}
-
-// Keep nested tabs directly under their parent page within each group.
-foreach ($unified as $group => $items) {
+foreach ($grouped as $group => $items) {
     $children = [];
     foreach ($items as $row) {
         $parent = $row['parent'] ?? null;
@@ -77,7 +24,7 @@ foreach ($unified as $group => $items) {
     $ordered = [];
     $placed = [];
     foreach ($items as $row) {
-        $key = (string) ($row['adminKey'] ?? $row['userKey'] ?? '');
+        $key = (string) ($row['key'] ?? '');
         $parent = $row['parent'] ?? null;
         if (is_string($parent) && $parent !== '') {
             continue;
@@ -90,7 +37,7 @@ foreach ($unified as $group => $items) {
             $placed[$key] = true;
         }
         foreach ($children[$key] ?? [] as $child) {
-            $ck = (string) ($child['adminKey'] ?? $child['userKey'] ?? '');
+            $ck = (string) ($child['key'] ?? '');
             if ($ck !== '' && isset($placed[$ck])) {
                 continue;
             }
@@ -100,48 +47,24 @@ foreach ($unified as $group => $items) {
             }
         }
     }
-    foreach ($children as $childRows) {
-        foreach ($childRows as $child) {
-            $ck = (string) ($child['adminKey'] ?? $child['userKey'] ?? '');
-            if ($ck !== '' && isset($placed[$ck])) {
-                continue;
-            }
-            $ordered[] = $child;
-            if ($ck !== '') {
-                $placed[$ck] = true;
-            }
-        }
-    }
-    $unified[$group] = $ordered;
+    $grouped[$group] = $ordered;
 }
 
-// Ensure customer-only groups still appear under a clear group name on both tabs.
-$adminCount = 0;
-$userCount = 0;
-foreach ($unified as $items) {
-    foreach ($items as $row) {
-        if ($row['adminKey'] !== null) {
-            $adminCount++;
-        }
-        if ($row['userKey'] !== null) {
-            $userCount++;
-        }
-    }
-}
+$pageCount = count($pages);
+$actions = ['view' => 'View', 'add' => 'Add', 'edit' => 'Edit', 'delete' => 'Delete'];
 
-$renderMatrix = static function (array $matrix, string $tabKey) use ($activeTab): void {
+$renderMatrix = static function (array $grouped, string $tabKey) use ($activeTab, $matrix, $actions): void {
+    $audience = $tabKey === 'user' ? 'customer' : 'admin';
     $paneId = 'pane-' . $tabKey;
     $tabId = 'tab-' . $tabKey;
     $active = $activeTab === $tabKey;
-    $keyField = $tabKey === 'user' ? 'userKey' : 'adminKey';
-    $enabledField = $tabKey === 'user' ? 'userEnabled' : 'adminEnabled';
     $first = true;
     ?>
     <div class="tab-pane fade<?= $active ? ' show active' : '' ?>" id="<?= e($paneId) ?>" role="tabpanel" aria-labelledby="<?= e($tabId) ?>">
-        <?php if ($matrix === []): ?>
-            <div class="alert alert-secondary mt-3 mb-0">No menus are registered yet.</div>
+        <?php if ($grouped === []): ?>
+            <div class="alert alert-secondary mt-3 mb-0">No pages are registered yet.</div>
         <?php else: ?>
-            <?php foreach ($matrix as $group => $items): ?>
+            <?php foreach ($grouped as $group => $items): ?>
                 <div class="os-table-wrap os-report-card mb-3<?= $first ? ' mt-3' : '' ?>">
                     <?php $first = false; ?>
                     <div class="px-3 py-2 border-bottom" style="background:linear-gradient(180deg,#f0fafb,#e8f4f6)">
@@ -149,42 +72,48 @@ $renderMatrix = static function (array $matrix, string $tabKey) use ($activeTab)
                         <span class="small text-muted ms-2"><?= e((string) count($items)) ?> options</span>
                     </div>
                     <div class="table-responsive">
-                        <table class="table table-sm mb-0 os-table">
+                        <table class="table table-sm mb-0 os-table os-access-matrix">
                             <thead>
                             <tr>
-                                <th style="width:3rem">On</th>
                                 <th>Option</th>
                                 <th>Path</th>
+                                <?php foreach ($actions as $label): ?>
+                                    <th class="text-center"><?= e($label) ?></th>
+                                <?php endforeach; ?>
                             </tr>
                             </thead>
                             <tbody>
                             <?php foreach ($items as $it):
-                                $featKey = $it[$keyField] ?? null;
-                                $enabled = !empty($it[$enabledField]);
-                                $hasKey = is_string($featKey) && $featKey !== '';
+                                $key = (string) ($it['key'] ?? '');
+                                $perm = $matrix[$audience][$key] ?? ['view' => false, 'add' => false, 'edit' => false, 'delete' => false];
                                 $isTab = !empty($it['parent']);
+                                $viewOnly = str_starts_with($key, 'dash.');
                                 ?>
-                                <tr<?= $hasKey ? '' : ' class="table-secondary"' ?>>
-                                    <td>
-                                        <?php if ($hasKey): ?>
-                                            <input type="checkbox" class="form-check-input" name="features[<?= e($featKey) ?>]" value="1"
-                                                <?= $enabled ? ' checked' : '' ?>
-                                                data-feat-toggle data-feat-tab="<?= e($tabKey) ?>"
-                                                <?= $isTab ? ' data-feat-parent="' . e((string) $it['parent']) . '"' : '' ?>>
-                                        <?php else: ?>
-                                            <input type="checkbox" class="form-check-input" disabled title="Not available for this group" aria-label="Not available for this group">
-                                        <?php endif; ?>
-                                    </td>
+                                <tr>
                                     <td>
                                         <?php if ($isTab): ?>
                                             <span class="text-muted me-1">↳</span><span class="small text-muted">Tab ·</span>
                                         <?php endif; ?>
-                                        <?= e($it['label']) ?>
-                                        <?php if (!$hasKey): ?>
-                                            <span class="small text-muted ms-1">(not for this group)</span>
-                                        <?php endif; ?>
+                                        <?= e((string) ($it['label'] ?? $key)) ?>
                                     </td>
                                     <td class="os-mono small text-muted"><?= e((string) ($it['path'] ?? '— dashboard —')) ?></td>
+                                    <?php foreach ($actions as $action => $label):
+                                        $checked = !empty($perm[$action]);
+                                        $disabled = $viewOnly && $action !== 'view';
+                                        ?>
+                                        <td class="text-center">
+                                            <?php if ($disabled): ?>
+                                                <span class="text-muted">—</span>
+                                            <?php else: ?>
+                                                <input type="checkbox" class="form-check-input"
+                                                    name="perm[<?= e($tabKey) ?>][<?= e($key) ?>][<?= e($action) ?>]" value="1"
+                                                    <?= $checked ? ' checked' : '' ?>
+                                                    data-perm-box data-perm-tab="<?= e($tabKey) ?>" data-perm-key="<?= e($key) ?>"
+                                                    data-perm-action="<?= e($action) ?>"
+                                                    aria-label="<?= e($label . ' ' . (string) ($it['label'] ?? $key)) ?>">
+                                            <?php endif; ?>
+                                        </td>
+                                    <?php endforeach; ?>
                                 </tr>
                             <?php endforeach; ?>
                             </tbody>
@@ -200,7 +129,7 @@ $renderMatrix = static function (array $matrix, string $tabKey) use ($activeTab)
 <div class="os-page-head">
     <div>
         <h1 class="os-page-title">Access</h1>
-        <p class="os-page-sub">Vendor controls · signed in as <span class="os-mono"><?= e($vendorName) ?></span>. You always keep full access. Every menu appears in both tabs — allow or disallow separately for the admin group and the user group.</p>
+        <p class="os-page-sub">Vendor controls · signed in as <span class="os-mono"><?= e($vendorName) ?></span>. You always keep full access. Every page and tab is listed for the admin group and the user group. Choose View, Add, Edit, and Delete separately.</p>
     </div>
     <a class="btn btn-outline-secondary btn-sm" href="<?= e(url('/settings')) ?>"><i class="bi bi-arrow-left me-1"></i>Settings</a>
 </div>
@@ -211,11 +140,11 @@ $renderMatrix = static function (array $matrix, string $tabKey) use ($activeTab)
 
     <div class="os-report-filters mb-0">
         <div class="os-report-filters-head">
-            <div class="os-form-section-kicker">Visibility matrix</div>
-            <p class="os-form-section-lead mb-0">Uncheck an option to hide it from that group. Nested <strong>Tab</strong> rows (e.g. System Tools → Firewall) can be allowed one-by-one. Direct URLs are blocked too. Admins can further restrict sub-users under Settings → User Access. Saving keeps both tabs.</p>
+            <div class="os-form-section-kicker">Permission matrix</div>
+            <p class="os-form-section-lead mb-0">View shows the page or tab. Add, Edit, and Delete control those actions. Nested <strong>Tab</strong> rows, including System Tools, can be set one by one. Direct URLs follow the same choices. Admins can further restrict sub-users under Settings → User Access. Saving keeps both tabs.</p>
         </div>
         <div class="d-flex flex-wrap gap-2">
-            <button type="submit" class="btn btn-primary btn-sm" data-once><i class="bi bi-check2 me-1"></i>Save visibility</button>
+            <button type="submit" class="btn btn-primary btn-sm" data-once><i class="bi bi-check2 me-1"></i>Save permissions</button>
             <button type="button" class="btn btn-outline-secondary btn-sm" data-feat-all="1">Enable all on tab</button>
             <button type="button" class="btn btn-outline-secondary btn-sm" data-feat-all="0">Disable all on tab</button>
         </div>
@@ -228,7 +157,7 @@ $renderMatrix = static function (array $matrix, string $tabKey) use ($activeTab)
                     aria-controls="pane-admin" aria-selected="<?= $activeTab === 'admin' ? 'true' : 'false' ?>"
                     data-tab="admin" data-access-tab>
                 Admin access
-                <span class="badge text-bg-primary ms-1"><?= e((string) $adminCount) ?></span>
+                <span class="badge text-bg-primary ms-1"><?= e((string) $pageCount) ?></span>
             </button>
         </li>
         <li class="nav-item" role="presentation">
@@ -237,18 +166,18 @@ $renderMatrix = static function (array $matrix, string $tabKey) use ($activeTab)
                     aria-controls="pane-user" aria-selected="<?= $activeTab === 'user' ? 'true' : 'false' ?>"
                     data-tab="user" data-access-tab>
                 User access
-                <span class="badge text-bg-success ms-1"><?= e((string) $userCount) ?></span>
+                <span class="badge text-bg-success ms-1"><?= e((string) $pageCount) ?></span>
             </button>
         </li>
     </ul>
 
     <div class="tab-content">
-        <?php $renderMatrix($unified, 'admin'); ?>
-        <?php $renderMatrix($unified, 'user'); ?>
+        <?php $renderMatrix($grouped, 'admin'); ?>
+        <?php $renderMatrix($grouped, 'user'); ?>
     </div>
 
     <div class="os-entity-form-foot border rounded-3 px-3 py-3 d-flex gap-2 mt-3">
-        <button type="submit" class="btn btn-primary" data-once><i class="bi bi-check2 me-1"></i>Save visibility</button>
+        <button type="submit" class="btn btn-primary" data-once><i class="bi bi-check2 me-1"></i>Save permissions</button>
         <a class="btn btn-outline-secondary" href="<?= e(url('/')) ?>">Cancel</a>
     </div>
 </form>
@@ -267,9 +196,24 @@ $renderMatrix = static function (array $matrix, string $tabKey) use ($activeTab)
     btn.addEventListener('click', function () {
       var on = btn.getAttribute('data-feat-all') === '1';
       var tab = tabInput ? tabInput.value : 'admin';
-      document.querySelectorAll('[data-feat-toggle][data-feat-tab="' + tab + '"]').forEach(function (cb) {
+      document.querySelectorAll('[data-perm-box][data-perm-tab="' + tab + '"]').forEach(function (cb) {
         cb.checked = on;
       });
+    });
+  });
+  document.querySelectorAll('[data-perm-box]').forEach(function (cb) {
+    cb.addEventListener('change', function () {
+      var tab = cb.getAttribute('data-perm-tab');
+      var key = cb.getAttribute('data-perm-key');
+      var action = cb.getAttribute('data-perm-action');
+      var boxes = document.querySelectorAll('[data-perm-box][data-perm-tab="' + tab + '"][data-perm-key="' + key + '"]');
+      if (action === 'view' && !cb.checked) {
+        boxes.forEach(function (other) { other.checked = false; });
+      } else if (action !== 'view' && cb.checked) {
+        boxes.forEach(function (other) {
+          if (other.getAttribute('data-perm-action') === 'view') other.checked = true;
+        });
+      }
     });
   });
 })();

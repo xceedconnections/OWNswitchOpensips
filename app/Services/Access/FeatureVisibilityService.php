@@ -62,6 +62,7 @@ final class FeatureVisibilityService
             'menu.clients.sip_users' => ['SIP Users', 'admin', '/sip-users', 'Clients'],
             'menu.clients.web_dialer' => ['Web-Dialer', 'admin', '/web-dialer', 'Clients'],
             'menu.clients.calls_online' => ['Calls Online', 'admin', '/calls-online', 'Clients'],
+            'menu.clients.dial_lab' => ['Dial Lab', 'admin', '/dial-lab', 'Clients'],
             'menu.clients.ip_endpoints' => ['IP Endpoints', 'admin', '/ip-endpoints', 'Clients'],
             'menu.dids.did_connections' => ['Did Connections', 'admin', '/did-connections', 'DIDs'],
             'menu.dids.buy_numbers' => ['Buy Numbers', 'admin', '/buy-numbers', 'DIDs'],
@@ -88,6 +89,17 @@ final class FeatureVisibilityService
             'menu.reports.later_cdr' => ['Latest CDR', 'admin', '/reports/latest-cdr', 'Reports'],
             'menu.reports.recon' => ['CDR Reconciliation', 'admin', '/reports/cdr-reconciliation', 'Reports'],
             'menu.reports.summary' => ['Call summaries', 'admin', '/reports/summary-', 'Reports'],
+            'menu.reports.summary.hour' => ['Hourly Summary', 'admin', '/reports/summary-hour', 'Reports', 'menu.reports.summary'],
+            'menu.reports.summary.day' => ['Summary per Day', 'admin', '/reports/summary-day', 'Reports', 'menu.reports.summary'],
+            'menu.reports.summary.day_user' => ['Summary Day User', 'admin', '/reports/summary-day-user', 'Reports', 'menu.reports.summary'],
+            'menu.reports.summary.day_trunk' => ['Summary Day Trunk', 'admin', '/reports/summary-day-trunk', 'Reports', 'menu.reports.summary'],
+            'menu.reports.summary.month' => ['Summary per Month', 'admin', '/reports/summary-month', 'Reports', 'menu.reports.summary'],
+            'menu.reports.summary.month_user' => ['Summary Month User', 'admin', '/reports/summary-month-user', 'Reports', 'menu.reports.summary'],
+            'menu.reports.summary.month_trunk' => ['Summary Month Trunk', 'admin', '/reports/summary-month-trunk', 'Reports', 'menu.reports.summary'],
+            'menu.reports.summary.user' => ['Summary per User', 'admin', '/reports/summary-user', 'Reports', 'menu.reports.summary'],
+            'menu.reports.summary.trunk' => ['Summary per Trunk', 'admin', '/reports/summary-trunk', 'Reports', 'menu.reports.summary'],
+            'menu.reports.summary.destination' => ['Summary per Destination', 'admin', '/reports/summary-destination', 'Reports', 'menu.reports.summary'],
+            'menu.reports.summary.month_destination' => ['Summary Month Destination', 'admin', '/reports/summary-month-destination', 'Reports', 'menu.reports.summary'],
             'menu.reports.pdd' => ['PDD', 'admin', '/reports/pdd', 'Reports'],
             'menu.reports.sip_response' => ['SIP Response', 'admin', '/reports/sip-response', 'Reports'],
             'menu.reports.financial' => ['Financial', 'admin', '/reports/financial', 'Reports'],
@@ -148,6 +160,18 @@ final class FeatureVisibilityService
             'menu.customer.cdr' => ['CDR', 'customer', '/cdrs', 'Customer menu'],
             'menu.customer.later_cdr' => ['Latest CDR', 'customer', '/reports/latest-cdr', 'Customer menu'],
             'menu.customer.reports' => ['Call summaries / reports', 'customer', '/reports/', 'Customer menu'],
+            'menu.customer.reports.hour' => ['Hourly Summary', 'customer', '/reports/summary-hour', 'Customer menu', 'menu.customer.reports'],
+            'menu.customer.reports.day' => ['Summary per Day', 'customer', '/reports/summary-day', 'Customer menu', 'menu.customer.reports'],
+            'menu.customer.reports.day_user' => ['Summary Day User', 'customer', '/reports/summary-day-user', 'Customer menu', 'menu.customer.reports'],
+            'menu.customer.reports.month' => ['Summary per Month', 'customer', '/reports/summary-month', 'Customer menu', 'menu.customer.reports'],
+            'menu.customer.reports.month_user' => ['Summary Month User', 'customer', '/reports/summary-month-user', 'Customer menu', 'menu.customer.reports'],
+            'menu.customer.reports.user' => ['Summary per User', 'customer', '/reports/summary-user', 'Customer menu', 'menu.customer.reports'],
+            'menu.customer.reports.destination' => ['Summary per Destination', 'customer', '/reports/summary-destination', 'Customer menu', 'menu.customer.reports'],
+            'menu.customer.reports.month_destination' => ['Summary Month Destination', 'customer', '/reports/summary-month-destination', 'Customer menu', 'menu.customer.reports'],
+            'menu.customer.pdd' => ['PDD', 'customer', '/reports/pdd', 'Customer menu'],
+            'menu.customer.sip_response' => ['SIP Response', 'customer', '/reports/sip-response', 'Customer menu'],
+            'menu.customer.financial' => ['Financial', 'customer', '/reports/financial', 'Customer menu'],
+            'menu.customer.recon' => ['CDR Reconciliation', 'customer', '/reports/cdr-reconciliation', 'Customer menu'],
             'menu.customer.recordings' => ['Recordings', 'customer', '/recordings', 'Customer menu'],
             'menu.customer.audit' => ['Audit Log', 'customer', '/audit-logs', 'Customer menu'],
 
@@ -168,6 +192,7 @@ final class FeatureVisibilityService
             '/sip-users' => 'menu.clients.sip_users',
             '/web-dialer' => 'menu.clients.web_dialer',
             '/calls-online' => 'menu.clients.calls_online',
+            '/dial-lab' => 'menu.clients.dial_lab',
             '/ip-endpoints' => 'menu.clients.ip_endpoints',
             '/buy-numbers' => 'menu.dids.buy_numbers',
             '/did-connections' => 'menu.dids.did_connections',
@@ -194,6 +219,17 @@ final class FeatureVisibilityService
             '/reports/latest-cdr' => 'menu.reports.later_cdr',
             '/reports/later-cdr' => 'menu.reports.later_cdr',
             '/reports/cdr-reconciliation' => 'menu.reports.recon',
+            '/reports/summary-hour' => 'menu.reports.summary.hour',
+            '/reports/summary-day' => 'menu.reports.summary.day',
+            '/reports/summary-day-user' => 'menu.reports.summary.day_user',
+            '/reports/summary-day-trunk' => 'menu.reports.summary.day_trunk',
+            '/reports/summary-month' => 'menu.reports.summary.month',
+            '/reports/summary-month-user' => 'menu.reports.summary.month_user',
+            '/reports/summary-month-trunk' => 'menu.reports.summary.month_trunk',
+            '/reports/summary-user' => 'menu.reports.summary.user',
+            '/reports/summary-trunk' => 'menu.reports.summary.trunk',
+            '/reports/summary-destination' => 'menu.reports.summary.destination',
+            '/reports/summary-month-destination' => 'menu.reports.summary.month_destination',
             '/reports/pdd' => 'menu.reports.pdd',
             '/reports/sip-response' => 'menu.reports.sip_response',
             '/reports/financial' => 'menu.reports.financial',
@@ -327,7 +363,9 @@ final class FeatureVisibilityService
             (new UserAccessService($this->pdo))->ensureSchema();
         } catch (\Throwable) {
         }
+        $this->ensurePermissionSchema();
         $this->seedDefaults();
+        $this->seedPermissions();
         $this->ensureVendorUser(false);
         $this->ensureDefaultAdminUser(false);
         try {
@@ -510,14 +548,8 @@ final class FeatureVisibilityService
         }
         $out = [];
         foreach (self::catalog() as $key => $meta) {
-            $out[$key] = true;
-        }
-        try {
-            $rows = $this->pdo->query('SELECT feature_key, enabled FROM feature_visibility')->fetchAll(PDO::FETCH_ASSOC) ?: [];
-            foreach ($rows as $row) {
-                $out[(string) $row['feature_key']] = !empty($row['enabled']);
-            }
-        } catch (\Throwable) {
+            $audience = (string) ($meta[1] ?? 'admin');
+            $out[$key] = $this->perm($key, $audience === 'customer' ? 'customer' : 'admin', 'view');
         }
         return $this->cache = $out;
     }
@@ -530,17 +562,121 @@ final class FeatureVisibilityService
 
     public function canSee(?array $user, string $key): bool
     {
+        return $this->can($user, $key, 'view');
+    }
+
+    public function can(?array $user, string $key, string $action): bool
+    {
         if (self::isVendorUser($user)) {
             return true;
         }
-        if (!$this->enabled($key)) {
+        $action = self::normalizeAction($action);
+        $audience = self::audienceFor($user);
+        if (!$this->perm($key, $audience, $action)) {
+            return false;
+        }
+        // Add / edit / delete also require View.
+        if ($action !== 'view' && !$this->perm($key, $audience, 'view')) {
             return false;
         }
         // Sub-admins only get keys explicitly granted by their managing admin.
-        if (UserAccessService::isManagedUser($user)) {
-            return $this->userGrantEnabled((int) $user['id'], $key);
+        if (UserAccessService::isManagedUser($user) && !$this->userGrantEnabled((int) $user['id'], $key)) {
+            $canon = self::canonicalKey($key);
+            if ($canon === $key || !$this->userGrantEnabled((int) $user['id'], $canon)) {
+                return false;
+            }
         }
         return true;
+    }
+
+    public static function audienceFor(?array $user): string
+    {
+        $role = (string) ($user['role'] ?? '');
+        return in_array($role, ['customer_owner', 'customer_tech'], true) ? 'customer' : 'admin';
+    }
+
+    public static function normalizeAction(string $action): string
+    {
+        $action = strtolower(trim($action));
+        return in_array($action, ['view', 'add', 'edit', 'delete'], true) ? $action : 'view';
+    }
+
+    /** Shared pages keep one permission row; legacy customer keys map onto the admin key. */
+    public static function canonicalKey(string $key): string
+    {
+        return self::legacyAliases()[$key] ?? $key;
+    }
+
+    /** @return array<string,string> legacy customer key => canonical page key */
+    public static function legacyAliases(): array
+    {
+        return [
+            'menu.customer.sip_users' => 'menu.clients.sip_users',
+            'menu.customer.web_dialer' => 'menu.clients.web_dialer',
+            'menu.customer.calls_online' => 'menu.clients.calls_online',
+            'menu.customer.ip_endpoints' => 'menu.clients.ip_endpoints',
+            'menu.customer.buy_numbers' => 'menu.dids.buy_numbers',
+            'menu.customer.did_connections' => 'menu.dids.did_connections',
+            'menu.customer.dids' => 'menu.dids.assignments',
+            'menu.customer.payments' => 'menu.billing.payments',
+            'menu.customer.cdr' => 'menu.reports.cdr',
+            'menu.customer.later_cdr' => 'menu.reports.later_cdr',
+            'menu.customer.reports' => 'menu.reports.summary',
+            'menu.customer.reports.hour' => 'menu.reports.summary.hour',
+            'menu.customer.reports.day' => 'menu.reports.summary.day',
+            'menu.customer.reports.day_user' => 'menu.reports.summary.day_user',
+            'menu.customer.reports.month' => 'menu.reports.summary.month',
+            'menu.customer.reports.month_user' => 'menu.reports.summary.month_user',
+            'menu.customer.reports.user' => 'menu.reports.summary.user',
+            'menu.customer.reports.destination' => 'menu.reports.summary.destination',
+            'menu.customer.reports.month_destination' => 'menu.reports.summary.month_destination',
+            'menu.customer.pdd' => 'menu.reports.pdd',
+            'menu.customer.sip_response' => 'menu.reports.sip_response',
+            'menu.customer.financial' => 'menu.reports.financial',
+            'menu.customer.recon' => 'menu.reports.recon',
+            'menu.customer.recordings' => 'menu.reports.recordings',
+            'menu.customer.audit' => 'menu.reports.audit',
+        ];
+    }
+
+    /**
+     * Pages shown on both Access tabs. One row per page, including System Tools tabs.
+     *
+     * @return list<array{key:string,label:string,path:?string,group:string,parent:?string}>
+     */
+    public static function pages(): array
+    {
+        $aliases = self::legacyAliases();
+        $out = [];
+        $seen = [];
+        foreach (self::catalog() as $key => $meta) {
+            $canon = $aliases[$key] ?? $key;
+            if (isset($seen[$canon])) {
+                continue;
+            }
+            $seen[$canon] = true;
+            $src = self::catalog()[$canon] ?? $meta;
+            $parent = $src[4] ?? ($meta[4] ?? null);
+            if (is_string($parent) && isset($aliases[$parent])) {
+                $parent = $aliases[$parent];
+            }
+            $group = (string) ($src[3] ?? $meta[3] ?? 'Pages');
+            if ($group === 'Customer menu') {
+                $group = 'Customer pages';
+            } elseif ($group === 'Customer dashboard') {
+                $group = 'Dashboard';
+            } elseif ($group === 'Admin dashboard') {
+                $group = 'Dashboard';
+            }
+            $out[] = [
+                'key' => $canon,
+                'label' => (string) ($src[0] ?? $meta[0]),
+                'path' => $src[2] ?? $meta[2] ?? null,
+                'group' => $group,
+                'parent' => is_string($parent) && $parent !== '' ? $parent : null,
+            ];
+        }
+        return $out;
     }
 
     /** @var array<int, array<string,bool>> */
@@ -579,35 +715,90 @@ final class FeatureVisibilityService
             return true;
         }
 
-        $role = (string) ($user['role'] ?? '');
-        $isCustomer = in_array($role, ['customer_owner', 'customer_tech'], true);
-        $isAdminLike = in_array($role, ['super_admin', 'admin', 'reseller', 'reporter'], true);
-
-        if (str_starts_with($path, '/reports/summary-')) {
-            $key = $isCustomer ? 'menu.customer.reports' : 'menu.reports.summary';
-            return $this->canSee($user, $key);
+        $key = $this->pageKeyForPath($path, $query);
+        if ($key === null) {
+            return true;
         }
-        if (str_starts_with($path, '/reports/') && $isCustomer) {
-            return $this->canSee($user, 'menu.customer.reports');
+        if ($key === '') {
+            return $this->canSee($user, 'menu.settings.system_tools')
+                && $this->firstAllowedSystemToolsTab($user) !== null;
         }
+        if (str_starts_with($key, 'menu.settings.system_tools.')) {
+            return $this->canSee($user, 'menu.settings.system_tools') && $this->canSee($user, $key);
+        }
+        if (str_starts_with($key, 'menu.reports.summary.') && !$this->canSee($user, 'menu.reports.summary')) {
+            return false;
+        }
+        if ($key === 'menu.settings.system_tools') {
+            return $this->canSee($user, $key) && $this->firstAllowedSystemToolsTab($user) !== null;
+        }
+        return $this->canSee($user, $key);
+    }
 
-        // System Tools tabs / action endpoints (before generic longest-prefix match).
+    /**
+     * View gate plus the action required by this request (add / edit / delete).
+     *
+     * @param array<string,mixed> $query
+     */
+    public function requestAllowed(?array $user, string $method, string $path, array $query = []): bool
+    {
+        if (!$this->pathAllowed($user, $path, $query)) {
+            return false;
+        }
+        if (self::isVendorUser($user)) {
+            return true;
+        }
+        $action = $this->requestAction($method, $path);
+        if ($action === 'view') {
+            return true;
+        }
+        $key = $this->pageKeyForPath($path, $query);
+        if ($key === null || $key === '') {
+            return true;
+        }
+        return $this->can($user, $key, $action);
+    }
+
+    public function requestAction(string $method, string $path): string
+    {
+        $method = strtoupper($method);
+        $path = '/' . ltrim((string) strtok($path, '?'), '/');
+        if ($method === 'GET' || $method === 'HEAD') {
+            return str_ends_with($path, '/create') ? 'add' : 'view';
+        }
+        if ($method === 'DELETE'
+            || str_contains($path, '/delete')
+            || str_ends_with($path, '/release')
+            || str_ends_with($path, '/wipe-reports')
+            || str_ends_with($path, '/bulk-delete')
+            || str_ends_with($path, '/bulk-destroy')) {
+            return 'delete';
+        }
+        if (str_ends_with($path, '/buy')
+            || str_ends_with($path, '/add-funds')
+            || str_ends_with($path, '/redeem-voucher')
+            || str_ends_with($path, '/bulk-add')
+            || $this->isCrudStore($path)) {
+            return 'add';
+        }
+        return 'edit';
+    }
+
+    /**
+     * Canonical page key for a path, '' for the System Tools parent with no tab, or null when unmapped.
+     *
+     * @param array<string,mixed> $query
+     */
+    public function pageKeyForPath(string $path, array $query = []): ?string
+    {
+        $path = '/' . ltrim((string) strtok($path, '?'), '/');
         $tabGate = $this->systemToolsPathKey($path, $query);
         if ($tabGate !== null) {
-            if ($tabGate === '') {
-                // Parent page with no usable tab — allow only if at least one tab is visible.
-                return $this->canSee($user, 'menu.settings.system_tools')
-                    && $this->firstAllowedSystemToolsTab($user) !== null;
-            }
-            return $this->canSee($user, 'menu.settings.system_tools')
-                && $this->canSee($user, $tabGate);
+            return $tabGate;
         }
-
-        // Prefer exact / longest path map match
-        $map = self::menuPathMap();
         $best = null;
         $bestLen = -1;
-        foreach ($map as $prefix => $key) {
+        foreach (self::menuPathMap() as $prefix => $key) {
             if ($path === $prefix || str_starts_with($path, $prefix . '/') || str_starts_with($path, $prefix . '?')) {
                 $len = strlen($prefix);
                 if ($len > $bestLen) {
@@ -616,45 +807,19 @@ final class FeatureVisibilityService
                 }
             }
         }
-        if ($best === null) {
-            return true;
-        }
+        return $best === null ? null : self::canonicalKey($best);
+    }
 
-        // Remap shared paths for customer audience
-        if ($isCustomer) {
-            $best = match ($best) {
-                'menu.clients.sip_users' => 'menu.customer.sip_users',
-                'menu.clients.web_dialer' => 'menu.customer.web_dialer',
-                'menu.clients.calls_online' => 'menu.customer.calls_online',
-                'menu.clients.ip_endpoints' => 'menu.customer.ip_endpoints',
-                'menu.dids.did_connections' => 'menu.customer.did_connections',
-                'menu.dids.buy_numbers' => 'menu.customer.buy_numbers',
-                'menu.dids.assignments' => 'menu.customer.dids',
-                'menu.billing.payments' => 'menu.customer.payments',
-                'menu.reports.cdr' => 'menu.customer.cdr',
-                'menu.reports.later_cdr' => 'menu.customer.later_cdr',
-                'menu.reports.recordings' => 'menu.customer.recordings',
-                'menu.reports.audit' => 'menu.customer.audit',
-                default => $best,
-            };
-            $meta = self::catalog()[$best] ?? null;
-            if ($meta !== null && $meta[1] !== 'customer') {
-                // Admin-only feature path: customers shouldn't hit it via role middleware anyway
-                return true;
-            }
-        } elseif ($isAdminLike) {
-            $meta = self::catalog()[$best] ?? null;
-            if ($meta !== null && $meta[1] === 'customer') {
-                return true;
-            }
-        }
-
-        // Parent menu with nested tabs: visible only when at least one child tab is allowed.
-        if ($best === 'menu.settings.system_tools') {
-            return $this->canSee($user, $best) && $this->firstAllowedSystemToolsTab($user) !== null;
-        }
-
-        return $this->canSee($user, $best);
+    private function isCrudStore(string $path): bool
+    {
+        static $bases = [
+            '/users', '/sip-users', '/ip-endpoints', '/did-providers', '/dids', '/did-assignments',
+            '/rate-plans', '/plan-prefixes', '/prefixes', '/area-codes', '/custom-rates',
+            '/providers', '/trunks', '/trunk-groups', '/provider-rates', '/destination-policies',
+            '/vouchers', '/callerid-groups', '/cli-restrictions', '/dnc', '/settings/stir-shaken',
+            '/settings/user-access',
+        ];
+        return in_array($path, $bases, true);
     }
 
     /**
@@ -695,15 +860,252 @@ final class FeatureVisibilityService
      */
     public function save(array $enabledMap, ?int $updatedBy): void
     {
+        $matrix = [];
+        foreach (self::pages() as $page) {
+            $key = $page['key'];
+            foreach (['admin', 'customer'] as $audience) {
+                $legacy = $this->legacyKeyFor($key, $audience);
+                $on = !empty($enabledMap[$legacy]) || !empty($enabledMap[$key]);
+                $matrix[$audience][$key] = [
+                    'view' => $on ? 1 : 0,
+                    'add' => $on ? 1 : 0,
+                    'edit' => $on ? 1 : 0,
+                    'delete' => $on ? 1 : 0,
+                ];
+            }
+        }
+        $this->savePermissions($matrix, $updatedBy);
+    }
+
+    /**
+     * @return array<string, array<string, array{view:bool,add:bool,edit:bool,delete:bool}>>
+     */
+    public function permissionMatrix(): array
+    {
+        $out = ['admin' => [], 'customer' => []];
+        foreach (self::pages() as $page) {
+            $key = $page['key'];
+            foreach (['admin', 'customer'] as $audience) {
+                $out[$audience][$key] = [
+                    'view' => $this->perm($key, $audience, 'view'),
+                    'add' => $this->perm($key, $audience, 'add'),
+                    'edit' => $this->perm($key, $audience, 'edit'),
+                    'delete' => $this->perm($key, $audience, 'delete'),
+                ];
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * @param array<string, array<string, array<string, mixed>>> $matrix audience => key => action flags
+     */
+    public function savePermissions(array $matrix, ?int $updatedBy): void
+    {
+        $this->ensurePermissionSchema();
         $st = $this->pdo->prepare(
+            'INSERT INTO feature_permissions (feature_key, audience, can_view, can_add, can_edit, can_delete, updated_by)
+             VALUES (?,?,?,?,?,?,?)
+             ON DUPLICATE KEY UPDATE can_view = VALUES(can_view), can_add = VALUES(can_add),
+                can_edit = VALUES(can_edit), can_delete = VALUES(can_delete),
+                updated_by = VALUES(updated_by), updated_at = CURRENT_TIMESTAMP(3)'
+        );
+        $vis = $this->pdo->prepare(
             'INSERT INTO feature_visibility (feature_key, audience, enabled, updated_by)
              VALUES (?,?,?,?)
              ON DUPLICATE KEY UPDATE enabled = VALUES(enabled), updated_by = VALUES(updated_by), updated_at = CURRENT_TIMESTAMP(3)'
         );
-        foreach (self::catalog() as $key => [$label, $audience]) {
-            $on = !empty($enabledMap[$key]) ? 1 : 0;
-            $st->execute([$key, $audience, $on, $updatedBy]);
+        foreach (self::pages() as $page) {
+            $key = $page['key'];
+            foreach (['admin', 'customer'] as $audience) {
+                $row = $matrix[$audience][$key] ?? [];
+                $view = !empty($row['view']) ? 1 : 0;
+                $add = $view && !empty($row['add']) ? 1 : 0;
+                $edit = $view && !empty($row['edit']) ? 1 : 0;
+                $delete = $view && !empty($row['delete']) ? 1 : 0;
+                $st->execute([$key, $audience, $view, $add, $edit, $delete, $updatedBy]);
+                $legacy = $this->legacyKeyFor($key, $audience);
+                $meta = self::catalog()[$legacy] ?? null;
+                if ($meta !== null) {
+                    $vis->execute([$legacy, $meta[1], $view, $updatedBy]);
+                }
+            }
         }
         $this->cache = null;
+        $this->permCache = null;
+    }
+
+    private function ensurePermissionSchema(): void
+    {
+        try {
+            $this->pdo->exec(
+                "CREATE TABLE IF NOT EXISTS feature_permissions (
+                    feature_key VARCHAR(96) NOT NULL,
+                    audience    VARCHAR(16) NOT NULL,
+                    can_view    TINYINT(1) NOT NULL DEFAULT 0,
+                    can_add     TINYINT(1) NOT NULL DEFAULT 0,
+                    can_edit    TINYINT(1) NOT NULL DEFAULT 0,
+                    can_delete  TINYINT(1) NOT NULL DEFAULT 0,
+                    updated_by  BIGINT UNSIGNED NULL,
+                    updated_at  DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+                    PRIMARY KEY (feature_key, audience),
+                    KEY ix_feature_perm_audience (audience, can_view)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+            );
+        } catch (\Throwable $e) {
+            error_log('[ownswitch] feature permissions schema: ' . $e->getMessage());
+        }
+    }
+
+    private function seedPermissions(): void
+    {
+        try {
+            $ins = $this->pdo->prepare(
+                'INSERT IGNORE INTO feature_permissions
+                    (feature_key, audience, can_view, can_add, can_edit, can_delete)
+                 VALUES (?,?,?,?,?,?)'
+            );
+            foreach (self::pages() as $page) {
+                $key = $page['key'];
+                foreach (['admin', 'customer'] as $audience) {
+                    $bits = $this->defaultBits($key, $audience);
+                    $ins->execute([$key, $audience, $bits['view'], $bits['add'], $bits['edit'], $bits['delete']]);
+                }
+            }
+        } catch (\Throwable $e) {
+            error_log('[ownswitch] feature permissions seed: ' . $e->getMessage());
+        }
+    }
+
+    /** @var array<string, array<string, array{view:int,add:int,edit:int,delete:int}>>|null */
+    private ?array $permCache = null;
+
+    /** @var array<string,bool>|null */
+    private ?array $visCache = null;
+
+    private function perm(string $key, string $audience, string $action): bool
+    {
+        $canon = self::canonicalKey($key);
+        $audience = $audience === 'customer' ? 'customer' : 'admin';
+        $action = self::normalizeAction($action);
+        $row = $this->permRow($canon, $audience);
+        return !empty($row[$action]);
+    }
+
+    /** @return array{view:int,add:int,edit:int,delete:int} */
+    private function permRow(string $canon, string $audience): array
+    {
+        if ($this->permCache === null) {
+            $this->permCache = [];
+            try {
+                $rows = $this->pdo->query(
+                    'SELECT feature_key, audience, can_view, can_add, can_edit, can_delete FROM feature_permissions'
+                )->fetchAll(PDO::FETCH_ASSOC) ?: [];
+                foreach ($rows as $row) {
+                    $aud = ((string) $row['audience']) === 'customer' ? 'customer' : 'admin';
+                    $this->permCache[(string) $row['feature_key']][$aud] = [
+                        'view' => !empty($row['can_view']) ? 1 : 0,
+                        'add' => !empty($row['can_add']) ? 1 : 0,
+                        'edit' => !empty($row['can_edit']) ? 1 : 0,
+                        'delete' => !empty($row['can_delete']) ? 1 : 0,
+                    ];
+                }
+            } catch (\Throwable) {
+                $this->permCache = [];
+            }
+        }
+        return $this->permCache[$canon][$audience] ?? $this->defaultBits($canon, $audience);
+    }
+
+    /** @return array{view:int,add:int,edit:int,delete:int} */
+    private function defaultBits(string $canon, string $audience): array
+    {
+        $view = $this->defaultView($canon, $audience) ? 1 : 0;
+        $write = ['add' => 0, 'edit' => 0, 'delete' => 0];
+        if ($view) {
+            if ($audience === 'admin') {
+                $write = ['add' => 1, 'edit' => 1, 'delete' => 1];
+            } else {
+                foreach (self::customerWriteDefaults()[$canon] ?? [] as $action) {
+                    $write[$action] = 1;
+                }
+            }
+        }
+        return ['view' => $view] + $write;
+    }
+
+    private function defaultView(string $canon, string $audience): bool
+    {
+        $legacy = $this->legacyKeyFor($canon, $audience);
+        $meta = self::catalog()[$legacy] ?? (self::catalog()[$canon] ?? null);
+        // A group starts with a page only when that page already belonged to the group.
+        if ($meta === null || (string) ($meta[1] ?? '') !== $audience) {
+            return false;
+        }
+        $vis = $this->visibilityFlags();
+        if (array_key_exists($legacy, $vis)) {
+            $on = $vis[$legacy];
+        } elseif (array_key_exists($canon, $vis) && (string) ((self::catalog()[$canon][1] ?? '')) === $audience) {
+            $on = $vis[$canon];
+        } else {
+            $on = false;
+        }
+        if ($on && str_starts_with($canon, 'menu.reports.summary.')) {
+            $parent = $audience === 'customer' ? 'menu.customer.reports' : 'menu.reports.summary';
+            if (array_key_exists($parent, $vis) && !$vis[$parent]) {
+                return false;
+            }
+        }
+        if ($on && str_starts_with($canon, 'menu.customer.reports.') && $audience === 'customer') {
+            if (array_key_exists('menu.customer.reports', $vis) && !$vis['menu.customer.reports']) {
+                return false;
+            }
+        }
+        return $on;
+    }
+
+    private function legacyKeyFor(string $canon, string $audience): string
+    {
+        if ($audience !== 'customer') {
+            return $canon;
+        }
+        $flip = array_flip(self::legacyAliases());
+        return $flip[$canon] ?? $canon;
+    }
+
+    /** @return array<string,bool> */
+    private function visibilityFlags(): array
+    {
+        if ($this->visCache !== null) {
+            return $this->visCache;
+        }
+        $out = [];
+        try {
+            $rows = $this->pdo->query('SELECT feature_key, enabled FROM feature_visibility')->fetchAll(PDO::FETCH_ASSOC) ?: [];
+            foreach ($rows as $row) {
+                $out[(string) $row['feature_key']] = !empty($row['enabled']);
+            }
+        } catch (\Throwable) {
+        }
+        return $this->visCache = $out;
+    }
+
+    /**
+     * Customer writes that already work today. Other user-group actions stay off until the vendor grants them.
+     *
+     * @return array<string, list<string>>
+     */
+    public static function customerWriteDefaults(): array
+    {
+        return [
+            'menu.clients.ip_endpoints' => ['add', 'edit', 'delete'],
+            'menu.clients.calls_online' => ['edit'],
+            'menu.clients.web_dialer' => ['edit'],
+            'menu.dids.assignments' => ['edit', 'delete'],
+            'menu.dids.buy_numbers' => ['add'],
+            'menu.dids.did_connections' => ['edit'],
+            'menu.customer.add_funds' => ['add', 'edit'],
+            'menu.customer.redeem' => ['add', 'edit'],
+        ];
     }
 }

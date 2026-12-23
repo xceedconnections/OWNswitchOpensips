@@ -132,7 +132,16 @@ final class Menu
                 if (in_array($p, ['/settings/admin-access', '/settings/feature-access', '/settings/access'], true) && !$isVendor) {
                     continue;
                 }
-                if (!in_array($role, $roles, true)) {
+                $roleOk = in_array($role, $roles, true);
+                $customerGrant = false;
+                if (!$roleOk && $features !== null && in_array($role, self::CUSTOMER, true)) {
+                    $customerGrant = $features->menuPathVisible($user, $p, $role);
+                }
+                $adminGrant = false;
+                if (!$roleOk && !$customerGrant && $features !== null && in_array($role, self::STAFF, true)) {
+                    $adminGrant = $features->menuPathVisible($user, $p, $role);
+                }
+                if (!$roleOk && !$customerGrant && !$adminGrant) {
                     continue;
                 }
                 if ($features !== null && !$features->menuPathVisible($user, $p, $role)) {

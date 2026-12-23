@@ -5110,3 +5110,5 @@ html[data-theme="dark"] .os-cdr-sec--slate .os-cdr-cell:nth-child(odd) { backgro
 .os-did-buy-note, .os-did-buy-short { color: var(--os-muted); font-size: .86rem; margin: .7rem 0 0; }
 .os-did-buy-actions { display: flex; justify-content: flex-end; gap: .6rem; margin-top: 1rem; }
 .os-did-pay { font-weight: 700; min-width: 9rem; }
+.os-access-matrix th.text-center, .os-access-matrix td.text-center { width: 4.5rem; }
+.os-access-matrix .form-check-input { margin: 0; float: none; }

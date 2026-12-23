@@ -68,7 +68,31 @@ abstract class CrudController extends BaseController
 
     protected function canWrite(Request $r): bool
     {
-        return in_array($this->user($r)['role'] ?? '', $this->writeRoles, true);
+        return $this->canAction($r, 'edit') || $this->canAction($r, 'delete') || $this->canAction($r, 'add');
+    }
+
+    protected function canAction(Request $r, string $action): bool
+    {
+        $user = $this->user($r);
+        if (\Ownswitch\Services\Access\FeatureVisibilityService::isVendorUser($user)) {
+            return true;
+        }
+        $action = \Ownswitch\Services\Access\FeatureVisibilityService::normalizeAction($action);
+        try {
+            $features = new \Ownswitch\Services\Access\FeatureVisibilityService($this->db());
+            $key = $features->pageKeyForPath($this->base !== '' ? $this->base : (string) ($r->path ?? '/'));
+            if ($key !== null && $key !== '' && !$features->can($user, $key, $action)) {
+                return false;
+            }
+        } catch (\Throwable) {
+            return false;
+        }
+        $role = (string) ($user['role'] ?? '');
+        if (in_array($role, $this->writeRoles, true)) {
+            return true;
+        }
+        // A user-group grant can open add/edit/delete even when the role list is view-only.
+        return in_array($role, ['customer_owner', 'customer_tech'], true);
     }
 
     /** Extra variables for list/form views. ID column hidden by default across the portal. */
@@ -136,6 +160,7 @@ abstract class CrudController extends BaseController
         return $this->view('crud/list', [
             'title' => $this->plural, 'base' => $this->base, 'singular' => $this->singular, 'plural' => $this->plural,
             'fields' => $fields, 'result' => $res, 'q' => $q, 'filters' => $filters, 'canWrite' => $this->canWrite($r),
+            'canAdd' => $this->canAction($r, 'add'), 'canEdit' => $this->canAction($r, 'edit'), 'canDelete' => $this->canAction($r, 'delete'),
             'emptyHint' => $this->emptyHint, 'query' => $query, 'sort' => $query['sort'], 'dir' => $query['dir'],
             'headerFilterCols' => $headerFilterCols,
             'virtualListColumns' => $virtual,
@@ -155,7 +180,7 @@ abstract class CrudController extends BaseController
 
     public function create(Request $r, array $p = []): Response
     {
-        if (!$this->canWrite($r)) {
+        if (!$this->canAction($r, 'add')) {
             return $this->forbidden();
         }
         return $this->form($r, null, [], []);
@@ -163,7 +188,7 @@ abstract class CrudController extends BaseController
 
     public function store(Request $r, array $p = []): Response
     {
-        if (!$this->canWrite($r)) {
+        if (!$this->canAction($r, 'add')) {
             return $this->forbidden();
         }
         return $this->save($r, null);
@@ -180,7 +205,7 @@ abstract class CrudController extends BaseController
 
     public function update(Request $r, array $p): Response
     {
-        if (!$this->canWrite($r)) {
+        if (!$this->canAction($r, 'edit')) {
             return $this->forbidden();
         }
         $row = $this->repo()->find((int) $p['id'], $this->scope($r));
@@ -192,7 +217,7 @@ abstract class CrudController extends BaseController
 
     public function destroy(Request $r, array $p): Response
     {
-        if (!$this->canWrite($r)) {
+        if (!$this->canAction($r, 'delete')) {
             return $this->forbidden();
         }
         $row = $this->repo()->find((int) $p['id'], $this->scope($r));
@@ -327,7 +352,7 @@ abstract class CrudController extends BaseController
     protected function form(Request $r, ?array $existing, array $values, array $errors, int $status = 200): Response
     {
         $values = $this->formValues($r, $existing, $values);
-        $canWrite = $this->canWrite($r);
+        $canWrite = $existing ? $this->canAction($r, 'edit') : $this->canAction($r, 'add');
         $title = $existing
             ? (($canWrite ? 'Edit ' : 'View ') . $this->singular)
             : ('New ' . $this->singular);

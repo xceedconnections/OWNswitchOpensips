@@ -180,7 +180,9 @@ if ($lastCdrAt) {
         </div>
     </div>
     <div class="mc-pause-actions">
+        <?php if (feature_on('menu.customer.sip_users')): ?>
         <a class="btn btn-outline-light btn-sm" href="<?= e(url('/sip-users')) ?>">View connection</a>
+        <?php endif; ?>
     </div>
 </div>
 <?php elseif ($pausedForFunds): ?>
@@ -199,7 +201,9 @@ if ($lastCdrAt) {
     </div>
     <div class="mc-pause-actions">
         <a class="btn btn-primary btn-sm" href="<?= e(url('/payments/add-funds')) ?>">Add funds</a>
+        <?php if (feature_on('menu.customer.sip_users')): ?>
         <a class="btn btn-outline-secondary btn-sm" href="<?= e(url('/sip-users')) ?>">View connection</a>
+        <?php endif; ?>
     </div>
 </div>
 <?php elseif ($lowBalanceWarn): ?>
@@ -218,7 +222,9 @@ if ($lastCdrAt) {
     </div>
     <div class="mc-pause-actions">
         <a class="btn btn-warning btn-sm text-dark" href="<?= e(url('/payments/add-funds')) ?>">Add funds</a>
+        <?php if (feature_on('menu.customer.sip_users')): ?>
         <a class="btn btn-outline-secondary btn-sm" href="<?= e(url('/sip-users')) ?>">View connection</a>
+        <?php endif; ?>
     </div>
 </div>
 <?php elseif ($customer['status'] !== 'active'): ?>
@@ -231,7 +237,9 @@ if ($lastCdrAt) {
     </div>
     <div class="d-flex flex-wrap gap-2">
         <a class="btn btn-outline-secondary btn-sm" href="<?= e(url('/calls-online')) ?>">Live calls</a>
+        <?php if (feature_on('menu.customer.sip_users')): ?>
         <a class="btn btn-outline-secondary btn-sm" href="<?= e(url('/sip-users')) ?>">SIP users</a>
+        <?php endif; ?>
         <a class="btn btn-primary btn-sm" href="<?= e(url('/payments')) ?>">Payments</a>
     </div>
 </div>
@@ -459,7 +467,9 @@ if ($lastCdrAt) {
                         · <?= e($limLabel((int) $cpsAllowed, $cpsUnlimited)) ?> CPS
                         · <?= e($limLabel((int) $ccAllowed, $ccUnlimited)) ?> channels
                     </div>
+                    <?php if (feature_on('menu.customer.sip_users')): ?>
                     <a class="mc-sys-link" href="<?= e(url('/sip-users')) ?>">View SIP setup</a>
+                    <?php endif; ?>
                 </div>
             </div>
             <div class="mc-sys-row">
